@@ -1,0 +1,392 @@
+/*
+ * geolex.goc - GeoLex, a native PC/GEOS reader for CompLex .AND
+ *              dictionaries (Meyers, Duden, DE, ED, COED).
+ *
+ * UI layout (inspired by the GeoDex/CDex browse views):
+ *
+ *      +--------------------------------------+
+ *      | Books menu                           |
+ *      | search line                          |
+ *      | headword dynamic list (scrollable)   |
+ *      | article view (GenView, scrollable)   |
+ *      +--------------------------------------+
+ *
+ * The decoder lives in geand.c/geand.h and is UI independent.
+ *
+ * ATTENTION: all UI strings are hardcoded German/English for now.
+ * Localization should move them into a strings resource later.
+ *
+ * ATTENTION: article text is drawn as plain text; the format markers
+ * of the source data (bold ESC b / ESC S, highlight B1/B2) are
+ * stripped by the decoder.  Style rendering can be added later.
+ *
+ * AUTHOR: Codex/MeyerK
+ */
+
+@include <stdapp.goh>
+
+#include "geand.h"
+
+/* Article text buffer; the largest known article is below 1KB. */
+#define GL_ARTICLE_BUF          8192
+
+/* Document width of the article view, in points (72/inch). */
+#define GL_DOC_WIDTH            480
+
+/* Wrapped lines we track while drawing one article. */
+#define GL_MAX_LINES            256
+
+/* The five CompLex books, also the menu entries in this order. */
+static const char *const glBookNames[] = {
+    "MEYERS", "DUDEN", "DE", "ED", "COED"
+};
+#define GL_NUM_BOOKS    5
+
+/*----------------------------------------------------------------------
+ * Class definitions
+ *---------------------------------------------------------------------*/
+
+@class GeoLexProcessClass, GenProcessClass;
+
+/*
+ * Sent by the search text line (Enter).  Jumps the list to the first
+ * headword with the typed prefix and shows its article.
+ */
+@message void MSG_GLP_SEARCH_APPLY();
+
+/*
+ * Sent by the dynamic list to fetch the display text for one item.
+ * Parameters: void (optr list, word item)
+ */
+@message (GEN_DYNAMIC_LIST_QUERY_MSG) MSG_GLP_WORD_QUERY;
+
+/*
+ * Sent by the dynamic list when the user applies a selection.
+ * Parameters: void (word selection, word numSelections, word flags)
+ */
+@message (GEN_ITEM_GROUP_APPLY_MSG) MSG_GLP_WORD_APPLY;
+
+/*
+ * Sent by the book menu item group when the user picks a book.
+ * Parameters: void (word selection, word numSelections, word flags)
+ */
+@message (GEN_ITEM_GROUP_APPLY_MSG) MSG_GLP_BOOK_APPLY;
+
+@endc;
+
+@classdecl GeoLexProcessClass, neverSaved;
+
+/*----------------------------------------------------------------------
+ * Process globals (the process class has no instance data)
+ *---------------------------------------------------------------------*/
+
+static GLBook glBook;                   /* the currently open book */
+static char glArticle[GL_ARTICLE_BUF];  /* decoded article text */
+static word glArticleLen;               /* length of glArticle */
+static dword glDocHeight;               /* last doc bounds height set */
+
+/*----------------------------------------------------------------------
+ * UI objects
+ *---------------------------------------------------------------------*/
+
+@start AppResource;
+
+@object GenApplicationClass GeoLexApp = {
+    GI_visMoniker = list { @GeoLexTextMoniker };
+    GI_comp = @GeoLexPrimary;
+    gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_WINDOWS) = @GeoLexPrimary;
+}
+
+@visMoniker GeoLexTextMoniker = "C GeoLex";
+
+@end AppResource;
+
+
+@start Interface;
+
+@object GenPrimaryClass GeoLexPrimary = {
+    GI_comp = @BookMenu, @GeoLexSearchText, @GeoLexWordList,
+              @GeoLexArticleView;
+    ATTR_GEN_DISPLAY_NOT_MINIMIZABLE;
+    HINT_SIZE_WINDOW_AS_DESIRED;
+}
+
+/*
+ * Books menu: one item per dictionary book.  The item identifiers map
+ * 1:1 to the glBookNames[] index.
+ */
+@object GenInteractionClass BookMenu = {
+    GI_visMoniker = "Books";
+    GII_visibility = GIV_POPUP;
+    GI_comp = @BookGroup;
+}
+
+@object GenItemGroupClass BookGroup = {
+    GIGI_selection = 0;
+    GIGI_numSelections = 1;
+    GIGI_applyMsg = MSG_GLP_BOOK_APPLY;
+    GIGI_destination = process;
+    GI_comp = @BookItem0, @BookItem1, @BookItem2, @BookItem3, @BookItem4;
+}
+
+@object GenItemClass BookItem0 = {
+    GI_visMoniker = "Meyers";
+    GII_identifier = 0;
+}
+
+@object GenItemClass BookItem1 = {
+    GI_visMoniker = "Duden";
+    GII_identifier = 1;
+}
+
+@object GenItemClass BookItem2 = {
+    GI_visMoniker = "DE";
+    GII_identifier = 2;
+}
+
+@object GenItemClass BookItem3 = {
+    GI_visMoniker = "ED";
+    GII_identifier = 3;
+}
+
+@object GenItemClass BookItem4 = {
+    GI_visMoniker = "COED";
+    GII_identifier = 4;
+}
+
+/* Search line: Enter applies the prefix search. */
+@object GenTextClass GeoLexSearchText = {
+    GTXI_destination = process;
+    GTXI_applyMsg = MSG_GLP_SEARCH_APPLY;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_DEFAULT_FOCUS;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+}
+
+/* Headword list: items are decoded from the book on demand. */
+@object GenDynamicListClass GeoLexWordList = {
+    GIGI_selection = 0;
+    GIGI_numSelections = 1;
+    GIGI_applyMsg = MSG_GLP_WORD_APPLY;
+    GIGI_destination = process;
+    GDLI_queryMsg = MSG_GLP_WORD_QUERY;
+    GDLI_numItems = 0;
+    HINT_ITEM_GROUP_SCROLLABLE;
+    HINT_FIXED_SIZE = { 0, (SST_LINES_OF_TEXT | 10), 10 };
+}
+
+/* Article view: the process draws the decoded article text. */
+@object GenViewClass GeoLexArticleView = {
+    GVI_horizAttrs = @default | GVDA_NO_LARGER_THAN_CONTENT;
+    GVI_vertAttrs = @default | GVDA_SCROLLABLE;
+    GVI_docBounds = { 0, 0, GL_DOC_WIDTH, 200 };
+    GVI_content = process;
+    ATTR_GEN_VIEW_DOES_NOT_ACCEPT_TEXT_INPUT;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+}
+
+@end Interface;
+
+/*----------------------------------------------------------------------
+ * Helpers
+ *---------------------------------------------------------------------*/
+
+/*
+ * Decode article idx into the global buffer and redraw the view.
+ * The document bounds are corrected while drawing (DrawArticle).
+ */
+static void ShowArticle(dword idx)
+{
+    glArticleLen = GLGetArticle(&glBook, idx, glArticle,
+                                sizeof(glArticle));
+    @call GeoLexArticleView::MSG_GEN_VIEW_REDRAW_CONTENT();
+}
+
+/*
+ * Close the current book (if any) and open the book with the given
+ * index, then fill the list and show the first article.
+ */
+static void OpenBook(word which)
+{
+    GLBookClose(&glBook);
+    glArticleLen = 0;
+    if (which >= GL_NUM_BOOKS) {
+        return;
+    }
+    if (!GLBookOpen(&glBook, glBookNames[which])) {
+        @call GeoLexWordList::MSG_GEN_DYNAMIC_LIST_INITIALIZE(0);
+        @call GeoLexArticleView::MSG_GEN_VIEW_REDRAW_CONTENT();
+        return;
+    }
+    @call GeoLexWordList::MSG_GEN_DYNAMIC_LIST_INITIALIZE(
+                                            (word)glBook.wc);
+    @call GeoLexWordList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(
+                                            0, FALSE);
+    ShowArticle(0);
+}
+
+/*
+ * Draw the current article text into the article view, wrapped at
+ * GL_DOC_WIDTH points.  Also adjusts the view document bounds to the
+ * wrapped height, so the vertical scrollbar matches the text.
+ */
+static void DrawArticle(GStateHandle gstate)
+{
+    static word lineOff[GL_MAX_LINES + 1];
+    word nlines = 1;
+    word lineH;
+    word x, y, i, end;
+    dword total;
+
+    lineH = GrFontMetrics(gstate, GFMI_HEIGHT_ROUNDED);
+    if (lineH < 8) {
+        lineH = 8;
+    }
+
+    if (glArticleLen == 0) {
+        GrDrawText(gstate, 4, lineH,
+                   "Kein Artikel geladen.", 21);
+        glDocHeight = (dword)lineH * 2 + 8;
+        @call GeoLexArticleView::MSG_GEN_VIEW_SET_DOC_BOUNDS(
+                                glDocHeight, GL_DOC_WIDTH, 0, 0);
+        return;
+    }
+
+    /* wrap the article into lines at the document width */
+    lineOff[0] = 0;
+    x = 0;
+    for (i = 0; i < glArticleLen && nlines < GL_MAX_LINES; i++) {
+        char ch = glArticle[i];
+        word w;
+        if (ch == '\n') {
+            lineOff[nlines++] = i + 1;
+            x = 0;
+            continue;
+        }
+        w = (word)(GrCharWidth(gstate, (word)(byte)ch) >> 16);
+        if (x + w > GL_DOC_WIDTH - 8 && x > 0) {
+            lineOff[nlines++] = i;
+            x = 0;
+        }
+        x += w;
+    }
+
+    /* draw the lines */
+    y = lineH - 2;
+    for (i = 0; i < nlines; i++) {
+        end = (i + 1 < nlines) ? lineOff[i + 1] : glArticleLen;
+        if (end > lineOff[i] && glArticle[end - 1] == '\n') {
+            end--;
+        }
+        if (end > lineOff[i]) {
+            GrDrawText(gstate, 4, y, glArticle + lineOff[i],
+                       end - lineOff[i]);
+        }
+        y += lineH;
+    }
+
+    /* keep the view bounds in sync with the drawn content */
+    total = (dword)nlines * (dword)lineH + 8;
+    if (total != glDocHeight) {
+        glDocHeight = total;
+        @call GeoLexArticleView::MSG_GEN_VIEW_SET_DOC_BOUNDS(
+                                glDocHeight, GL_DOC_WIDTH, 0, 0);
+    }
+}
+
+/*----------------------------------------------------------------------
+ * Method handlers
+ *---------------------------------------------------------------------*/
+
+@method GeoLexProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
+{
+    @callsuper();
+    OpenBook(0);
+}
+
+@method GeoLexProcessClass, MSG_GEN_PROCESS_CLOSE_APPLICATION
+{
+    MemHandle mh;
+
+    GLBookClose(&glBook);
+    mh = @callsuper();
+    return mh;
+}
+
+/*
+ * Redraw the exposed portion of the article view.
+ */
+@method GeoLexProcessClass, MSG_META_EXPOSED
+{
+    GStateHandle gstate;
+
+    gstate = GrCreateState(win);
+    GrBeginUpdate(gstate);
+    DrawArticle(gstate);
+    GrEndUpdate(gstate);
+    GrDestroyState(gstate);
+}
+
+/*
+ * Enter in the search line: lowercase the text, find the first
+ * headword with that prefix, select it and show its article.
+ */
+@method GeoLexProcessClass, MSG_GLP_SEARCH_APPLY
+{
+    char buf[64];
+    word len, i;
+    dword idx;
+
+    len = @call GeoLexSearchText::MSG_VIS_TEXT_GET_ALL_PTR(buf);
+    if (len >= sizeof(buf)) {
+        len = sizeof(buf) - 1;
+    }
+    buf[len] = '\0';
+    for (i = 0; i < len; i++) {
+        if (buf[i] >= 'A' && buf[i] <= 'Z') {
+            buf[i] += ('a' - 'A');
+        }
+    }
+    if (len == 0) {
+        return;
+    }
+    idx = GLFindPrefix(&glBook, buf);
+    if (idx < glBook.wc) {
+        @call GeoLexWordList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(
+                                        (word)idx, FALSE);
+        @call GeoLexWordList::MSG_GEN_ITEM_GROUP_MAKE_ITEM_VISIBLE(
+                                        (word)idx);
+        ShowArticle(idx);
+    }
+}
+
+/*
+ * The list asks for the display text of one headword.
+ */
+@method GeoLexProcessClass, MSG_GLP_WORD_QUERY
+{
+    char buf[GL_MAXWORD];
+
+    if (GLWordAt(&glBook, (dword)item, buf, sizeof(buf))) {
+        @call list::MSG_GEN_DYNAMIC_LIST_REPLACE_ITEM_TEXT(item, buf);
+    }
+}
+
+/*
+ * The user applied a selection in the headword list.
+ */
+@method GeoLexProcessClass, MSG_GLP_WORD_APPLY
+{
+    if (selection < glBook.wc) {
+        ShowArticle((dword)selection);
+    }
+}
+
+/*
+ * The user picked another book in the Books menu.
+ */
+@method GeoLexProcessClass, MSG_GLP_BOOK_APPLY
+{
+    OpenBook((word)selection);
+}
