@@ -5,19 +5,21 @@
  * UI layout:
  *
  *      +--------------------------------------------+
- *      | Books menu                                 |
+ *      | Books menu  | Edit menu                   |
  *      | search line (full width)                   |
  *      | +-----------------+  +--------------------+ |
- *      | | headword list   |  | article view       | |
- *      | | (scrollable)    |  | (scrollable)       | |
+ *      | | headword list   |  | article text       | |
+ *      | | (scrollable)    |  | (scrollable, wrap) | |
  *      | +-----------------+  +--------------------+ |
  *      +--------------------------------------------+
  *
- * The decoder lives in geand.c/geand.h and is UI independent.
+ * The article pane is a scrollable read-only GenText: it wraps at word
+ * boundaries, adopts the pane width, and supports Copy via the Edit
+ * menu.  Format markers from the decoder are stripped before display
+ * (styled rendering via VisText char-attr runs is a follow-up).
  *
  * ATTENTION: all UI strings are English and live in StringsResource
- * so they can be translated with a resource editor.  Book titles
- * are proper nouns and stay as GenItem monikers.
+ * so they can be translated with a resource editor.
  *
  * AUTHOR: Codex/MeyerK
  */
@@ -28,12 +30,6 @@
 
 /* Article text buffer; the largest known article is below 1KB. */
 #define GL_ARTICLE_BUF          8192
-
-/* Document width of the article view, in points (72/inch). */
-#define GL_DOC_WIDTH            480
-
-/* Wrapped lines we track while drawing one article. */
-#define GL_MAX_LINES            256
 
 /* The five CompLex books, also the menu entries in this order. */
 static const char *const glBookNames[] = {
@@ -62,8 +58,6 @@ static const char *const glBookNames[] = {
 
 static GLBook glBook;                   /* the currently open book */
 static char glArticle[GL_ARTICLE_BUF];  /* decoded article text */
-static word glArticleLen;               /* length of glArticle */
-static dword glDocHeight;               /* last doc bounds height set */
 
 /*----------------------------------------------------------------------
  * UI objects
@@ -86,14 +80,17 @@ static dword glDocHeight;               /* last doc bounds height set */
 @start Interface;
 
 @object GenPrimaryClass GeoLexPrimary = {
-    GI_comp = @BookMenu, @GeoLexSearchBar, @GeoLexSplitView;
+    GI_comp = @BookMenu, @GeoLexEditMenu,
+              @GeoLexSearchBar, @GeoLexSplitView;
     ATTR_GEN_DISPLAY_NOT_MINIMIZABLE;
     HINT_SIZE_WINDOW_AS_DESIRED;
 }
 
 /*
  * Books menu: one item per dictionary book.  The item identifiers
- * map 1:1 to the glBookNames[] index.
+ * map 1:1 to the glBookNames[] index.  Book titles use GEOS charset
+ * bytes; the hex escapes are split out of the string literal so the
+ * following character is not eaten as part of the escape.
  */
 @object GenInteractionClass BookMenu = {
     GI_visMoniker = "Books";
@@ -110,13 +107,15 @@ static dword glDocHeight;               /* last doc bounds height set */
     ATTR_GEN_INIT_FILE_KEY = "book";
 }
 
+/* Meyers Großes Handlexikon (ß = \247 = 0xa7) */
 @object GenItemClass BookItem0 = {
-    GI_visMoniker = "Meyers Gro\xa7es Handlexikon";
+    GI_visMoniker = "Meyers Gro\247es Handlexikon";
     GII_identifier = 0;
 }
 
+/* Duden Bedeutungswörterbuch (ö = \232 = 0x9a) */
 @object GenItemClass BookItem1 = {
-    GI_visMoniker = "Duden Bedeutungsw\xaarterbuch";
+    GI_visMoniker = "Duden Bedeutungsw\232rterbuch";
     GII_identifier = 1;
 }
 
@@ -135,6 +134,20 @@ static dword glDocHeight;               /* last doc bounds height set */
     GII_identifier = 4;
 }
 
+/* Edit menu: Copy to clipboard (provided by GenEditControl). */
+@object GenInteractionClass GeoLexEditMenu = {
+    GI_visMoniker = "Edit";
+    GII_visibility = GIV_POPUP;
+    GI_comp = @GeoLexEditControl;
+}
+
+@object GenEditControlClass GeoLexEditControl = {
+    ATTR_GEN_CONTROL_REQUIRE_UI =
+        GECF_COPY | GECF_SELECT_ALL;
+    ATTR_GEN_CONTROL_PROHIBIT_UI =
+        GECF_CUT | GECF_PASTE | GECF_DELETE | GECF_CHAR_MAP;
+}
+
 /* Search bar: full-width row above the split view. */
 @object GenInteractionClass GeoLexSearchBar = {
     GI_comp = @GeoLexSearchText;
@@ -142,7 +155,6 @@ static dword glDocHeight;               /* last doc bounds height set */
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
-/* Search line: Enter applies the prefix search. */
 @object GenTextClass GeoLexSearchText = {
     GTXI_destination = process;
     GTXI_applyMsg = MSG_GLP_SEARCH_APPLY;
@@ -155,7 +167,7 @@ static dword glDocHeight;               /* last doc bounds height set */
 
 /* Split view: headword list on the left, article on the right. */
 @object GenInteractionClass GeoLexSplitView = {
-    GI_comp = @GeoLexWordList, @GeoLexArticleView;
+    GI_comp = @GeoLexWordList, @GeoLexArticleText;
     HINT_ORIENT_CHILDREN_HORIZONTALLY;
     HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
@@ -175,15 +187,17 @@ static dword glDocHeight;               /* last doc bounds height set */
     ATTR_GEN_INIT_FILE_KEY = "entry";
 }
 
-/* Article view: the process draws the decoded article text. */
-@object GenViewClass GeoLexArticleView = {
-    GVI_horizAttrs = @default | GVDA_NO_LARGER_THAN_CONTENT;
-    GVI_vertAttrs = @default | GVDA_SCROLLABLE;
-    GVI_docBounds = { 0, 0, GL_DOC_WIDTH, 200 };
-    GVI_content = process;
-    ATTR_GEN_VIEW_DOES_NOT_ACCEPT_TEXT_INPUT;
-    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+/*
+ * Article text: read-only, scrollable, word-wrapping GenText.
+ * The process sets the text via MSG_VIS_TEXT_REPLACE_ALL_PTR after
+ * stripping format markers.  Copy works via the Edit menu.
+ */
+@object GenTextClass GeoLexArticleText = {
+    GI_attrs = @default | GA_READ_ONLY;
+    GTXI_attrs = @default | GTA_INIT_SCROLLING;
+    GTXI_maxLength = GL_ARTICLE_BUF;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
 }
 
 @end Interface;
@@ -203,14 +217,60 @@ static dword glDocHeight;               /* last doc bounds height set */
  *---------------------------------------------------------------------*/
 
 /*
- * Decode article idx into the global buffer and redraw the view.
- * The document bounds are corrected while drawing (DrawArticle).
+ * Strip the inline format markers the decoder keeps in-band so the
+ * article text can be set into a plain GenText.  0x1b+arg, 0xb1 and
+ * 0xb2 are removed; 0xb0 is already dropped by the decoder.
+ *
+ * ATTENTION: styled rendering via VisText character attribute runs
+ * would keep these markers and map them to char-attr tokens.
+ */
+static word glStripMarkers(const char *src, word srclen, char *dst,
+                           word dstcap)
+{
+    word si = 0, dn = 0;
+    while (si < srclen && dn + 1 < dstcap) {
+        byte c = (byte)src[si];
+        if (c == 0x1b) {
+            si += 2;
+        } else if (c == 0xb1 || c == 0xb2) {
+            si++;
+        } else {
+            dst[dn++] = src[si++];
+        }
+    }
+    dst[dn] = '\0';
+    return dn;
+}
+
+/*
+ * Decode article idx, strip format markers, and set the text into the
+ * article GenText.
  */
 static void ShowArticle(dword idx)
 {
-    glArticleLen = GLGetArticle(&glBook, idx, glArticle,
+    char raw[GL_ARTICLE_BUF];
+    word rawlen, artlen;
+
+    rawlen = GLGetArticle(&glBook, idx, raw, sizeof(raw));
+    if (rawlen > 0) {
+        artlen = glStripMarkers(raw, rawlen, glArticle,
                                 sizeof(glArticle));
-    @call GeoLexArticleView::MSG_GEN_VIEW_REDRAW_CONTENT();
+    } else {
+        const char *s = (const char *)LMemDeref(@GeoLexNoArticleText);
+        artlen = 0;
+        while (s[artlen]) {
+            artlen++;
+        }
+        {
+            word k;
+            for (k = 0; k < artlen; k++) {
+                glArticle[k] = s[k];
+            }
+        }
+        glArticle[artlen] = '\0';
+    }
+    @call GeoLexArticleText::MSG_VIS_TEXT_REPLACE_ALL_PTR(
+                                    glArticle, artlen);
 }
 
 /*
@@ -220,13 +280,12 @@ static void ShowArticle(dword idx)
 static void OpenBook(word which)
 {
     GLBookClose(&glBook);
-    glArticleLen = 0;
     if (which >= GL_NUM_BOOKS) {
         return;
     }
     if (!GLBookOpen(&glBook, glBookNames[which])) {
         @call GeoLexWordList::MSG_GEN_DYNAMIC_LIST_INITIALIZE(0);
-        @call GeoLexArticleView::MSG_GEN_VIEW_REDRAW_CONTENT();
+        ShowArticle(0);
         return;
     }
     @call GeoLexWordList::MSG_GEN_DYNAMIC_LIST_INITIALIZE(
@@ -236,136 +295,6 @@ static void OpenBook(word which)
     ShowArticle(0);
 }
 
-/*
- * Draw the current article text into the article view, wrapped at
- * GL_DOC_WIDTH points.  Inline format markers toggle bold/italic via
- * GrSetTextStyle; runs between markers are drawn with GrDrawTextAtCP.
- * Also adjusts the view document bounds to the wrapped height.
- */
-static void DrawArticle(GStateHandle gstate)
-{
-    static word lineOff[GL_MAX_LINES + 1];
-    word nlines = 1;
-    word lineH;
-    word x, y, i;
-    dword total;
-    byte curStyle = 0;
-
-    lineH = GrFontMetrics(gstate, GFMI_HEIGHT_ROUNDED);
-    if (lineH < 8) {
-        lineH = 8;
-    }
-    GrSetTextStyle(gstate, 0, TS_BOLD | TS_ITALIC);
-
-    if (glArticleLen == 0) {
-        const char *s = (const char *)LMemDeref(@GeoLexNoArticleText);
-        word sl = 0;
-        while (s[sl]) { sl++; }
-        GrDrawText(gstate, 4, lineH, s, sl);
-        glDocHeight = (dword)lineH * 2 + 8;
-        @call GeoLexArticleView::MSG_GEN_VIEW_SET_DOC_BOUNDS(
-                                glDocHeight, GL_DOC_WIDTH, 0, 0);
-        return;
-    }
-
-    /* wrap the article into lines at the document width;
-     * format markers (0x1b+arg, 0xb1, 0xb2) have zero width */
-    lineOff[0] = 0;
-    x = 0;
-    i = 0;
-    while (i < glArticleLen && nlines < GL_MAX_LINES) {
-        byte c = (byte)glArticle[i];
-        word w;
-        if (c == 0x1b) {
-            i += 2;
-            continue;
-        }
-        if (c == 0xb1 || c == 0xb2) {
-            i++;
-            continue;
-        }
-        if (c == '\n') {
-            lineOff[nlines++] = i + 1;
-            x = 0;
-            i++;
-            continue;
-        }
-        w = (word)(GrCharWidth(gstate, (word)c) >> 16);
-        if (x + w > GL_DOC_WIDTH - 8 && x > 0) {
-            lineOff[nlines++] = i;
-            x = 0;
-        }
-        x += w;
-        i++;
-    }
-
-    /* draw the lines with styled runs */
-    y = lineH - 2;
-    for (i = 0; i < nlines; i++) {
-        word start = lineOff[i];
-        word end = (i + 1 < nlines) ? lineOff[i + 1] : glArticleLen;
-        word j = start;
-
-        GrMoveTo(gstate, 4, y);
-        while (j < end) {
-            byte c = (byte)glArticle[j];
-            word runStart = j;
-            word runLen = 0;
-            byte newStyle = curStyle;
-
-            while (j < end) {
-                c = (byte)glArticle[j];
-                if (c == '\n') {
-                    break;
-                }
-                if (c == 0x1b && j + 1 < end) {
-                    if (glArticle[j + 1] == 'b') {
-                        newStyle |= TS_BOLD;
-                    } else if (glArticle[j + 1] == 'S') {
-                        newStyle &= ~TS_BOLD;
-                    }
-                    break;
-                }
-                if (c == 0xb1) {
-                    newStyle |= TS_ITALIC;
-                    break;
-                }
-                if (c == 0xb2) {
-                    newStyle &= ~TS_ITALIC;
-                    break;
-                }
-                runLen++;
-                j++;
-            }
-            if (runLen > 0) {
-                GrDrawTextAtCP(gstate, glArticle + runStart, runLen);
-            }
-            if (j < end) {
-                if ((byte)glArticle[j] == 0x1b) {
-                    j += 2;
-                } else {
-                    j++;
-                }
-                if (newStyle != curStyle) {
-                    GrSetTextStyle(gstate,
-                                   newStyle & ~curStyle,
-                                   curStyle & ~newStyle);
-                    curStyle = newStyle;
-                }
-            }
-        }
-        y += lineH;
-    }
-
-    /* keep the view bounds in sync with the drawn content */
-    total = (dword)nlines * (dword)lineH + 8;
-    if (total != glDocHeight) {
-        glDocHeight = total;
-        @call GeoLexArticleView::MSG_GEN_VIEW_SET_DOC_BOUNDS(
-                                glDocHeight, GL_DOC_WIDTH, 0, 0);
-    }
-}
-
 /*----------------------------------------------------------------------
  * Method handlers
  *---------------------------------------------------------------------*/
@@ -373,7 +302,7 @@ static void DrawArticle(GStateHandle gstate)
 @method GeoLexProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
 {
     @callsuper();
-    /* The INIT_FILE restore fires MSG_GLP_BOOK_APPLY during @callsuper;
+    /* INIT_FILE restore fires MSG_GLP_BOOK_APPLY during @callsuper;
      * on first run (no saved state) no apply fires, so open book 0. */
     if (!glBook.fh) {
         OpenBook(0);
@@ -387,20 +316,6 @@ static void DrawArticle(GStateHandle gstate)
     GLBookClose(&glBook);
     mh = @callsuper();
     return mh;
-}
-
-/*
- * Redraw the exposed portion of the article view.
- */
-@method GeoLexProcessClass, MSG_META_EXPOSED
-{
-    GStateHandle gstate;
-
-    gstate = GrCreateState(win);
-    GrBeginUpdate(gstate);
-    DrawArticle(gstate);
-    GrEndUpdate(gstate);
-    GrDestroyState(gstate);
 }
 
 /*
