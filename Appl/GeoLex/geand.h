@@ -76,27 +76,28 @@ typedef struct {
  * Returns TRUE on success, FALSE if the file is missing or malformed.
  * On failure *book is left zeroed and safe to pass to GLBookClose.
  */
-Boolean GLBookOpen(GLBook *book, const char *name);
+Boolean _pascal GLBookOpen(GLBook *book, const char *name);
 
 /* Close the book and free all blocks.  Safe on a zeroed struct. */
-void GLBookClose(GLBook *book);
+void _pascal GLBookClose(GLBook *book);
 
 /*
  * Decode headword idx (0-based) into buf in display form (first letter
  * capitalized, GEOS charset).  Returns the string length, 0 on error.
  */
-word GLWordAt(const GLBook *book, dword idx, char *buf, word cap);
+word _pascal GLWordAt(const GLBook *book, dword idx, char *buf, word cap);
 
 /*
  * Binary search: first headword (lowercase display form) >= prefix.
  * Returns the 0-based index, or wc if no word is >= prefix.
  */
-dword GLFindPrefix(const GLBook *book, const char *prefix);
+dword _pascal GLFindPrefix(const GLBook *book, const char *prefix);
 
 /*
- * Decode article idx (0-based) into buf as plain GEOS text (format
- * markers stripped).  Returns text length in bytes, 0 on error.
+ * Decode article idx (0-based) into buf as GEOS text with inline
+ * format markers retained for styled rendering (see geand.c).
+ * Returns text length in bytes, 0 on error.
  */
-word GLGetArticle(const GLBook *book, dword idx, char *buf, word cap);
+word _pascal GLGetArticle(const GLBook *book, dword idx, char *buf, word cap);
 
 #endif /* GEAND_H */

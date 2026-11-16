@@ -385,7 +385,7 @@ static word GLWordAtMode(const GLBook *book, dword idx, char *buf,
  * Decode headword idx into buf in display form (first letter
  * capitalized).
  */
-word GLWordAt(const GLBook *book, dword idx, char *buf, word cap)
+word _pascal GLWordAt(const GLBook *book, dword idx, char *buf, word cap)
 {
     return GLWordAtMode(book, idx, buf, cap, TRUE);
 }
@@ -396,7 +396,7 @@ word GLWordAt(const GLBook *book, dword idx, char *buf, word cap)
  * Each probe decodes one record block, so this costs about
  * log2(wc) record reads - fast enough for interactive search.
  */
-dword GLFindPrefix(const GLBook *book, const char *prefix)
+dword _pascal GLFindPrefix(const GLBook *book, const char *prefix)
 {
     dword lo = 0;
     dword hi = book->wc;
@@ -494,22 +494,29 @@ static Boolean glArticleLookup(const GLBook *book, const byte *masters,
 }
 
 /*
- * Decode article idx into buf as plain GEOS text.  Port of
- * native/and.c and_get_article with two changes: the data page is read
- * from the file on demand, and output characters are converted
- * CP850 -> GEOS charset instead of UTF-8.
+ * Decode article idx into buf as GEOS text with inline format
+ * markers retained for styled rendering.
  *
- * Format markers are stripped: ESC+next byte, 0xb1 (highlight on),
- * 0xb2 (highlight off), 0xb0 (separator, never in text).
+ * The data page is read from the file on demand; output characters
+ * are converted CP850 -> GEOS charset.  The format markers are kept
+ * in-band so the draw layer can toggle styles:
+ *
+ *   0x1b 0x62 ('b')  bold ON
+ *   0x1b 0x53 ('S')  bold OFF
+ *   0xb1             highlight (italic) ON
+ *   0xb2             highlight (italic) OFF
+ *
+ * 0xb0 (the article separator) never appears in text and is dropped.
+ *
+ * Port of native/and.c and_get_article.
  */
-word GLGetArticle(const GLBook *book, dword idx, char *buf, word cap)
+word _pascal GLGetArticle(const GLBook *book, dword idx, char *buf, word cap)
 {
     byte *page, *tokoff;
     const byte *tokdata, *masters;
     dword pg, sum, bit, counter, val, ti, a, b;
     word outlen = 0;
     Boolean artstart = FALSE;
-    Boolean skippingEsc = FALSE;
 
     buf[0] = '\0';
     if (!book->fh || idx >= book->wc || book->artTokn == 0 || cap < 16) {
@@ -557,20 +564,27 @@ word GLGetArticle(const GLBook *book, dword idx, char *buf, word cap)
                  * at 0.  Token val spans [off[val-1], off[val]). */
                 a = (val > 0) ? rd16(tokoff + (val - 1) * 2) : 0;
                 b = rd16(tokoff + val * 2);
-                for (ti = a; ti < b && outlen + 4 < cap; ti++) {
+                for (ti = a; ti < b && outlen + 4 < cap; ) {
                     byte c = tokdata[ti];
                     if (c == 0x1b) {
-                        skippingEsc = TRUE;
-                        continue;
+                        /* ESC + arg: emit both bytes verbatim */
+                        if (ti + 1 < b) {
+                            buf[outlen++] = 0x1b;
+                            buf[outlen++] = tokdata[ti + 1];
+                            ti += 2;
+                        } else {
+                            ti++;
+                        }
+                    } else if (c == 0xb1 || c == 0xb2) {
+                        /* highlight on/off: emit verbatim */
+                        buf[outlen++] = c;
+                        ti++;
+                    } else if (c == 0xb0) {
+                        ti++;       /* separator, never in text */
+                    } else {
+                        buf[outlen++] = glCpToGeos(c);
+                        ti++;
                     }
-                    if (skippingEsc) {
-                        skippingEsc = FALSE;
-                        continue;
-                    }
-                    if (c == 0xb1 || c == 0xb2 || c == 0xb0) {
-                        continue;
-                    }
-                    buf[outlen++] = glCpToGeos(c);
                 }
             }
         }
@@ -591,7 +605,7 @@ done:
  * Close a book.  Frees all blocks and closes the file.  Safe to call
  * on a zeroed struct (all handles 0).
  */
-void GLBookClose(GLBook *book)
+void _pascal GLBookClose(GLBook *book)
 {
     if (book->fh) {
         FileClose(book->fh, FALSE);
@@ -834,17 +848,28 @@ static Boolean glLoadArticles(GLBook *book)
     }
     book->artIdx = sOff + idxOff;
 
-    /* master pages: (wc/div + 1) pages of 32 bytes, starting at idx+32 */
+    /* master pages: (wc/div + 1) pages of 32 bytes, starting at idx+32.
+     * Allocate one extra page: the lookup walk reads blk[4+entry] for
+     * entry up to 28, i.e. one byte past a 32-byte master page; that
+     * byte belongs to the next page in the file.  Read it from the
+     * file so the last master page sees the real byte, not padding. */
     {
         word npages = (word)(book->wc / book->artDiv) + 1;
-        book->idxH = glAlloc(npages * 32);
+        word want = (word)(npages + 1) * 32;
+        byte *p;
+
+        book->idxH = glAlloc(want);
         if (!book->idxH) {
             return FALSE;
         }
-        if (!glReadAt(book->fh, book->artIdx + 32,
-                      (byte *)MemLock(book->idxH), npages * 32)) {
-            MemUnlock(book->idxH);
-            return FALSE;
+        p = (byte *)MemLock(book->idxH);
+        /* read npages+1 pages if the file has them; fall back to
+         * npages (the rest stays zero from HAF_ZERO_INIT) */
+        if (!glReadAt(book->fh, book->artIdx + 32, p, want)) {
+            if (!glReadAt(book->fh, book->artIdx + 32, p, npages * 32)) {
+                MemUnlock(book->idxH);
+                return FALSE;
+            }
         }
         MemUnlock(book->idxH);
     }
@@ -884,7 +909,7 @@ static FileHandle glTryOpen(StandardPath sp, const char *path, const char *name)
  * in GEOS format).  Falls back to a plain "<name>.AND" in the same
  * standard path.
  */
-Boolean GLBookOpen(GLBook *book, const char *name)
+Boolean _pascal GLBookOpen(GLBook *book, const char *name)
 {
     byte hdr[4];
 

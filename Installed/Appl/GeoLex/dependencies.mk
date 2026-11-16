@@ -29,4 +29,4 @@ geolex.eobj: geos.h heap.h geode.h resource.h ec.h object.h lmem.h \
 geand.obj \
 geand.eobj: geand.h geos.h file.h heap.h Ansi/string.h
 
-geolexEC.geo geolex.geo : geos.ldf ui.ldf 
+geolexEC.geo geolex.geo : geos.ldf ui.ldf ansic.ldf 

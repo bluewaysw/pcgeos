@@ -23,8 +23,8 @@ longname "GeoLex"
 #
 # DB Token
 #
-tokenchars "GLex"
-tokenid 8
+tokenchars "cntb"
+tokenid 0
 usernotes ""
 #
 # Heapspace: rough non-discardable memory usage of the application.
@@ -54,3 +54,4 @@ library ansic
 #
 resource AppResource ui-object
 resource Interface   ui-object
+resource StringsResource lmem read-only shared
