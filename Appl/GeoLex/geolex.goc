@@ -31,11 +31,12 @@
 /* Article text buffer; the largest known article is below 1KB. */
 #define GL_ARTICLE_BUF          8192
 
-/* The five CompLex books, also the menu entries in this order. */
-static const char *const glBookNames[] = {
-    "MEYERS", "DUDEN", "DE", "ED", "COED"
-};
-#define GL_NUM_BOOKS    5
+/* Maximum number of book menu items defined in the UI. */
+#define GL_NUM_BOOK_ITEMS   8
+
+/* Discovered book files (filled at startup by GLScanBooks). */
+static GLBookInfo glBooks[GL_MAX_BOOKS];
+static word glNumBooks;
 
 /*----------------------------------------------------------------------
  * Class definitions
@@ -116,8 +117,8 @@ static char glArticle[GL_ARTICLE_BUF];  /* decoded article text */
     GI_visMoniker = "Copyright (c) 2026 Codex/MeyerK";
 }
 /*
- * Books menu: one item per dictionary book.  The item identifiers
- * map 1:1 to the glBookNames[] index.
+ * Books menu: items are filled dynamically at startup from the
+ * .AND files found in userdata\LEX.  Up to GL_NUM_BOOK_ITEMS slots.
  */
 @object GenInteractionClass BookMenu = {
     GI_visMoniker = "Books";
@@ -130,35 +131,57 @@ static char glArticle[GL_ARTICLE_BUF];  /* decoded article text */
     GIGI_numSelections = 1;
     GIGI_applyMsg = MSG_GLP_BOOK_APPLY;
     GIGI_destination = process;
-    GI_comp = @BookItem0, @BookItem1, @BookItem2, @BookItem3, @BookItem4;
+    GI_comp = @BookItem0, @BookItem1, @BookItem2, @BookItem3,
+              @BookItem4, @BookItem5, @BookItem6, @BookItem7;
     ATTR_GEN_INIT_FILE_KEY = "book";
 }
 
-/* Meyers Großes Handlexikon (ß = \247 = 0xa7) */
 @object GenItemClass BookItem0 = {
-    GI_visMoniker = "Meyers Gro\247es Handlexikon";
+    GI_visMoniker = "";
     GII_identifier = 0;
+    GI_states = @default & ~GS_ENABLED;
 }
 
-/* Duden Bedeutungswörterbuch (ö = \232 = 0x9a) */
 @object GenItemClass BookItem1 = {
-    GI_visMoniker = "Duden Bedeutungsw\232rterbuch";
+    GI_visMoniker = "";
     GII_identifier = 1;
+    GI_states = @default & ~GS_ENABLED;
 }
 
 @object GenItemClass BookItem2 = {
-    GI_visMoniker = "Langenscheidt Deutsch-Englisch";
+    GI_visMoniker = "";
     GII_identifier = 2;
+    GI_states = @default & ~GS_ENABLED;
 }
 
 @object GenItemClass BookItem3 = {
-    GI_visMoniker = "Langenscheidt Englisch-Deutsch";
+    GI_visMoniker = "";
     GII_identifier = 3;
+    GI_states = @default & ~GS_ENABLED;
 }
 
 @object GenItemClass BookItem4 = {
-    GI_visMoniker = "Concise Oxford Dictionary";
+    GI_visMoniker = "";
     GII_identifier = 4;
+    GI_states = @default & ~GS_ENABLED;
+}
+
+@object GenItemClass BookItem5 = {
+    GI_visMoniker = "";
+    GII_identifier = 5;
+    GI_states = @default & ~GS_ENABLED;
+}
+
+@object GenItemClass BookItem6 = {
+    GI_visMoniker = "";
+    GII_identifier = 6;
+    GI_states = @default & ~GS_ENABLED;
+}
+
+@object GenItemClass BookItem7 = {
+    GI_visMoniker = "";
+    GII_identifier = 7;
+    GI_states = @default & ~GS_ENABLED;
 }
 
 /*
@@ -308,15 +331,16 @@ static void ShowArticle(dword idx)
 
 /*
  * Close the current book (if any) and open the book with the given
- * index, then fill the list and show the first article.
+ * index from the scanned list, then fill the list and show the first
+ * article.
  */
 static void OpenBook(word which)
 {
     GLBookClose(&glBook);
-    if (which >= GL_NUM_BOOKS) {
+    if (which >= glNumBooks) {
         return;
     }
-    if (!GLBookOpen(&glBook, glBookNames[which])) {
+    if (!GLBookOpen(&glBook, glBooks[which].name)) {
         @call GeoLexWordList::MSG_GEN_DYNAMIC_LIST_INITIALIZE(0);
         ShowArticle(0);
         return;
@@ -328,6 +352,29 @@ static void OpenBook(word which)
     ShowArticle(0);
 }
 
+/*
+ * Build the book menu from the scanned book list: set each item's
+ * moniker to the book title and enable it; disable unused slots.
+ */
+static void glBuildBookMenu(void)
+{
+    static const optr items[GL_NUM_BOOK_ITEMS] = {
+        @BookItem0, @BookItem1, @BookItem2, @BookItem3,
+        @BookItem4, @BookItem5, @BookItem6, @BookItem7
+    };
+    word i;
+
+    for (i = 0; i < GL_NUM_BOOK_ITEMS; i++) {
+        if (i < glNumBooks) {
+            @call items[i]::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(
+                                        glBooks[i].title, VUM_NOW);
+            @call items[i]::MSG_GEN_SET_ENABLED(VUM_NOW);
+        } else {
+            @call items[i]::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
+        }
+    }
+}
+
 /*----------------------------------------------------------------------
  * Method handlers
  *---------------------------------------------------------------------*/
@@ -335,10 +382,15 @@ static void OpenBook(word which)
 @method GeoLexProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
 {
     @callsuper();
-    /* INIT_FILE restore fires MSG_GLP_BOOK_APPLY during @callsuper;
-     * on first run (no saved state) no apply fires, so open book 0. */
     if (!glBook.fh) {
-        OpenBook(0);
+        /* first run: scan for books and build the menu */
+        glNumBooks = GLScanBooks(glBooks);
+        glBuildBookMenu();
+        if (glNumBooks > 0) {
+            OpenBook(0);
+        } else {
+            ShowArticle(0);
+        }
     }
 }
 

@@ -70,6 +70,27 @@ typedef struct {
 } GLBook;
 
 /*
+ * Maximum number of books GeoLex can handle at once.
+ */
+#define GL_MAX_BOOKS    8
+
+/*
+ * One discovered book file: its filename (base name, no path) and
+ * the short title read from the book-info block.
+ */
+typedef struct {
+    char    name[13];               /* base name, e.g. "MEYERS" */
+    char    title[40];              /* short title from book-info */
+} GLBookInfo;
+
+/*
+ * Scan userdata\LEX for *.AND files and fill the info array with
+ * their base names and short titles (read from each file's book-info
+ * block).  Returns the number of books found (0..GL_MAX_BOOKS).
+ */
+word _pascal GLScanBooks(GLBookInfo *infos);
+
+/*
  * Open one of the five known books by base name (e.g. "MEYERS").
  * The books live in the userdata area in the subfolder LEX
  * (userdata\LEX\<name>.AND).

@@ -24,6 +24,7 @@
 #include <geos.h>
 #include <file.h>
 #include <heap.h>
+#include <fileEnum.h>
 
 #include <string.h>
 
@@ -941,4 +942,156 @@ Boolean _pascal GLBookOpen(GLBook *book, const char *name)
         return FALSE;
     }
     return TRUE;
+}
+
+/*----------------------------------------------------------------------
+ * Book scanning
+ *---------------------------------------------------------------------*/
+
+/*
+ * Read the short title from a .AND file's book-info block.
+ * The book-info block is at dword[0]; the short title is a
+ * NUL-terminated CP850 string starting at byte 3 of the block
+ * (bytes 0-2 are marker/length bytes).  The title may have a
+ * leading marker char ('#', '0', etc.) which is stripped.
+ *
+ * Converts CP850 to GEOS charset and writes into out (NUL-terminated).
+ */
+static void glReadBookTitle(FileHandle fh, char *out, word outcap)
+{
+    byte hdr[4];
+    dword infoOff;
+    byte buf[48];
+    word i, n = 0;
+
+    out[0] = '\0';
+    if (outcap < 2 || !glReadAt(fh, 0, hdr, 4)) {
+        return;
+    }
+    infoOff = rd32(hdr);
+    /* read the first 48 bytes of the book-info block */
+    if (!glReadAt(fh, infoOff, buf, sizeof(buf))) {
+        return;
+    }
+    /* short title starts at byte 3 (after 0x00, marker, 0x00) */
+    if (buf[2] != 0) {
+        /* some files have a different prefix; scan for first
+         * printable run */
+        i = 0;
+        while (i < sizeof(buf) && (buf[i] < 0x20 || buf[i] > 0x7e)) {
+            i++;
+        }
+    } else {
+        i = 3;
+    }
+    /* copy and convert until NUL or end of buffer */
+    while (i < sizeof(buf) && n + 1 < outcap) {
+        byte c = buf[i];
+        if (c == 0) {
+            break;
+        }
+        i++;
+        /* strip leading marker chars */
+        if (n == 0 && (c == '#' || c == '0' || c == ' ' || c < 0x20)) {
+            continue;
+        }
+        out[n++] = glCpToGeos(c);
+    }
+    out[n] = '\0';
+}
+
+/*
+ * Scan userdata\LEX for .AND files and fill the info array.
+ * Returns the number of books found (0..GL_MAX_BOOKS).
+ */
+word _pascal GLScanBooks(GLBookInfo *infos)
+{
+    FileEnumParams params;
+    FileExtAttrDesc returnAttrs[2];
+    MemHandle bufH;
+    word numNoFit;
+    word count = 0;
+    char *names;
+
+    FileSetStandardPath(SP_USER_DATA);
+    FilePushDir();
+    FileSetCurrentPath(0, "LEX");
+
+    /* enumerate non-GEOS files, return just names */
+    returnAttrs[0].FEAD_attr = FEA_NAME;
+    returnAttrs[0].FEAD_value = (void *)0;
+    returnAttrs[0].FEAD_size = 0;
+    returnAttrs[0].FEAD_name = (void *)0;
+    returnAttrs[1].FEAD_attr = FEA_END_OF_LIST;
+
+    params.FEP_searchFlags = FESF_NON_GEOS;
+    params.FEP_returnAttrs = returnAttrs;
+    params.FEP_returnSize = sizeof(FileLongName);
+    params.FEP_matchAttrs = (void *)0;
+    params.FEP_bufSize = GL_MAX_BOOKS;
+    params.FEP_skipCount = 0;
+    params.FEP_callback = (void *)0;
+    params.FEP_callbackAttrs = (void *)0;
+    params.FEP_cbData1 = 0;
+    params.FEP_cbData2 = 0;
+    params.FEP_headerSize = 0;
+
+    if (FileEnum(&params, &bufH, &numNoFit) == 0xffff) {
+        FilePopDir();
+        return 0;
+    }
+    if (bufH == 0) {
+        FilePopDir();
+        return 0;
+    }
+
+    names = (char *)MemLock(bufH);
+    {
+        word i;
+        for (i = 0; i < numNoFit && count < GL_MAX_BOOKS; i++) {
+            char *fn = names + i * sizeof(FileLongName);
+            FileHandle fh;
+            word fnlen, j;
+
+            /* check for .AND extension (case-insensitive) */
+            fnlen = 0;
+            while (fn[fnlen]) {
+                fnlen++;
+            }
+            if (fnlen < 5) {
+                continue;
+            }
+            /* check last 4 chars are ".AND" (case-insensitive) */
+            if ((fn[fnlen-4] != '.' &&
+                 fn[fnlen-4] != '.') ||
+                (fn[fnlen-3] != 'A' && fn[fnlen-3] != 'a') ||
+                (fn[fnlen-2] != 'N' && fn[fnlen-2] != 'n') ||
+                (fn[fnlen-1] != 'D' && fn[fnlen-1] != 'd')) {
+                continue;
+            }
+
+            /* open the file and read the short title */
+            fh = FileOpen(fn, FILE_ACCESS_R | FILE_DENY_RW);
+            if (!fh) {
+                continue;
+            }
+            glReadBookTitle(fh, infos[count].title,
+                            sizeof(infos[count].title));
+            FileClose(fh, FALSE);
+
+            /* copy the base name (without .AND extension) */
+            if (fnlen - 4 >= sizeof(infos[count].name)) {
+                fnlen = sizeof(infos[count].name) - 1;
+            }
+            for (j = 0; j < fnlen - 4; j++) {
+                infos[count].name[j] = fn[j];
+            }
+            infos[count].name[fnlen - 4] = '\0';
+            count++;
+        }
+    }
+    MemUnlock(bufH);
+    MemFree(bufH);
+    FilePopDir();
+    return count;
 }

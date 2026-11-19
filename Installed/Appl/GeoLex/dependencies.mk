@@ -27,6 +27,6 @@ geolex.eobj: geos.h heap.h geode.h resource.h ec.h object.h lmem.h \
                 driver.h thread.h print.h Internal/spoolInt.h serialDr.h \
                 parallDr.h hugearr.h fileEnum.h geand.h
 geand.obj \
-geand.eobj: geand.h geos.h file.h heap.h Ansi/string.h
+geand.eobj: geand.h geos.h file.h heap.h fileEnum.h Ansi/string.h
 
 geolexEC.geo geolex.geo : geos.ldf ui.ldf ansic.ldf 
