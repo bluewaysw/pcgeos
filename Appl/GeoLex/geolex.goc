@@ -31,9 +31,6 @@
 /* Article text buffer; the largest known article is below 1KB. */
 #define GL_ARTICLE_BUF          8192
 
-/* Maximum number of book menu items defined in the UI. */
-#define GL_NUM_BOOK_ITEMS   8
-
 /* Discovered book files (filled at startup by GLScanBooks). */
 static GLBookInfo glBooks[GL_MAX_BOOKS];
 static word glNumBooks;
@@ -46,6 +43,7 @@ static word glNumBooks;
 
 @message void MSG_GLP_SEARCH_APPLY();
 @message (GEN_DYNAMIC_LIST_QUERY_MSG) MSG_GLP_WORD_QUERY;
+@message (GEN_DYNAMIC_LIST_QUERY_MSG) MSG_GLP_BOOK_QUERY;
 @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_GLP_WORD_APPLY;
 @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_GLP_BOOK_APPLY;
 
@@ -117,71 +115,25 @@ static char glArticle[GL_ARTICLE_BUF];  /* decoded article text */
     GI_visMoniker = "Copyright (c) 2026 Codex/MeyerK";
 }
 /*
- * Books menu: items are filled dynamically at startup from the
- * .AND files found in userdata\LEX.  Up to GL_NUM_BOOK_ITEMS slots.
+ * Books menu: a GenDynamicList so the number of entries adapts to
+ * however many .AND files are found in userdata\LEX.
  */
 @object GenInteractionClass BookMenu = {
     GI_visMoniker = "Books";
     GII_visibility = GIV_POPUP;
-    GI_comp = @BookGroup;
+    GI_comp = @BookList;
 }
 
-@object GenItemGroupClass BookGroup = {
+@object GenDynamicListClass BookList = {
     GIGI_selection = 0;
     GIGI_numSelections = 1;
+    GIGI_behaviorType = GIGBT_EXCLUSIVE;
     GIGI_applyMsg = MSG_GLP_BOOK_APPLY;
     GIGI_destination = process;
-    GI_comp = @BookItem0, @BookItem1, @BookItem2, @BookItem3,
-              @BookItem4, @BookItem5, @BookItem6, @BookItem7;
+    GDLI_queryMsg = MSG_GLP_BOOK_QUERY;
+    GDLI_numItems = 0;
+    HINT_ITEM_GROUP_SCROLLABLE;
     ATTR_GEN_INIT_FILE_KEY = "book";
-}
-
-@object GenItemClass BookItem0 = {
-    GI_visMoniker = "";
-    GII_identifier = 0;
-    GI_states = @default & ~GS_ENABLED;
-}
-
-@object GenItemClass BookItem1 = {
-    GI_visMoniker = "";
-    GII_identifier = 1;
-    GI_states = @default & ~GS_ENABLED;
-}
-
-@object GenItemClass BookItem2 = {
-    GI_visMoniker = "";
-    GII_identifier = 2;
-    GI_states = @default & ~GS_ENABLED;
-}
-
-@object GenItemClass BookItem3 = {
-    GI_visMoniker = "";
-    GII_identifier = 3;
-    GI_states = @default & ~GS_ENABLED;
-}
-
-@object GenItemClass BookItem4 = {
-    GI_visMoniker = "";
-    GII_identifier = 4;
-    GI_states = @default & ~GS_ENABLED;
-}
-
-@object GenItemClass BookItem5 = {
-    GI_visMoniker = "";
-    GII_identifier = 5;
-    GI_states = @default & ~GS_ENABLED;
-}
-
-@object GenItemClass BookItem6 = {
-    GI_visMoniker = "";
-    GII_identifier = 6;
-    GI_states = @default & ~GS_ENABLED;
-}
-
-@object GenItemClass BookItem7 = {
-    GI_visMoniker = "";
-    GII_identifier = 7;
-    GI_states = @default & ~GS_ENABLED;
 }
 
 /*
@@ -352,29 +304,6 @@ static void OpenBook(word which)
     ShowArticle(0);
 }
 
-/*
- * Build the book menu from the scanned book list: set each item's
- * moniker to the book title and make it usable; hide unused slots.
- */
-static void glBuildBookMenu(void)
-{
-    static const optr items[GL_NUM_BOOK_ITEMS] = {
-        @BookItem0, @BookItem1, @BookItem2, @BookItem3,
-        @BookItem4, @BookItem5, @BookItem6, @BookItem7
-    };
-    word i;
-
-    for (i = 0; i < GL_NUM_BOOK_ITEMS; i++) {
-        if (i < glNumBooks) {
-            @call items[i]::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(
-                                        glBooks[i].title, VUM_NOW);
-            @call items[i]::MSG_GEN_SET_USABLE(VUM_NOW);
-        } else {
-            @call items[i]::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
-        }
-    }
-}
-
 /*----------------------------------------------------------------------
  * Method handlers
  *---------------------------------------------------------------------*/
@@ -383,9 +312,9 @@ static void glBuildBookMenu(void)
 {
     @callsuper();
     if (!glBook.fh) {
-        /* first run: scan for books and build the menu */
+        /* first run: scan for books and set up the book list */
         glNumBooks = GLScanBooks(glBooks);
-        glBuildBookMenu();
+        @call BookList::MSG_GEN_DYNAMIC_LIST_INITIALIZE(glNumBooks);
         if (glNumBooks > 0) {
             OpenBook(0);
         } else {
@@ -464,4 +393,15 @@ static void glBuildBookMenu(void)
 @method GeoLexProcessClass, MSG_GLP_BOOK_APPLY
 {
     OpenBook((word)selection);
+}
+
+/*
+ * The book list asks for the display text of one book title.
+ */
+@method GeoLexProcessClass, MSG_GLP_BOOK_QUERY
+{
+    if (item < glNumBooks) {
+        @call list::MSG_GEN_DYNAMIC_LIST_REPLACE_ITEM_TEXT(item,
+                                            glBooks[item].title);
+    }
 }
