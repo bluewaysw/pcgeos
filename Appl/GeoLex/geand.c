@@ -1007,40 +1007,34 @@ static void glReadBookTitle(FileHandle fh, char *out, word outcap)
 word _pascal GLScanBooks(GLBookInfo *infos)
 {
     FileEnumParams params;
-    FileExtAttrDesc returnAttrs[2];
     MemHandle bufH;
-    word numNoFit;
+    word numFound;
     word count = 0;
     char *names;
+    DiskHandle disk;
 
-    FileSetStandardPath(SP_USER_DATA);
     FilePushDir();
-    FileSetCurrentPath(0, "LEX");
-
-    /* enumerate non-GEOS files, return just names */
-    returnAttrs[0].FEAD_attr = FEA_NAME;
-    returnAttrs[0].FEAD_value = (void *)0;
-    returnAttrs[0].FEAD_size = 0;
-    returnAttrs[0].FEAD_name = (void *)0;
-    returnAttrs[1].FEAD_attr = FEA_END_OF_LIST;
-
-    params.FEP_searchFlags = FESF_NON_GEOS;
-    params.FEP_returnAttrs = returnAttrs;
-    params.FEP_returnSize = sizeof(FileLongName);
-    params.FEP_matchAttrs = (void *)0;
-    params.FEP_bufSize = GL_MAX_BOOKS;
-    params.FEP_skipCount = 0;
-    params.FEP_callback = (void *)0;
-    params.FEP_callbackAttrs = (void *)0;
-    params.FEP_cbData1 = 0;
-    params.FEP_cbData2 = 0;
-    params.FEP_headerSize = 0;
-
-    if (FileEnum(&params, &bufH, &numNoFit) == 0xffff) {
+    disk = FileSetCurrentPath(SP_USER_DATA, "LEX");
+    if (!disk) {
         FilePopDir();
         return 0;
     }
-    if (bufH == 0) {
+
+    /* enumerate non-GEOS files matching *.AND, return just names */
+    params.FEP_searchFlags = FESF_NON_GEOS | FESF_CALLBACK;
+    params.FEP_returnAttrs = (void *) FESRT_NAME;
+    params.FEP_returnSize = sizeof(FileLongName);
+    params.FEP_matchAttrs = (void *) 0;
+    params.FEP_bufSize = GL_MAX_BOOKS;
+    params.FEP_skipCount = 0;
+    params.FEP_callback = (void *) FESC_WILDCARD;
+    params.FEP_callbackAttrs = (void *) 0;
+    params.FEP_cbData1 = (dword) "*.AND";
+    params.FEP_cbData2 = 0;
+    params.FEP_headerSize = 0;
+
+    numFound = FileEnum(&params, &bufH, (void *) 0);
+    if (numFound == 0xffff || bufH == 0) {
         FilePopDir();
         return 0;
     }
@@ -1048,27 +1042,10 @@ word _pascal GLScanBooks(GLBookInfo *infos)
     names = (char *)MemLock(bufH);
     {
         word i;
-        for (i = 0; i < numNoFit && count < GL_MAX_BOOKS; i++) {
+        for (i = 0; i < numFound && count < GL_MAX_BOOKS; i++) {
             char *fn = names + i * sizeof(FileLongName);
             FileHandle fh;
             word fnlen, j;
-
-            /* check for .AND extension (case-insensitive) */
-            fnlen = 0;
-            while (fn[fnlen]) {
-                fnlen++;
-            }
-            if (fnlen < 5) {
-                continue;
-            }
-            /* check last 4 chars are ".AND" (case-insensitive) */
-            if ((fn[fnlen-4] != '.' &&
-                 fn[fnlen-4] != '.') ||
-                (fn[fnlen-3] != 'A' && fn[fnlen-3] != 'a') ||
-                (fn[fnlen-2] != 'N' && fn[fnlen-2] != 'n') ||
-                (fn[fnlen-1] != 'D' && fn[fnlen-1] != 'd')) {
-                continue;
-            }
 
             /* open the file and read the short title */
             fh = FileOpen(fn, FILE_ACCESS_R | FILE_DENY_RW);
@@ -1080,8 +1057,15 @@ word _pascal GLScanBooks(GLBookInfo *infos)
             FileClose(fh, FALSE);
 
             /* copy the base name (without .AND extension) */
+            fnlen = 0;
+            while (fn[fnlen]) {
+                fnlen++;
+            }
+            if (fnlen < 5) {
+                fnlen = 5;
+            }
             if (fnlen - 4 >= sizeof(infos[count].name)) {
-                fnlen = sizeof(infos[count].name) - 1;
+                fnlen = sizeof(infos[count].name) - 1 + 4;
             }
             for (j = 0; j < fnlen - 4; j++) {
                 infos[count].name[j] = fn[j];
