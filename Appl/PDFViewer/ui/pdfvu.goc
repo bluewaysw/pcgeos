@@ -2562,16 +2562,16 @@ PDFSetInfoText(optr text, PdfDocHandle engine, const char *key, char *buf)
 void
 PDFUpdateSaveDirText(void)
 {
-    MemHandle mh;
-    TCHAR *fsPath, *fullPath, *end, *name;
-    DiskHandle disk;
+    MemHandle   mh;
+    TCHAR       *fsPath, *fullPath, *end, *name;
+    DiskHandle  disk;
 
     @call PDFSaveDirText::MSG_VIS_TEXT_REPLACE_ALL_OPTR(@PDFSaveToDirStr, 0);
 
     mh = MemAlloc(2 * PATH_BUFFER_SIZE, HF_SWAPABLE, HAF_LOCK);
-    if (!mh) {
+    if (!mh)
         return;
-    }
+
     fsPath = MemDeref(mh);
     fullPath = fsPath + PATH_BUFFER_SIZE / sizeof(TCHAR);
 
@@ -2582,20 +2582,17 @@ PDFUpdateSaveDirText(void)
     *end = 0;
     FileConstructFullPath(&end, PATH_BUFFER_SIZE, disk, fsPath, TRUE);
 
-    /* only the last folder name, unless that is the root ("C:\") */
-    name = fullPath;
-    while (end > fullPath && end[-1] == '\\' && end - 1 > fullPath &&
-        end[-2] != ':') {
+    /* Remove trailing separators, except for root. */
+    while (end > fullPath + 1 && end[-1] == '\\' && end[-2] != ':')
         *--end = 0;
-    }
-    {
-        TCHAR *p;
-        for (p = fullPath; p < end; ++p) {
-            if (*p == '\\' && p + 1 < end) {
-                name = p + 1;
-            }
-        }
-    }
+
+    /* Find last directory name. */
+    name = end;
+    while (name > fullPath && name[-1] != '\\')
+        --name;
+
+    if (name == end)
+        name = fullPath;
 
     @call PDFSaveDirText::MSG_VIS_TEXT_APPEND_PTR(name, 0);
     MemFree(mh);
