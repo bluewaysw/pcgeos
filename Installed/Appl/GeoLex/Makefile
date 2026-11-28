@@ -6,7 +6,7 @@
 GEODE           = geolex
 ASM_TO_OBJS     =
 UI_TO_RDFS      =
-SRCS            = geand.c geand.h geolex.goc
+SRCS            = geand.c geand.h geolex.goc appicons.goh
 OBJS            = geand.obj geolex.obj
 LOBJS           =
 

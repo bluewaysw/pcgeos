@@ -54,4 +54,5 @@ library ansic
 #
 resource AppResource ui-object
 resource Interface   ui-object
+resource AppIconResource read-only data shared
 resource StringsResource lmem read-only shared
