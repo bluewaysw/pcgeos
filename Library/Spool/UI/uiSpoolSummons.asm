@@ -1588,9 +1588,13 @@ evalError:
 	xchg	bx, cx
 	call	MemFree
 	mov	bx, cx
-freeMemory:
-	call	MemFree
 	stc
+freeMemory:
+	; No UI is a success. Keep the evaluation result during cleanup.
+	;
+	pushf
+	call	MemFree
+	popf
 	jmp	done
 SavePrinterUIState	endp
 

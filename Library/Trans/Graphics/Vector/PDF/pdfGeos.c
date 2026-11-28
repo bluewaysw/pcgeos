@@ -1154,10 +1154,8 @@ static void _pascal devicePaint(PdfDocument *p, GStateHandle gs, GStateHandle st
     }
 }
 
-/* PDF path operands must share the coordinate system used when painting.
- * Use the kernel for captured transforms. Clips/fills use physical page
- * coordinates; strokes use the final painting state's coordinates so its
- * affine line width remains correct when S is emitted. */
+/* Use the kernel to map captured path points into physical page coordinates.
+ * The object matrix changes geometry, but does not scale GEOS line widths. */
 static void _pascal transformPathPoint(void *context, PdfFixed *xP, PdfFixed *yP)
 {
     PdfDocument *p = context;
@@ -1168,11 +1166,7 @@ static void _pascal transformPathPoint(void *context, PdfFixed *xP, PdfFixed *yP
     v.PDF_y.DWF_int = *yP >> 16;
     v.PDF_y.DWF_frac = (word)*yP;
     GrTransformDWFixed(p->pathStateH, &v);
-    if (p->pathPaintH) {
-        GrUntransformDWFixed(p->pathPaintH, &v);
-    } else {
-        GrTransformDWFixed(p->deviceH, &v);
-    }
+    GrTransformDWFixed(p->deviceH, &v);
     if (v.PDF_x.DWF_int < -32768L || v.PDF_x.DWF_int > 32767L ||
         v.PDF_y.DWF_int < -32768L || v.PDF_y.DWF_int > 32767L) {
             p->error = PDF_LIMIT_ERROR;
@@ -1242,6 +1236,19 @@ static void output(PdfDocument *p, GStateHandle gs, const byte *b, word size,
         }
 
         attributes(p, gs, fill, op >= GR_DRAW_CHAR && op <= GR_DRAW_TEXT_FIELD, TRUE);
+        if (!fill && !(op >= GR_DRAW_CHAR && op <= GR_DRAW_TEXT_FIELD)) {
+            /* PDF retains the current path across Q. Build geometry with the
+             * object matrix, then stroke with only the page matrix. GEOS line
+             * widths and dash lengths do not scale with the object matrix. */
+            GrGetCurPosWWFixed(gs, &textPen);
+            fixedPoint(p, fixed(textPen.PF_x), fixed(textPen.PF_y), "m\n");
+            output(p, gs, b, size, TRUE, &textPen);
+            PdfRaw(p, "Q\n");
+            attributes(p, gs, FALSE, FALSE, FALSE);
+            PdfApplyPageMatrix(p);
+            PdfRaw(p, "S\nQ\nQ\n");
+            return;
+        }
     }
 
     /* Every record length is checked before its operands are decoded. */
@@ -1842,7 +1849,7 @@ static void _pascal nativePath(PdfDocument *p, GStateHandle gs, word type, int p
         goto cleanup;
     }
 
-    if (paint != -1 && !deviceState(p)) {
+    if (!deviceState(p)) {
         goto cleanup;
     }
     /* Detect unions before emitting any clips: a PDF clip cannot expand. */
@@ -1951,7 +1958,8 @@ replay:
                 } else p->error = geometrySize(elementP, size);
             } else if (paint == -1 && (op == GR_DRAW_POINT || op == GR_DRAW_POINT_CP ||
                                  op == GR_BRUSH_POLYLINE)) {
-                attributes(p, gs, FALSE, FALSE, TRUE);
+                attributes(p, gs, FALSE, FALSE, FALSE);
+                PdfApplyPageMatrix(p);
                 PdfRaw(p, "S\nQ\nq\n");
                 devicePaint(p, playback, gs, elementP, size, FALSE);
                 PdfRaw(p, "Q\n");
@@ -1965,7 +1973,6 @@ replay:
                 GrGetTransform(playback, &transform);
                 if (matrix(p, &transform, values)) {
                     p->pathStateH = playback;
-                    p->pathPaintH = paint == -1 ? gs : 0;
                     p->pathTransform = transformPathPoint;
                     changed = !matrixKnown;
                     for (i = 0; i < 6; ++i) {
@@ -2088,9 +2095,10 @@ replay:
         if (paint == 2) PdfRaw(p, "0 0 0 0 re W n\n");
     }
     if (!p->error && paint != 2) {
-        /* Fills use physical coordinates. Strokes were mapped into the
-         * painting state's coordinates, retaining its affine line width. */
-        attributes(p, gs, paint >= 0, FALSE, paint == -1);
+        /* Path points are already in physical page coordinates. Apply only
+         * the page matrix to stroke widths, dash lengths and end caps. */
+        attributes(p, gs, paint >= 0, FALSE, FALSE);
+        if (paint == -1) PdfApplyPageMatrix(p);
         PdfRaw(p, paint < 0 ? "S\n" : (rule ? "f\n" : "f*\n"));
         PdfRaw(p, "Q\n");
     }
@@ -2552,7 +2560,23 @@ word _pascal _export PDFGSTRING(MemHandle h, GStateHandle string, word flags)
                 if (pattern[2] > SH_SLANTED_BRICK) p->error = PDF_STATE_ERROR;
             } else if (pattern[1] != PT_SOLID) p->error = PDF_UNSUPPORTED;
             if (p->error) break;
-        } else if (op >= GR_BEGIN_PATH || op == GR_ESCAPE ||
+        } else if (op == GR_ESCAPE) {
+            if (size < 5) {
+                p->error = PDF_STATE_ERROR;
+                break;
+            }
+            GrGetGStringElement(gs, string, 5, control, &size);
+            if (size < 5 || u16(control+3) != size-5) {
+                p->error = PDF_STATE_ERROR;
+                break;
+            }
+            /* GrObj metadata has no drawing effect. See GrObjGStringEscs in
+             * Library/GrObj/grobjConstant.def (4100h through 410ch). */
+            if (u16(control+1) < 0x4100 || u16(control+1) > 0x410c) {
+                p->error = PDF_UNSUPPORTED;
+                break;
+            }
+        } else if (op >= GR_BEGIN_PATH ||
                    op == GR_SET_CUSTOM_AREA_PATTERN ||
                    op == GR_SET_CUSTOM_TEXT_PATTERN) {
                        p->error = PDF_UNSUPPORTED;
