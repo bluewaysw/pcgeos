@@ -52,10 +52,6 @@
 #define C_FFL_LIGATURE  C_CTRL_C
 #define C_FL_LIGATURE   C_CTRL_D
 
-/* Map char. */
-extern
-char GfxFontMapChar(GfxFont *this, unsigned char c, char defaultChar);
-
 /* Find char. */
 extern
 char GfxFontFindChar(GfxFont *this, unsigned char ch);
@@ -68,7 +64,6 @@ word GfxGeosCharToUnicode(byte ch);
 
 /* GEOS char (or C_xx_LIGATURE) for a glyph name, 0 if unknown. */
 byte GfxGlyphNameToGeosChar(char *name);
-GBool GfxFontIsSymbolChar(GfxFont *this, byte code);
 
 /* Pick the GEOS substitute font class (flags) from the font name. */
 void GfxFontMapName(GfxFont *this, const char *name);

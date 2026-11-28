@@ -4544,8 +4544,8 @@ static void doShowText(Gfx *gfx, GooString *s)
                     GfxDrawMappedChar(gstring, ch);
                 }
 
-                state->curTextX += GrMulWWFixed(
-                    widthScale, MakeWWFixed(cidWidth)) + charSpace;
+                /* Integer width: a plain multiply gives the WWFixed result */
+                state->curTextX += widthScale * cidWidth + charSpace;
             }
 
             GfxCidFontUnlock(font);
@@ -4559,9 +4559,11 @@ static void doShowText(Gfx *gfx, GooString *s)
             {
                 if (draw)
                 {
-                    char c = GfxFontMapChar(font, *cp, ' ');
+                    /* Direct charMap access: no far call for each char */
+                    byte c = font->charMap[(byte)*cp];
 
-                    if (c != C_SPACE)
+                    /* 0 is an unmapped code, it is drawn as a space */
+                    if (c != 0 && c != C_SPACE)
                     {
                         if (i || moveFirst)
                         {
@@ -4570,25 +4572,25 @@ static void doShowText(Gfx *gfx, GooString *s)
                                 (sdword)drawY);
                         }
 
-                        if (GfxFontIsSymbolChar(font, (byte)*cp))
+                        if (font->symChars[(byte)*cp >> 3] &
+                            (1 << (*cp & 7)))
                         {
                             /* Greek letter: GEOS Symbol font for one char */
                             WWFixedAsDWord ptSize;
                             FontID oldID = GrGetFont(gstring, &ptSize);
 
                             GrSetFont(gstring, FID_DTC_URW_SYMBOLPS, ptSize);
-                            GrDrawCharAtCP(gstring, (byte)c);
+                            GrDrawCharAtCP(gstring, c);
                             GrSetFont(gstring, oldID, ptSize);
                         }
                         else
                         {
-                            GfxDrawMappedChar(gstring, (byte)c);
+                            GfxDrawMappedChar(gstring, c);
                         }
                     }
                 }
 
-                width = GrMulWWFixed(widthScale,
-                    MakeWWFixed(font->widths[(byte)*cp])) + charSpace;
+                width = widthScale * font->widths[(byte)*cp] + charSpace;
 
                 if (*cp == ' ')
                     width += wordSpace;

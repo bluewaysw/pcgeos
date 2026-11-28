@@ -436,8 +436,12 @@ void LexerGetObj(Lexer *lexer, Obj *obj)
              * needs scale <= 65535, that is 4 digits only (0.00012 becomes
              * 0.0001). With scale 100000 it uses a 48 step loop.
              */
+            /* Only the remainder needs 32 bits (scale up to 100000) */
+            if (tmp)
             {
-                long fracRemainder, fracResult, fracBit;
+                long fracRemainder;
+                word fracResult, fracBit;
+
                 fracRemainder = tmp;
                 fracResult = 0;
                 for (fracBit = 0; fracBit < 16; ++fracBit)
