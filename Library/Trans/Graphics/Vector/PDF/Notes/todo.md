@@ -1,23 +1,24 @@
 # PDF translator backlog
 
-Updated 2026-11-07. These items are deferred. Keep future changes small and
+Updated 2026-11-28. These items are deferred. Keep future changes small and
 use focused checks. The agent must not run PC/GEOS; runtime checks are user-run.
 
 ## Text
 
-- Add outline text style (TS_OUTLINE).
 - Compare mixed-style and justified GeoWrite lines with native or EPS output.
   Check word spacing, run boundaries, fractional positions and baselines.
   Native width, pair/track kerning and space-padding queries already exist;
   add layout code only when a comparison shows a defect.
-- Support embedded graphics in text fields. C_GRAPHIC still fails explicitly;
-  it must not be treated as an invisible control character.
+- Check normal GeoWrite inline bitmaps and vector graphics. Standard text
+  objects draw them separately from saved text fields. A raw C_GRAPHIC byte
+  still requires its missing callback/data and fails explicitly.
 - Add font-specific glyphs in other C0 control slots if real documents need
   them. Common GEOS layout controls and formatting-mark mappings are handled.
-- Extend character coverage, including the currently rejected currency,
-  accented Y/y and GEOS logo characters, and DBCS text.
-- Improve exact font fidelity through font embedding/subsetting. Ordinary
-  text currently uses PDF standard-font substitutions with GEOS positioning.
+- Add DBCS support in a separate change.
+- Consider searchable font embedding/subsetting. Known standard faces use
+  PDF fonts; other outline fonts and unsupported encoded characters now use
+  native glyph paths. Native bitmap glyph fallback uses tiles. Paths and
+  raster text preserve appearance but cannot provide searchable PDF text.
 - Support bitmap-only fonts in painted or clipped text paths. They have no
   vector outline for the current font-driver outline route.
 
@@ -33,8 +34,9 @@ use focused checks. The agent must not run PC/GEOS; runtime checks are user-run.
 
 ## Further graphics support
 
-- Add patterned fills, partial drawing masks and non-copy mix modes where
-  useful. Unsupported operations must keep reporting an error.
+- Keep non-copy mix modes and custom/user patterns unsupported in this
+  milestone. System hatches and partial/custom drawing masks now use native
+  300 dpi tiles. Consider other patterns only with focused native checks.
 - Consider exact vector Boolean unions. Union fills/clips currently use
   native regions at 300 dpi; other paths retain vector curves. The region
   route uses signed-word device coordinates and translated page strips.
@@ -48,8 +50,8 @@ use focused checks. The agent must not run PC/GEOS; runtime checks are user-run.
 - Print GeoWrite text with control characters, formatting marks, scripts,
   decorations, automatic/optional hyphens and mixed styles.
 - Print an example with union/intersection clips and holes, including shapes
-  across the native region conversion-strip boundary. Host checks supply
-  region fixtures; they do not execute the native Boolean region engine.
+  across the native region conversion-strip boundary. Host tile checks do
+  not execute the native Boolean region engine or memory video driver.
 - Check imported SVG shapes, strokes, holes and clipping.
 - Check the existing PDFPrint text, image, mask, dash, arc and brush examples.
 - Check landscape, copies and tiled output.

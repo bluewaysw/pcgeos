@@ -956,7 +956,7 @@ handleNormalBitmap:
 		add	dx, bx			; do the same to calc bottom
 		dec	dx
 		mov	ss:[d_y2], dx
-		js	farExit			; if negative, quit now
+		LONG js	farExit			; if negative, quit now
 
 		; check for collision with pointer and save under area
 		; before checking, ensure top/bottom coords are sorted

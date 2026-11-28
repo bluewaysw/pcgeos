@@ -32,3 +32,5 @@ export PDFSETTRANSFORM
 export PDFGSTRING
 export PDFENDPAGE
 export PDFDESTROY
+
+resource pdfRaster_TEXT code read-only shared

@@ -127,16 +127,27 @@ most 32,760 bytes. Limits produce errors instead of overflowing 16-bit blocks.
   are preserved. Absolute, current-position and relative three-point circular
   arcs also support open/chord/pie geometry, with fractional source points and
   collinear fallback.
-* RGB fill/stroke/text colors; solid masks, line width/caps/joins/miter limit.
+* RGB fill/stroke/text colors; independent system/custom line, area and text
+  masks, including empty masks. All six system hatch fills work for areas and
+  text. Masked drawing, hatches and TS_OUTLINE use native 300 dpi bitmap tiles;
+  solid drawing retains its existing PDF vectors and text. Line width, caps,
+  joins and miter limit retain their native state.
   Built-in and custom dash arrays use native byte factors, phase and current
   line width, including save/restore. Hairline dash spacing uses the same
   1/16-point fallback as SvgLib; device-exact hairline spacing remains open.
 * DrawText/DrawTextAtCP, DrawChar/DrawCharAtCP, plain counted text-field runs.
-* Standard Helvetica, Times and Courier faces selected by GEOS font family,
-  with bold/italic variants, plus Symbol and ZapfDingbats resources. Common
-  mathematical GEOS characters use the existing EPS Symbol mappings rather
-  than undefined PDF MacRoman codes. Unsupported characters fail explicitly.
-  No embedded fonts are required.
+* Standard Helvetica, Times and Courier faces for known GEOS PostScript/URW
+  equivalents, with bold/italic variants, Symbol and ZapfDingbats. Other outline
+  fonts use the selected GEOS font's native glyph paths. Non-default character
+  width/weight also use native paths for outline fonts. Native run advances
+  stay intact. Native font substitution is resolved before outline checks,
+  so mapped TrueType replacements do not become bitmap output.
+  Currency, acute Y/y, the GEOS logo and other characters outside PDF encoding
+  use native outlines when available. Bitmap fonts use native tiles for
+  ordinary text, preserving their own glyphs. A missing native outline fails
+  instead of dropping visible ink.
+  Outlined text uses the native rasterizer, including its device-pixel edge.
+  Font embedding is not required. Text drawn as paths or tiles is not searchable.
 * Text positions and run advances retain native 1/256-point fractions. Native
   single/pair width queries preserve pair/track kerning and space padding in
   linear work. Current-position text also retains the fractional pen position.
@@ -180,14 +191,43 @@ most 32,760 bytes. Limits produce errors instead of overflowing 16-bit blocks.
   Stored masks are supported for all these formats and codecs. Pixel rows
   remain packed; PDF indexed color spaces avoid a full RGB expansion buffer.
 
-This is a **restricted SBCS vector/text milestone**, not general document
-fidelity yet. Patterned fills, partial drawing masks, non-copy mixing,
-embedded graphics in text fields and DBCS remain future work.
-Font shape fidelity beyond the standard-family substitution, full character
-coverage and application-level justified text verification need further work. Failed jobs may leave incomplete output; the spooler owns destination
+This is an SBCS printing milestone. Non-copy mixing, custom/user patterns,
+raw C_GRAPHIC bytes in saved text fields and DBCS remain unsupported. Standard
+text objects draw their inline graphics separately from text fields; these
+ordinary graphic commands use the existing vector/bitmap handlers. Verify
+GeoWrite inline bitmaps and vector graphics before adding callback support.
+Exact font embedding and application-level justified text verification remain
+separate work. Failed jobs may leave incomplete output; the spooler owns destination
 cleanup. The backend does not publish a success trailer after a latched error. The
 spooler records and reports EndJob failure even after the last page succeeds,
 while preserving prior cancellation or an already reported error.
+
+## Native mask and hatch rendering
+
+pdfRaster.c uses separate 256 by 8 RGB and monochrome bitmaps: 6400 pixel
+bytes together, plus their native headers/workspaces. One temporary VM file
+holds both tiles. The file, both bitmaps, source record and scratch mask are
+released on each exit. Normal RGB drawing preserves the selected colors.
+Normal monochrome drawing with MM_SET and CMM_ON_BLACK cleared records
+coverage independently of foreground color, so white foregrounds remain visible and gaps leave prior
+PDF content untouched. Coverage is drawn first; empty tiles skip RGB playback.
+The renderer does not use RGB bitmap mask-edit mode.
+Non-copy input mixing remains rejected.
+
+For each pass, the playback GState is saved, attached to that bitmap's private
+window, drawn, and restored before the window is released. Page, DPI and tile transforms
+belong to the window. This preserves captured page-coordinate paths and clips.
+Tile origins are multiples of eight, preserving drawing-mask phase between
+tiles. Empty tiles emit no images. Conservative bounds limit ordinary output;
+retained paths and brush polylines can scan the page with bounded storage.
+Saved text-field bounds include an allowance for native baseline modes and
+automatic hyphens that the kernel bounds pass does not include.
+
+Bitmap slices retain their codecs and DPI. Each slice is validated with the
+shared row/palette checks before native playback, then receives a complete
+local header and the retained palette. The native route can temporarily hold
+copies of one source slice and its replay record; it does not retain an image
+or page. Changing palettes between slices remains unsupported.
 
 ## Bitmap boundary and extension points
 
@@ -209,7 +249,7 @@ with ceil(width/8) coverage bytes; a clear bit leaves the destination unchanged.
 Mono pixels still act as a stencil inside this coverage. Masked output uses
 small clipped inline-image tiles, keeping PDF 1.1 compatibility. Each tile holds
 at most 128 color bytes (126 for RGB), with at most 1024 mask-run rectangles.
-Empty coverage emits an empty clip. No background color is guessed.
+Empty coverage emits no image data. No background color is guessed.
 
 `pdfGeos.c` owns playback, per-object transform, clipping, area/mix checks,
 placement and the lifetime of each source slice. It explicitly consumes bitmap
@@ -314,9 +354,19 @@ definitions. The printer escape ABI check is available from the source root:
 perl Library/Spool/Tests/check-print-format.pl
 ```
 
-The PDF host regression tests are no longer included. The ABI check compares
-the ESP and C printer escape values; it does not check rendering. Use the
-application checks below to verify live output.
+Run the focused host checks with the installed Watcom compiler:
+
+```
+sh Library/Trans/Graphics/Vector/PDF/Test/check.sh
+```
+
+These checks cover the native tile controller, transparent white,
+mask phase across tile boundaries, empty-tile skips, partial hidden image rows,
+palette validation, and failure cleanup.
+The tile checks use drawing stubs with the real GEOS structure declarations;
+they do not execute the native memory video driver. Host PDF rendering checks
+run when pdftoppm is available. The ABI check compares printer escape values.
+Use the application checks below for native drawing and spooler acceptance.
 
 ## Vector construction
 
@@ -386,10 +436,9 @@ repository, both native EC/NC library/driver/application builds.
 
 1. **This branch:** native streaming writer, PDL printer plumbing, basic
    vectors/text and native smoke application.
-2. Full clip/path fidelity, masks and patterns;
-   broaden shape fixtures and complete live spooler/legacy-viewer validation.
-3. Font-family mapping, proper run metrics/justification, all GEOS characters,
-   font embedding/subsetting and complex text-field graphics.
+2. Complete live spooler, clipping, masks, hatches and legacy-viewer validation.
+3. Compare mixed-style justified text and inline graphics in real applications;
+   consider searchable embedded fonts and DBCS separately.
 4. Changing palettes between slices; optional XObject output.
 5. Replace the bounded xref table with VM-backed metadata for larger jobs;
    optimize text translation and add packaging/localization/UI refinements.
@@ -406,3 +455,16 @@ The separate playback state executes transforms and pen updates, while the PDF
 writer constructs each section without painting its component primitives.
 Stroke attributes are applied after path construction so the painting matrix
 affects stroke width without transforming the retained geometry twice.
+
+## Added document-fidelity runtime checks
+
+PDFPrint places a white 50-percent fill over green at the upper right, followed
+by six blue system hatch fills. Green must remain visible through every gap.
+The red line above the ellipses uses a partial line mask. At the bottom,
+"Width 75%, weight 110%" must match native character shapes and spacing, and
+"Outline text" must have hollow glyphs. The extended-character line exercises
+the currency, acute Y/y and GEOS logo slots from the selected native font.
+Compare these cases with PostScript/EPS output. Test a nonstandard outline font,
+partial text masks, mixed-style fields, and masked sliced bitmaps in documents.
+Keep the matching rebuilt TrueType driver with the PDF backend: its outline
+entry now applies the same width/weight adjustment as its rasterizer.

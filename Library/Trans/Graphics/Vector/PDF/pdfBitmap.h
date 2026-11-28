@@ -48,4 +48,8 @@ PdfWord PdfBitmapNextRow(PdfBitmapReader *reader, const unsigned char **row, Pdf
  * needs PDF_BITMAP_WORKSPACE. The borrowed chunk never crosses a scanline. */
 PdfWord PdfBitmapNextChunk(PdfBitmapReader *reader, unsigned char *workspace,
                            const unsigned char **chunk, PdfWord *bytes);
+void _pascal PdfRasterBitmap(PdfDocument *p, PdfWord gs, const PdfBitmapSlice *sliceP,
+                             const unsigned char *dataP, PdfWord bytes,
+                             const unsigned char *paletteP, PdfWord entries,
+                             int x, int y, int fill);
 #endif

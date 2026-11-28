@@ -16,4 +16,8 @@
 #
 ##############################################################################
 
+# Keep the original C resource order when mkmf finds sources in another order.
+# Append the native raster module after the existing objects.
+OBJS = pdfWriter.obj pdfShape.obj pdfImage.obj pdfBitmap.obj pdfGeos.obj pdfStream.obj pdfRaster.obj
+
 #include <$(SYSMAKEFILE)>

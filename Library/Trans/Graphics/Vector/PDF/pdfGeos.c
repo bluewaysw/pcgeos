@@ -53,10 +53,13 @@ extern word _pascal PDFSTREAMWRITE(word token, void (*strategy)(void),
 
 extern dword _pascal PDFTEXTWIDTHFIXED(GStateHandle gs, const char *textP, word count);
 extern void _pascal PDFGETDASH(GStateHandle gs, byte *dashP);
+extern word _pascal PDFFONTISOUTLINE(GStateHandle gs);
 extern word _pascal PDFGENCHAR(GStateHandle gs, word character);
 extern sdword _pascal PDFSCRIPTY(GStateHandle gs);
 /* The kernel C entry returns packed PatternInfo in AX. Watcom's struct
  * return convention would instead dereference AX as a result pointer. */
+extern word _pascal GRGETAREAPATTERN(GStateHandle gs, MemHandle *patternH,
+                                   word *patternSize);
 extern word _pascal GRGETTEXTPATTERN(GStateHandle gs, MemHandle *patternH,
                                    word *patternSize);
 
@@ -217,6 +220,9 @@ word _pascal _export PDFENDPAGE(MemHandle h)
     PdfDocument *p = MemLock(h);
     word error;
     PdfEndPage(p);
+#ifndef PDF_HOST_TEST
+    EC_WARNING(0x504b); /* Report page completion to the Swat progress hook. */
+#endif
 
     error = p->error;
     MemUnlock(h);
@@ -251,6 +257,9 @@ word _pascal _export PDFDESTROY(MemHandle h)
     }
     p = MemLock(h);
     PdfFinish(p);
+#ifndef PDF_HOST_TEST
+    EC_WARNING(0x504c); /* Report finalization before freeing the context. */
+#endif
     error = p->error;
     if (p->deviceH) {
         GrDestroyState(p->deviceH);
@@ -477,6 +486,7 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
 {
     WWFixedAsDWord size;
     word style, font, i, drawMask, fontID, glyphFont, patternSize, mode;
+    Boolean nativeFont, nativeGlyphs;
     MemHandle patternH;
     word pattern;
     byte encoded, glyph, metricGlyph, pair[2];
@@ -499,9 +509,18 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
         return 0;
     }
 
+    /* Resolve native font substitution before copying the effective style. */
+    nativeFont = visible && PDFFONTISOUTLINE(gs);
     fontID = GrGetFont(gs, &size);
     style = GrGetTextStyle(gs);
-    if (visible && (style & ~(TS_BOLD | TS_ITALIC | TS_UNDERLINE | TS_STRIKE_THRU |
+    nativeGlyphs = nativeFont && ((style & TS_OUTLINE) ||
+        GrGetFontWidth(gs) != FWI_MEDIUM || GrGetFontWeight(gs) != FW_NORMAL ||
+        (fontID != FID_PS_TIMES_ROMAN && fontID != FID_DTC_URW_ROMAN &&
+         fontID != FID_PS_HELVETICA && fontID != FID_DTC_URW_SANS &&
+         fontID != FID_PS_COURIER && fontID != FID_DTC_URW_MONO &&
+         fontID != FID_PS_SYMBOL && fontID != FID_DTC_URW_SYMBOLPS &&
+         fontID != FID_PS_DINGBATS && fontID != FID_PS_ZAPF_DINGBATS));
+    if (visible && (style & ~(TS_OUTLINE | TS_BOLD | TS_ITALIC | TS_UNDERLINE | TS_STRIKE_THRU |
                               TS_SUPERSCRIPT | TS_SUBSCRIPT))) {
         p->error = PDF_UNSUPPORTED;
         return 0;
@@ -542,7 +561,7 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
             font = PDF_FONT_SYMBOL;
         } else if ((fontID & 0x0fff) == 0x0801 || (fontID & 0x0fff) == 0x0802)
             font = PDF_FONT_DINGBATS;
-        else if (visible && !path) {
+        else if (visible && !path && !nativeGlyphs) {
             p->error = PDF_UNSUPPORTED;
             return 0;
         }
@@ -631,7 +650,7 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
             !addFixed(p, x, advance, &origin)) break;
         if (visible && drawGlyph) {
             glyphFont = textCharacter(glyph, &encoded, font);
-            if (glyphFont == 0xffff && !path) {
+            if (glyphFont == 0xffff && !path && !nativeFont) {
                 p->error = PDF_UNSUPPORTED;
                 break;
             }
@@ -649,7 +668,7 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
 
             if (!addFixed(p, width, -offset, &offset) ||
                 !addFixed(p, origin, offset, &origin)) break;
-            if (path) {
+            if (path || nativeGlyphs || (nativeFont && glyphFont == 0xffff)) {
                 glyphPath(p, gs, glyph == C_NONBRKHYPHEN ? '-' : glyph, origin, glyphY);
             } else {
                 PdfText(p, origin, glyphY, (PdfFixed)size, glyphFont, &encoded, 1);
@@ -728,6 +747,7 @@ PdfTextRun;
 static word _pascal textFieldSize(const byte *b, word size)
 {
     word left, pos, n;
+    const PdfTextRun *runP;
 
     if (size < 1 + sizeof(PdfTextField)) {
         return PDF_STATE_ERROR;
@@ -738,6 +758,10 @@ static word _pascal textFieldSize(const byte *b, word size)
         if (pos > size || (word)(size - pos) < (word)sizeof(PdfTextRun)) {
             return PDF_STATE_ERROR;
         }
+        runP = (const PdfTextRun *)(b+pos);
+        if (runP->attr.TA_pattern.HP_type == PT_SYSTEM_HATCH) {
+            if (runP->attr.TA_pattern.HP_data > SH_SLANTED_BRICK) return PDF_STATE_ERROR;
+        } else if (runP->attr.TA_pattern.HP_type != PT_SOLID) return PDF_UNSUPPORTED;
         n = u16(b + pos);
         pos += sizeof(PdfTextRun);
         if (!n || n > left || n > size - pos) {
@@ -793,6 +817,81 @@ static void textField(PdfDocument *p, GStateHandle gs, const byte *b, word size)
 static PdfFixed _pascal operandFixed(const byte *b)
 {
     return (PdfFixed)((dword)u16(b) | (dword)u16(b+2) << 16);
+}
+
+/* Inspect effective native attributes, including attributes inside text runs.
+ * Keep screen masks on the device grid through native bitmap rendering. */
+static Boolean _pascal RasterStyle(PdfDocument *p, GStateHandle gs, word kind)
+{
+    word mask, pattern = PT_SOLID, patternSize;
+    MemHandle patternH;
+
+    mask = kind == 2 ? GrGetTextMask(gs, (void*)0) :
+           kind == 1 ? GrGetAreaMask(gs, (void*)0) : GrGetLineMask(gs, (void*)0);
+    if (mask == SDM_0) return FALSE;
+    if (GrGetMixMode(gs) != MM_COPY) {
+        p->error = PDF_UNSUPPORTED;
+        return FALSE;
+    }
+    if (kind) {
+        pattern = kind == 2 ? GRGETTEXTPATTERN(gs, &patternH, &patternSize) :
+                              GRGETAREAPATTERN(gs, &patternH, &patternSize);
+        if (((byte)pattern == PT_CUSTOM_HATCH || (byte)pattern == PT_CUSTOM_BITMAP) && patternH)
+            MemFree(patternH);
+        if ((byte)pattern == PT_SYSTEM_HATCH) {
+            if ((pattern >> 8) > SH_SLANTED_BRICK) p->error = PDF_STATE_ERROR;
+        } else if ((byte)pattern != PT_SOLID) p->error = PDF_UNSUPPORTED;
+    }
+    return mask != SDM_100 || (byte)pattern != PT_SOLID ||
+           (kind == 2 && (GrGetTextStyle(gs) & TS_OUTLINE));
+}
+
+static Boolean _pascal RasterNeeded(PdfDocument *p, GStateHandle gs,
+                                    const byte *recordP, word size, Boolean fill)
+{
+    word at, left, count, i, mask;
+    const PdfTextRun *runP;
+    Boolean raster = FALSE, outlineFont;
+
+    if (recordP[0] != GR_DRAW_TEXT_FIELD) {
+        if (recordP[0] >= GR_DRAW_CHAR && recordP[0] <= GR_DRAW_TEXT_CP &&
+            GrGetTextMask(gs, (void*)0) != SDM_0) {
+            at = recordP[0] == GR_DRAW_TEXT ? 7 : recordP[0] == GR_DRAW_TEXT_CP ? 3 : 1;
+            count = recordP[0] <= GR_DRAW_CHAR_CP ? 1 : size-at;
+            for (i = 0; i < count && recordP[at+i]; ++i) {
+                if (recordP[at+i] == C_GRAPHIC) p->error = PDF_UNSUPPORTED;
+            }
+            raster = !PDFFONTISOUTLINE(gs);
+        }
+        return RasterStyle(p, gs, recordP[0] >= GR_DRAW_CHAR &&
+                           recordP[0] <= GR_DRAW_TEXT_FIELD ? 2 : fill) || raster;
+    }
+    if (textFieldSize(recordP, size)) {
+        p->error = PDF_STATE_ERROR;
+        return FALSE;
+    }
+    left = u16(recordP+1);
+    at = 1 + sizeof(PdfTextField);
+    if (!left && (recordP[14] & 1)) return RasterStyle(p, gs, 2);
+    GrSaveState(gs);
+    while (left && !p->error) {
+        runP = (const PdfTextRun *)(recordP+at);
+        count = runP->count;
+        GrSetTextAttr(gs, &runP->attr);
+        mask = GrGetTextMask(gs, (void*)0);
+        outlineFont = PDFFONTISOUTLINE(gs);
+        if (mask != SDM_0) {
+            for (i = 0; i < count && recordP[at+sizeof(PdfTextRun)+i]; ++i) {
+                if (recordP[at+sizeof(PdfTextRun)+i] == C_GRAPHIC) p->error = PDF_UNSUPPORTED;
+            }
+            if (!outlineFont) raster = TRUE;
+        }
+        if (RasterStyle(p, gs, 2)) raster = TRUE;
+        at += sizeof(PdfTextRun) + count;
+        left -= count;
+    }
+    GrRestoreState(gs);
+    return raster;
 }
 
 /* Null-window playback rejects these primitives before their pen setter.
@@ -1117,6 +1216,15 @@ static void output(PdfDocument *p, GStateHandle gs, const byte *b, word size,
                    op == GR_DRAW_POINT || op == GR_DRAW_POINT_CP || op == GR_FILL_ARC ||
                    op == GR_FILL_ARC_3POINT || op == GR_FILL_ARC_3POINT_TO;
     if (!path) {
+        if (op == GR_DRAW_PATH || op == GR_FILL_PATH) {
+            if (size != (op == GR_DRAW_PATH ? 1 : 2) ||
+                (op == GR_FILL_PATH && b[1] > 1)) goto bad;
+        } else if (geometrySize(b, size)) goto bad;
+        if (RasterNeeded(p, gs, b, size, fill || op == GR_FILL_PATH)) {
+            if (!p->error) PdfRasterPaint(p, gs, b, size);
+            return;
+        }
+        if (p->error) return;
         PdfRaw(p, "q\n");
         clipPaths(p, gs);
         if (op == GR_DRAW_PATH || op == GR_FILL_PATH) {
@@ -1448,6 +1556,27 @@ bad:
     p->error = PDF_STATE_ERROR;
 }
 
+/* Glyph playback uses a temporary native matrix. The surrounding PDF CTM
+ * already contains the caller matrix for ordinary text. */
+static void _pascal GlyphPoint(void *context, PdfFixed *xP, PdfFixed *yP)
+{
+    PdfDocument *p = context;
+    PointDWFixed point;
+
+    point.PDF_x.DWF_int = *xP >> 16;
+    point.PDF_x.DWF_frac = (word)*xP;
+    point.PDF_y.DWF_int = *yP >> 16;
+    point.PDF_y.DWF_frac = (word)*yP;
+    GrTransformDWFixed(p->pathStateH, &point);
+    if (point.PDF_x.DWF_int < -32768L || point.PDF_x.DWF_int > 32767L ||
+        point.PDF_y.DWF_int < -32768L || point.PDF_y.DWF_int > 32767L) {
+        p->error = PDF_LIMIT_ERROR;
+        return;
+    }
+    *xP = (PdfFixed)((dword)(word)point.PDF_x.DWF_int << 16 | point.PDF_x.DWF_frac);
+    *yP = (PdfFixed)((dword)(word)point.PDF_y.DWF_int << 16 | point.PDF_y.DWF_frac);
+}
+
 /***********************************************************************
  * FUNCTION:    glyphPath
  * DESCRIPTION: Append one native font outline to the current PDF path.
@@ -1468,7 +1597,8 @@ static void _pascal glyphPath(PdfDocument *p, GStateHandle gs, word character,
     WWFixedAsDWord size;
     word chunk, font = 0, op = 0, bytes = 0, result, last, style;
     byte element[32];
-    Boolean saved = FALSE, contour = FALSE;
+    Boolean saved = FALSE, contour = FALSE, positioning = TRUE;
+    Boolean painting = !p->pathTransform;
 
     blockH = MemAllocLMem(LMEM_TYPE_GENERAL, 0);
     if (!blockH) {
@@ -1485,17 +1615,24 @@ static void _pascal glyphPath(PdfDocument *p, GStateHandle gs, word character,
     style = GrGetTextStyle(gs);
     /* Apply script placement ourselves. Driver path transforms use different
      * script translations from their native text rasterizers. */
-    GrSetTextStyle(string, style & ~(TS_SUPERSCRIPT | TS_SUBSCRIPT), 0xff);
+    GrSetTextStyle(string, style & ~(TS_OUTLINE | TS_SUPERSCRIPT | TS_SUBSCRIPT), 0xff);
     GrSetFontWeight(string, GrGetFontWeight(gs));
     GrSetFontWidth(string, GrGetFontWidth(gs));
-    GrGetTransform(gs, &transform);
-    GrSetTransform(string, &transform);
+    if (painting) {
+        GrSetNullTransform(string);
+    } else {
+        GrGetTransform(gs, &transform);
+        GrSetTransform(string, &transform);
+    }
     /* Fractional placement is in the matrix: font drivers query integer CP.
      * PostScript outlines are baseline-relative with Y increasing upwards. */
     GrApplyTranslation(string, x, y);
     if (style & (TS_SUPERSCRIPT | TS_SUBSCRIPT))
         GrApplyScale(string, 32768L, -32768L);
     else GrApplyScale(string, 65536L, -65536L);
+    /* The pen is stored in transformed coordinates. Set document zero after
+     * the matrix change, or the driver's pen translation cancels placement. */
+    GrMoveTo(string, 0, 0);
     p->error = PDFGENCHAR(string, character);
     if (p->error) goto cleanup;
     if (GrEndGString(string) != GSET_NO_ERROR) {
@@ -1511,6 +1648,11 @@ static void _pascal glyphPath(PdfDocument *p, GStateHandle gs, word character,
 
     GrSaveState(gs);
     saved = TRUE;
+    if (painting) {
+        PdfRaw(p, "n\n");
+        p->pathStateH = gs;
+        p->pathTransform = GlyphPoint;
+    }
     GrSetNullTransform(gs);
     GrMoveTo(gs, 0, 0);
     result = GrDrawGStringAtCP(gs, string, GSC_ONE, &last);
@@ -1528,7 +1670,10 @@ static void _pascal glyphPath(PdfDocument *p, GStateHandle gs, word character,
             break;
         }
         GrGetGStringElement(gs, string, bytes, element, &bytes);
-        if (op == GR_MOVE_TO || op == GR_DRAW_LINE_TO || op == GR_DRAW_HLINE_TO ||
+        if (positioning && op == GR_MOVE_TO) {
+            /* Consume our setup move; it is not a glyph contour. */
+            positioning = FALSE;
+        } else if (op == GR_MOVE_TO || op == GR_DRAW_LINE_TO || op == GR_DRAW_HLINE_TO ||
             op == GR_DRAW_VLINE_TO || op == GR_DRAW_REL_LINE_TO ||
             op == GR_DRAW_CURVE_TO || op == GR_DRAW_REL_CURVE_TO ||
             op == GR_CLOSE_SUB_PATH) {
@@ -1553,8 +1698,14 @@ static void _pascal glyphPath(PdfDocument *p, GStateHandle gs, word character,
     if (!p->error && result != GSRT_ONE && result != GSRT_COMPLETE)
         p->error = PDF_STATE_ERROR;
     if (!p->error && contour) PdfRaw(p, "h\n");
+    if (!p->error && painting) {
+        PdfRaw(p, "f*\n");
+    }
+    if (!contour && character != C_SPACE && character != C_NONBRKSPACE && !p->error)
+        p->error = PDF_UNSUPPORTED;
 
 cleanup:
+    if (painting) p->pathTransform = (void*)0;
 #ifndef PDF_HOST_TEST
     if (p->error) {
         EC_WARNING(0x5047); /* PDF_TEXT_PATH_REQUIRED: inspect the native glyph. */
@@ -2005,7 +2156,7 @@ static void bitmap(PdfDocument *p, GStateHandle gs, GStateHandle string, byte op
     TransMatrix t;
     PdfFixed m[6], width, height;
     MemHandle block = 0, auxH = 0, workspaceH = 0;
-    byte *b, *paletteP, *workspaceP = (void*)0;
+    byte *b, *paletteP = (void*)0, *workspaceP = (void*)0;
     const byte *row;
     word size, prefix, i, error, rowBytes, maskBytes, paletteBytes;
     dword rgb;
@@ -2013,8 +2164,11 @@ static void bitmap(PdfDocument *p, GStateHandle gs, GStateHandle string, byte op
     int x = (sword)(word)cp, y = (sword)(word)(cp >> 16);
     Boolean initial = TRUE, fill = op == GR_FILL_BITMAP || op == GR_FILL_BITMAP_CP;
 
-    /* The first bitmap implementation supports COPY with an opaque area. */
-    if (GrGetMixMode(gs) != MM_COPY || GrGetAreaMask(gs, (void*)0) != SDM_100) {
+    Boolean raster = RasterStyle(p, gs, 1);
+
+    if (GrGetAreaMask(gs, (void*)0) != SDM_100) raster = TRUE;
+
+    if (GrGetMixMode(gs) != MM_COPY) {
         p->error = PDF_UNSUPPORTED;
         return;
     }
@@ -2079,24 +2233,26 @@ static void bitmap(PdfDocument *p, GStateHandle gs, GStateHandle string, byte op
                 break;
             }
 
-            GrGetTransform(gs, &t);
-            if (!matrix(p, &t, m)) {
-                break;
+            if (!raster) {
+                GrGetTransform(gs, &t);
+                if (!matrix(p, &t, m)) {
+                    break;
+                }
+                PdfRaw(p, "q\n");
+                clipPaths(p, gs);
+                if (p->error) {
+                    break;
+                }
+                PdfApplyPageMatrix(p);
+                for (i = 0; i < 6; ++i) {
+                    PdfNumber(p, m[i]);
+                }
+                PdfRaw(p, "cm\n");
+                /* GEOS DrawBitmap's mono foreground is black; FillBitmap uses
+                 * area color. In both cases zero source bits remain transparent. */
+                if (s.image.format == PDF_IMAGE_STENCIL1)
+                    PdfColor(p, fill ? GrGetAreaColor(gs) : 0, 0);
             }
-            PdfRaw(p, "q\n");
-            clipPaths(p, gs);
-            if (p->error) {
-                break;
-            }
-            PdfApplyPageMatrix(p);
-            for (i = 0; i < 6; ++i) {
-                PdfNumber(p, m[i]);
-            }
-            PdfRaw(p, "cm\n");
-            /* GEOS DrawBitmap's mono foreground is black; FillBitmap uses
-             * area color. In both cases zero source bits remain transparent. */
-            if (s.image.format == PDF_IMAGE_STENCIL1)
-                PdfColor(p, fill ? GrGetAreaColor(gs) : 0, 0);
             maskBytes = s.image.masked ? (word)(((dword)s.image.width + 7) / 8) : 0;
             paletteBytes = s.image.paletteEntries * 3;
             if (maskBytes || paletteBytes) {
@@ -2138,7 +2294,9 @@ static void bitmap(PdfDocument *p, GStateHandle gs, GStateHandle string, byte op
                 workspaceP = MemDeref(workspaceH);
             }
 
-            if (s.image.masked)
+            if (raster)
+                PdfImageCheckBegin(p, &image, &s.image, maskBytes ? paletteP + paletteBytes : (void*)0);
+            else if (s.image.masked)
                 PdfImageBeginMasked(p, &image, &s.image, x, y, width, height, paletteP + paletteBytes);
             else {
                 PdfImageBegin(p, &image, &s.image, x, y, width, height);
@@ -2185,6 +2343,9 @@ static void bitmap(PdfDocument *p, GStateHandle gs, GStateHandle string, byte op
             }
         }
 
+        if (raster && !p->error)
+            PdfRasterBitmap(p, gs, &s, b+prefix, size-prefix, paletteP,
+                            first.image.paletteEntries, x, y, fill);
         MemFree(block);
         block = 0;
         if (p->error) {
@@ -2193,7 +2354,7 @@ static void bitmap(PdfDocument *p, GStateHandle gs, GStateHandle string, byte op
         GrSetGStringPos(string, GSSPT_SKIP_1, 0);
         if (image.rows == image.spec.height) {
             PdfImageEnd(p, &image);
-            PdfRaw(p, "Q\n");
+            if (!raster) PdfRaw(p, "Q\n");
             break;
         }
 
@@ -2387,10 +2548,10 @@ word _pascal _export PDFGSTRING(MemHandle h, GStateHandle string, word flags)
 
             GrGetGStringElement(gs, string, size, pattern, &size);
             /* PT_SOLID ignores the data byte; playback maintains the GState. */
-            if (pattern[1] != PT_SOLID) {
-                p->error = PDF_UNSUPPORTED;
-                break;
-            }
+            if (pattern[1] == PT_SYSTEM_HATCH) {
+                if (pattern[2] > SH_SLANTED_BRICK) p->error = PDF_STATE_ERROR;
+            } else if (pattern[1] != PT_SOLID) p->error = PDF_UNSUPPORTED;
+            if (p->error) break;
         } else if (op >= GR_BEGIN_PATH || op == GR_ESCAPE ||
                    op == GR_SET_CUSTOM_AREA_PATTERN ||
                    op == GR_SET_CUSTOM_TEXT_PATTERN) {

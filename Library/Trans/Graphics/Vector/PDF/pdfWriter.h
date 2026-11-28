@@ -26,9 +26,10 @@ DESCRIPTION:
 #ifndef PDF_WRITER_H
 #define PDF_WRITER_H
 #ifdef PDF_HOST_TEST
-#ifndef _pascal
-#define _pascal
+#ifdef _pascal
+#undef _pascal
 #endif
+#define _pascal
 #include <stdint.h>
 typedef uint16_t PdfWord;
 typedef uint32_t PdfDWord;
@@ -81,6 +82,8 @@ void PdfPageMatrix(PdfDocument *pdf, const PdfFixed *matrix);
 void PdfApplyPageMatrix(PdfDocument *pdf);
 void PdfEndPage(PdfDocument *pdf);
 void PdfFinish(PdfDocument *pdf);
+void _pascal PdfRasterPaint(PdfDocument *pdf, PdfWord gs,
+                             const unsigned char *recordP, PdfWord size);
 void PdfColor(PdfDocument *pdf, PdfDWord rgb, int stroke);
 /* Signed 16-bit GEOS bounds; reversed corners accepted. fill=-1 appends
  * construction operators only, preserving the current PDF path. */

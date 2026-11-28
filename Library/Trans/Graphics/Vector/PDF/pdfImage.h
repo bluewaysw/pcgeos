@@ -37,8 +37,8 @@ typedef struct {
 } PdfImageSpec;
 typedef struct {
     PdfImageSpec spec;
-    PdfWord rowBytes, rows, active, rowOffset;
-    PdfWord maskBytes, tileLeft;
+    PdfWord rowBytes, rows, active, rowOffset; /* active: 0 closed, 1 output, 2 check */
+    PdfWord maskBytes, tileLeft, tileVisible;
     unsigned char *maskP;
 } PdfImage;
 PdfWord PdfImageRowBytes(const PdfImageSpec *spec, PdfWord *bytes);
@@ -47,6 +47,8 @@ void PdfImageBegin(PdfDocument *p, PdfImage *image, const PdfImageSpec *spec,
 /* maskP is caller-owned ceil(width/8) storage, valid through End. */
 void PdfImageBeginMasked(PdfDocument *p, PdfImage *image, const PdfImageSpec *spec,
                          int x, int y, PdfFixed width, PdfFixed height, unsigned char *maskP);
+void _pascal PdfImageCheckBegin(PdfDocument *p, PdfImage *image, const PdfImageSpec *spec,
+                        unsigned char *maskP);
 void PdfImageRow(PdfDocument *p, PdfImage *image, const unsigned char *row,
                  PdfWord bytes);
 void PdfImageRowPart(PdfDocument *p, PdfImage *image, const unsigned char *data,

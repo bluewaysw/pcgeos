@@ -463,6 +463,10 @@ DLRCR_10:
 	jl	DLRCR_20
 	mov	di,ax
 DLRCR_20:
+	; Empty region spans must not reach a counted pixel loop.
+	; Cached font regions can still contain spans with left > right.
+	cmp	si, di
+	jg	DLRCR_ret
 
 MEM <	call	DrawSimpleRect					>
 MEM <	ReleaseHugeArray					>

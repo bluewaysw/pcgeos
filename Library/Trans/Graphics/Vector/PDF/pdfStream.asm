@@ -37,6 +37,9 @@ PDF_TRANSLATION_FAILED enum Warnings, 5044h
 PDF_TEXT_PATH_REQUIRED enum Warnings, 5047h
 PDF_PATH_TRANSLATION_FAILED enum Warnings, 5048h
 PDF_DRAW_MODE_UNSUPPORTED enum Warnings, 5049h
+PDF_RASTER_PROGRESS enum Warnings, 504ah
+PDF_PAGE_COMPLETE enum Warnings, 504bh
+PDF_JOB_COMPLETE enum Warnings, 504ch
 endif
 UseDriver Internal/streamDr.def
 
@@ -44,6 +47,8 @@ SetGeosConvention
 global PDFSTREAMWRITE:far
 global PDFTEXTWIDTHFIXED:far
 global PDFGETDASH:far
+global PDFATTACHWINDOW:far
+global PDFFONTISOUTLINE:far
 global PDFGENCHAR:far
 global PDFSCRIPTY:far
 PdfCode segment public 'CODE'
@@ -250,6 +255,84 @@ offsetReady:
 PDFSCRIPTY endp
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+                PDFATTACHWINDOW
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:       Attach a saved null-window GState to a private bitmap window.
+PASS:           gstate and window on stack
+RETURN:         AX = zero on success, PDF_STATE_ERROR (3) on invalid state
+DESTROYED:      See saved registers
+
+STRATEGY:       Save the complete state before this call and restore it before
+                releasing the window. This retains paths and drawing attributes.
+                GrSetMixMode and playback invalidate drawing caches afterwards.
+
+REVISION HISTORY:
+        Codex/MeyerK    11/28/26    Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+PDFATTACHWINDOW proc far gstate:hptr, window:hptr
+	uses	bx, ds
+	.enter
+		mov	bx, gstate
+		call	MemLock
+		mov	ds, ax
+		mov	ax, 3
+		tst	ds:[GS_window]
+		jnz	done
+		tst	ds:[GS_gstring]
+		jnz	done
+		tst	ds:[GS_saveStateLink]
+		jz	done
+		mov	ax, window
+		mov	ds:[GS_window], ax
+		clr	ax
+done:
+		call	MemUnlock
+	.leave
+		ret
+PDFATTACHWINDOW endp
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+                PDFFONTISOUTLINE
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:       Check the selected font's native outline support.
+PASS:           gstate on stack
+RETURN:         AX = nonzero for an outline font
+DESTROYED:      See saved registers
+
+REVISION HISTORY:
+        Codex/MeyerK    11/28/26    Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+PDFFONTISOUTLINE proc far gstate:hptr
+	uses	bx, cx, di, ds
+	.enter
+		mov	bx, gstate
+		call	MemLock
+		mov	ds, ax
+	; Resolve missing font IDs through the normal kernel substitution first.
+	; FontDrLockFont can update the GState's font, size and style.
+		push	bx			; retain the locked GState handle
+		call	FontDrLockFont
+		call	FontDrUnlockFont	; release the font lock and semaphore
+		pop	bx
+		mov	cx, ds:[GS_fontAttr].FCA_fontID
+		call	MemUnlock
+		call	FontDrLockInfoBlock
+		call	FontDrFindFontInfo
+		mov	ax, 0
+		jnc	done
+		mov	al, ds:[di].FI_family
+		and	ax, mask FA_OUTLINE
+done:
+		call	FontDrUnlockInfoBlock
+	.leave
+		ret
+PDFFONTISOUTLINE endp
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 		PDFGENCHAR
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
@@ -273,6 +356,12 @@ PDFGENCHAR proc far gstate:hptr, character:word
 		mov	bx, gstate
 		call	MemLock
 		mov	ds, ax
+	; Resolve missing font IDs through the normal kernel substitution first.
+	; FontDrLockFont can update the GState's font, size and style.
+		push	bx			; retain the locked GState handle
+		call	FontDrLockFont
+		call	FontDrUnlockFont	; release the font lock and semaphore
+		pop	bx
 		mov	cx, ds:[GS_fontAttr].FCA_fontID
 		call	MemUnlock
 		call	FontDrLockInfoBlock

@@ -136,6 +136,7 @@ void _pascal TrueType_Gen_Path(
         WWFixedAsDWord         pointSize;
         XYValueAsDWord         cursorPos;
         word                   baseline;
+        WWFixedAsDWord         widthScale;
         RenderFunctions        renderFunctions;
 
 
@@ -217,6 +218,14 @@ EC(     ECCheckBounds( (void*)fontHeader ) );
 
         /* calculate transformation matrix and apply it */
         CalcTransformMatrix( &transMatrix, pointSize, stylesToImplement );
+        /* Match InitDriversTransformMatrix: scale the horizontal glyph axis
+         * by the selected width and weight. Keep the italic shear separate. */
+        widthScale = MakeWWFixed(transMatrix.TM_e11.WWF_int) +
+                     transMatrix.TM_e11.WWF_frac;
+        widthScale = MUL_100_WWFIXED(widthScale, GrGetFontWidth(gstate));
+        widthScale = MUL_100_WWFIXED(widthScale, GrGetFontWeight(gstate));
+        transMatrix.TM_e11.WWF_int = IntegerOf(widthScale);
+        transMatrix.TM_e11.WWF_frac = FractionOf(widthScale);
         GrApplyTransform( gstate, &transMatrix );
 
         /* set render functions */

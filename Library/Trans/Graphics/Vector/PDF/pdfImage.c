@@ -163,7 +163,7 @@ static int covered(const PdfImage *imageP, PdfWord pixel)
 
 static void imageTile(PdfDocument *p, PdfImage *imageP)
 {
-    PdfWord offset, bytes, pixel, pixels, x = 0, start, any = 0;
+    PdfWord offset, bytes, pixel, pixels, x = 0, start;
 
     offset = imageP->rowOffset - imageP->maskBytes;
     bytes = imageP->rowBytes - imageP->rowOffset;
@@ -193,6 +193,10 @@ static void imageTile(PdfDocument *p, PdfImage *imageP)
     }
 
     imageP->tileLeft = bytes;
+    while (x < pixels && !covered(imageP, pixel+x)) ++x;
+    imageP->tileVisible = x < pixels;
+    /* Consume hidden input bytes without emitting an invisible image. */
+    if (!imageP->tileVisible) return;
 
     /* Build a clip path from covered mask pixels before writing the tile. */
     PdfRaw(p, "q 1 0 0 1 ");
@@ -212,13 +216,9 @@ static void imageTile(PdfDocument *p, PdfImage *imageP)
             PdfRaw(p, "0 ");
             PdfInteger(p, x-start);
             PdfRaw(p, "1 re\n");
-            any = 1;
         }
     }
 
-    if (!any) {
-        PdfRaw(p, "0 0 0 0 re\n");
-    }
     PdfRaw(p, "W n\n");
     PdfInteger(p, pixels);
     PdfRaw(p, "0 0 -1 0 1 cm\n");
@@ -244,7 +244,7 @@ static void imageTile(PdfDocument *p, PdfImage *imageP)
  ***********************************************************************/
 
 static void imageBegin(PdfDocument *p, PdfImage *im, const PdfImageSpec *spec,
-                       int x, int y, PdfFixed width, PdfFixed height, unsigned char *maskP)
+                       int x, int y, PdfFixed width, PdfFixed height, unsigned char *maskP, int checkOnly)
 {
     PdfWord bytes, error;
 
@@ -272,11 +272,12 @@ static void imageBegin(PdfDocument *p, PdfImage *im, const PdfImageSpec *spec,
     im->spec = *spec;
     im->rowBytes = bytes;
     im->rows = 0;
-    im->active = 1;
-    im->rowOffset = im->tileLeft = 0;
+    im->active = checkOnly ? 2 : 1;
+    im->rowOffset = im->tileLeft = im->tileVisible = 0;
     im->maskP = maskP;
     im->maskBytes = spec->masked ? (PdfWord)(((PdfDWord)spec->width + 7) / 8) : 0;
 
+    if (checkOnly) return;
     p->imageOpen = 1;
     PdfRaw(p, "q\n1 0 0 1 ");
     PdfInteger(p, x);
@@ -307,13 +308,21 @@ static void imageBegin(PdfDocument *p, PdfImage *im, const PdfImageSpec *spec,
 void PdfImageBegin(PdfDocument *p, PdfImage *im, const PdfImageSpec *spec,
                    int x, int y, PdfFixed width, PdfFixed height)
 {
-    imageBegin(p, im, spec, x, y, width, height, (void*)0);
+    imageBegin(p, im, spec, x, y, width, height, (void*)0, 0);
 }
 
 void PdfImageBeginMasked(PdfDocument *p, PdfImage *im, const PdfImageSpec *spec,
                          int x, int y, PdfFixed width, PdfFixed height, unsigned char *maskP)
 {
-    imageBegin(p, im, spec, x, y, width, height, maskP);
+    imageBegin(p, im, spec, x, y, width, height, maskP, 0);
+}
+
+/* Reuse row and palette validation before native bitmap playback. This mode
+ * emits no PDF operators and does not reserve the document's image stream. */
+void _pascal PdfImageCheckBegin(PdfDocument *p, PdfImage *im, const PdfImageSpec *spec,
+                        unsigned char *maskP)
+{
+    imageBegin(p, im, spec, 0, 0, 65536L, 65536L, maskP, 1);
 }
 
 void PdfImageRow(PdfDocument *p, PdfImage *im, const unsigned char *row,
@@ -322,7 +331,7 @@ void PdfImageRow(PdfDocument *p, PdfImage *im, const unsigned char *row,
     if (p->error) {
         return;
     }
-    if (!p->imageOpen || !im->active || bytes != im->rowBytes || im->rowOffset) {
+    if ((!p->imageOpen && im->active != 2) || !im->active || bytes != im->rowBytes || im->rowOffset) {
         p->error = PDF_STATE_ERROR;
         return;
     }
@@ -356,7 +365,7 @@ void PdfImageRowPart(PdfDocument *p, PdfImage *im, const unsigned char *row,
     if (p->error) {
         return;
     }
-    if (!p->imageOpen || !im->active || im->rows >= im->spec.height ||
+    if ((!p->imageOpen && im->active != 2) || !im->active || im->rows >= im->spec.height ||
         !bytes || bytes > im->rowBytes - im->rowOffset || !row) {
             p->error = PDF_STATE_ERROR;
         return;
@@ -398,7 +407,9 @@ void PdfImageRowPart(PdfDocument *p, PdfImage *im, const unsigned char *row,
         }
     }
 
-    if (im->maskBytes) {
+    if (im->active == 2) {
+        im->rowOffset += bytes;
+    } else if (im->maskBytes) {
         while (bytes && !p->error) {
             if (!im->tileLeft) {
                 imageTile(p, im);
@@ -407,12 +418,12 @@ void PdfImageRowPart(PdfDocument *p, PdfImage *im, const unsigned char *row,
             if (n > bytes) {
                 n = bytes;
             }
-            imageHex(p, row, n);
+            if (im->tileVisible) imageHex(p, row, n);
             row += n;
             bytes -= n;
             im->tileLeft -= n;
             im->rowOffset += n;
-            if (!im->tileLeft) {
+            if (!im->tileLeft && im->tileVisible) {
                 PdfRaw(p, "\n>\nEI\nQ\n");
             }
         }
@@ -422,7 +433,7 @@ void PdfImageRowPart(PdfDocument *p, PdfImage *im, const unsigned char *row,
     }
 
     if (im->rowOffset == im->rowBytes) {
-        if (!im->maskBytes) {
+        if (!im->maskBytes && im->active != 2) {
             PdfRaw(p, "\n");
         }
         ++im->rows;
@@ -435,14 +446,16 @@ void PdfImageEnd(PdfDocument *p, PdfImage *im)
     if (p->error) {
         return;
     }
-    if (!p->imageOpen || !im->active || im->rows != im->spec.height || im->rowOffset || im->tileLeft) {
+    if ((!p->imageOpen && im->active != 2) || !im->active || im->rows != im->spec.height || im->rowOffset || im->tileLeft) {
         p->error = PDF_STATE_ERROR;
         return;
     }
 
-    PdfRaw(p, im->maskBytes ? "Q\n" : ">\nEI\nQ\n");
+    if (im->active != 2) {
+        PdfRaw(p, im->maskBytes ? "Q\n" : ">\nEI\nQ\n");
+        p->imageOpen = 0;
+    }
     im->active = 0;
-    p->imageOpen = 0;
     im->spec.palette = (void*)0;
     im->maskP = (void*)0;
 }

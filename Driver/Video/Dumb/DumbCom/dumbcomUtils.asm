@@ -94,7 +94,7 @@ endif
 ifdef 	MEM_MONO
 	tst	bl				; check for black
 	jnz	notBlack
-	jcxz	itsBlack			; do it quick.
+	LONG jcxz	itsBlack		; do it quick.
 notBlack:
 endif
 	; check to see if we really need to re-create it.  If the color

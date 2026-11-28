@@ -133,7 +133,8 @@ static const struct { CBitmap header; byte rows[16]; } maskedBitmap = {
  ***********************************************************************/
 
 @method PDFPrintProcessClass, MSG_PRINT_START_PRINTING {
-    word page;
+    word page, hatch;
+    GraphicPattern pattern;
 
     @call printCtrlOD::MSG_PRINT_CONTROL_SET_TOTAL_PAGE_RANGE(1, 2);
     for (page = 0; page < 2; ++page) {
@@ -161,6 +162,29 @@ static const struct { CBitmap header; byte rows[16]; } maskedBitmap = {
         GrDrawRoundRect(gstate, 60, 480, 260, 580, 20);
         GrMoveTo(gstate, 300, 480);
         GrFillRoundRectTo(gstate, 400, 600, 20);
+
+        /* White mask pixels must cover green; empty mask pixels stay green. */
+        GrSetAreaColor(gstate, CF_RGB, 0, 180, 0);
+        GrFillRect(gstate, 300, 180, 550, 260);
+        GrSetAreaColor(gstate, CF_RGB, 255, 255, 255);
+        GrSetAreaMaskSys(gstate, SDM_50);
+        GrFillRect(gstate, 300, 180, 360, 260);
+        GrSetAreaMaskSys(gstate, SDM_100);
+        GrSetAreaColor(gstate, CF_RGB, 0, 0, 255);
+        pattern.HP_type = PT_SYSTEM_HATCH;
+        for (hatch = SH_VERTICAL; hatch <= SH_SLANTED_BRICK; ++hatch) {
+            pattern.HP_data = hatch;
+            GrSetAreaPattern(gstate, pattern);
+            GrFillRect(gstate, 370+hatch*30, 180, 395+hatch*30, 260);
+        }
+        pattern.HP_type = PT_SOLID;
+        pattern.HP_data = 0;
+        GrSetAreaPattern(gstate, pattern);
+        GrSetLineMaskSys(gstate, SDM_DIAG_NE);
+        GrSetLineWidth(gstate, MakeWWFixed(8));
+        GrDrawLine(gstate, 60, 285, 260, 285);
+        GrSetLineMaskSys(gstate, SDM_100);
+        GrSetLineWidth(gstate, MakeWWFixed(2));
 
         /* Exercise native path capture, filling and subsequent outlining. */
         GrBeginPath(gstate, PCT_REPLACE);
@@ -201,6 +225,17 @@ static const struct { CBitmap header; byte rows[16]; } maskedBitmap = {
         GrDrawLine(gstate, 60, 710, 300, 710);
         GrSetLineStyle(gstate, LS_CUSTOM, 1, (const DashPairArray *)customDash, 2);
         GrDrawLine(gstate, 60, 735, 300, 735);
+
+        /* Check native width/weight, outline style, and extended glyphs. */
+        GrSetFontWidth(gstate, FWI_NARROW);
+        GrSetFontWeight(gstate, 110);
+        GrDrawText(gstate, 60, 770, "Width 75%, weight 110%", 0);
+        GrSetFontWidth(gstate, FWI_MEDIUM);
+        GrSetFontWeight(gstate, FW_NORMAL);
+        GrSetTextStyle(gstate, TS_OUTLINE, 0);
+        GrDrawText(gstate, 60, 790, "Outline text", 0);
+        GrSetTextStyle(gstate, 0, TS_OUTLINE);
+        GrDrawText(gstate, 300, 790, "Native glyphs: \333 \336 \337 \360", 0);
 
         GrRestoreState(gstate);
         GrNewPage(gstate, PEC_FORM_FEED);
