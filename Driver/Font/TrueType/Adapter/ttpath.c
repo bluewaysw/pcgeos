@@ -137,6 +137,7 @@ void _pascal TrueType_Gen_Path(
         XYValueAsDWord         cursorPos;
         word                   baseline;
         WWFixedAsDWord         widthScale;
+        byte                   percentage;
         RenderFunctions        renderFunctions;
 
 
@@ -222,8 +223,12 @@ EC(     ECCheckBounds( (void*)fontHeader ) );
          * by the selected width and weight. Keep the italic shear separate. */
         widthScale = MakeWWFixed(transMatrix.TM_e11.WWF_int) +
                      transMatrix.TM_e11.WWF_frac;
-        widthScale = MUL_100_WWFIXED(widthScale, GrGetFontWidth(gstate));
-        widthScale = MUL_100_WWFIXED(widthScale, GrGetFontWeight(gstate));
+        percentage = GrGetFontWidth(gstate);
+        if (percentage != FWI_MEDIUM)
+                widthScale = MUL_100_WWFIXED(widthScale, percentage);
+        percentage = GrGetFontWeight(gstate);
+        if (percentage != FW_NORMAL)
+                widthScale = MUL_100_WWFIXED(widthScale, percentage);
         transMatrix.TM_e11.WWF_int = IntegerOf(widthScale);
         transMatrix.TM_e11.WWF_frac = FractionOf(widthScale);
         GrApplyTransform( gstate, &transMatrix );
@@ -662,6 +667,7 @@ static void CalcTransformMatrix( TransMatrix*    transMatrix,
                                  TextStyle       stylesToImplement )
 {
         WWFixedAsDWord scaleFactor = GrUDivWWFixed( pointSize, MakeWWFixed( STANDARD_GRIDSIZE ) );
+        WWFixedAsDWord heightScale = scaleFactor;
 
         transMatrix->TM_e11.WWF_frac = FractionOf( scaleFactor );
         transMatrix->TM_e11.WWF_int  = IntegerOf( scaleFactor );
@@ -669,8 +675,8 @@ static void CalcTransformMatrix( TransMatrix*    transMatrix,
         transMatrix->TM_e12.WWF_int  = 0;
         transMatrix->TM_e21.WWF_frac = 0;
         transMatrix->TM_e21.WWF_int  = 0;
-        transMatrix->TM_e22.WWF_frac = FractionOf( scaleFactor );
-        transMatrix->TM_e22.WWF_int  = IntegerOf( scaleFactor );
+        transMatrix->TM_e22.WWF_frac = FractionOf( heightScale );
+        transMatrix->TM_e22.WWF_int  = IntegerOf( heightScale );
         transMatrix->TM_e31.DWF_frac = 0;
         transMatrix->TM_e31.DWF_int  = 0;
         transMatrix->TM_e32.DWF_frac = 0;
@@ -691,9 +697,13 @@ static void CalcTransformMatrix( TransMatrix*    transMatrix,
 
 
                 scaleFactor = GrMulWWFixed( scaleFactor, SCRIPT_FACTOR );
+                /* Fake bold must not increase the script glyph height. */
+                heightScale = GrMulWWFixed( heightScale, SCRIPT_FACTOR );
 
-                transMatrix->TM_e11.WWF_frac = transMatrix->TM_e22.WWF_frac = FractionOf( scaleFactor );
-                transMatrix->TM_e11.WWF_int  = transMatrix->TM_e22.WWF_int  = IntegerOf( scaleFactor );
+                transMatrix->TM_e11.WWF_frac = FractionOf( scaleFactor );
+                transMatrix->TM_e11.WWF_int  = IntegerOf( scaleFactor );
+                transMatrix->TM_e22.WWF_frac = FractionOf( heightScale );
+                transMatrix->TM_e22.WWF_int  = IntegerOf( heightScale );
 
                 if( stylesToImplement & TS_SUPERSCRIPT )
                         translation = GrMulWWFixed( SUPERSCRIPT_OFFSET, (dword)STANDARD_GRIDSIZE << 16 );

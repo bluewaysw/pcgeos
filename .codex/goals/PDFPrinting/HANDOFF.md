@@ -7,18 +7,13 @@ PLAN.md. Keep all agreed limits. Keep PC/GEOS stopped. Do not commit or push.
 
 ## Status
 
-ACTIVE, awaiting native appearance confirmation after the glyph-pen repair.
-The font-lock correction let the next job finish. The current PDF has two
-pages and is 1,483,960 bytes, with valid PDF structure and vector glyphs.
-However, glyph outlines overlap at object origins and text is unreadable.
-The recording matrix was set without resetting its document pen. Font-driver
-pen translation therefore canceled the caller's placement.
-
-glyphPath now sets the temporary pen to document zero after all caller
-matrix changes, and consumes that setup move without making a contour.
-The extracted actual glyphPath passes a focused Watcom host regression;
-the unfixed function fails. PDF EC/NC builds succeed. Native appearance is
-still unverified. Keep GEOS stopped here. No tool-managed goal exists.
+ACTIVE for remaining PR acceptance. The user confirmed Employee Evaluation
+works, requested an additional ttpath.c review, then asked to correct its
+findings. ttpath.c now skips normal width/weight percentage arithmetic and
+keeps fake bold out of script glyph height. The actual extracted matrix
+code passes 1,105,152 Watcom host cases. See the final checkpoint for build
+results and native validation limits. The earlier implementation was
+committed by the user as 4cdb80e66. Keep GEOS stopped here.
 
 ## Progress
 
@@ -29,10 +24,10 @@ pass. No native rerun has been performed by the agent.
 
 ## Current Chunk
 
-J: fixed glyph origin cancellation caused by the transformed stored pen.
-The next action is the user's Employee Evaluation print with the rebuilt
-PDF library, checking readable text, spacing and placement. The earlier
-sections record history; the final checkpoint is current.
+L: corrected both findings from the ttpath.c review. Host checks and
+TrueType EC/NC builds pass. Existing empty/large/fixed-resource diagnostics
+remain as recorded below. Native EPS and broader style appearance checks
+remain user-run.
 
 ## Verified Findings
 
@@ -483,3 +478,119 @@ the PDF validates. Compare spacing, script text and normal/nonstandard fonts
 as part of the original acceptance checks. Keep the font substitution and
 lock fixes, small raster improvements and agreed SBCS limits. All changes
 remain uncommitted.
+
+## Additional ttpath.c review with Watcom host tests
+
+The user confirmed Employee Evaluation now works, then requested an
+additional review of the sensitive TrueType outline change. Reviewed the
+9-line ttpath.c change in commit 4cdb80e66 against its parent. No driver or
+other production code changed during this review.
+
+Scope and callers:
+- Only local TM_e11 horizontal scale is changed. The getters read the same
+  raw GState width/weight used by TrueTypeGenWidths/TrueTypeGenChar and
+  TrueTypeGenInRegion. There is no new ABI, resource identity, persistent
+  state, allocation or retained lock in this change.
+- TT_Load_Glyph is called without TTLOAD_SCALE_GLYPH. FreeType clears hint
+  processing when scaling is disabled, so outlines arrive in design units.
+  CalcScaleAndScaleOutline normalizes them to the 1000-unit grid; width and
+  weight are not already baked into that outline. No duplicate percentage
+  scale was found in this path.
+- EPS DownloadFont creates its own recording GState at normal width/weight.
+  AddMetricsStyles applies source-run width/weight separately. This route
+  therefore does not double-apply the correction. No live EPS test was run.
+
+Host checks used installed wcl386 -bt=linux -zp1, the real GEOS and driver
+headers, source-extracted CalcTransformMatrix, InitDriversTransformMatrix
+and CalcScaleForWidths, plus the exact new arithmetic block from
+TrueType_Gen_Path. Small C89 math adapters model the native 16.16 unsigned
+division and signed product bits 16..47 (including sign corner checks).
+Both matrix routes used a common 1000-unit em grid to compare the percentage
+arithmetic without conflating pre-existing glyph normalization quantization.
+These checks do not execute native font loading, outline conversion or EPS.
+
+Results:
+- 3,328 default matrices (13 sizes/raw boundary values x 256 style masks)
+  are byte-identical before/after the patch at width=weight=100.
+- 1,101,824 width/weight cases cover all 256 x 256 byte combinations across
+  16 geometric-style combinations at 12.25 pt, plus selected percentage
+  extremes and all those styles at 13 point-size/raw boundaries.
+- Every matrix component except e11 remains byte-identical to the original.
+  There is no new negative/wrapped horizontal scale in the checked range.
+- Every adjusted outline e11 equals the existing CalcScaleForWidths advance
+  scale exactly on the common em grid. Non-script region matrices also match
+  exactly. Script region matrices differ through multiplication order: the
+  maximum observed difference is 2/65536 in documented width 25..200 and
+  weight 75..125 ranges, or 5/65536 at extreme byte values (255/255).
+
+Non-blocking review findings:
+- Lines 225-226 always evaluate both percentage multiplications. Even at
+  100/100 this adds two kernel fixed-point divisions and two multiplies per
+  generated glyph. The region and advance routines guard normal attributes.
+  Recommend the same guards here; no change was made during this review.
+- A separate, pre-existing CalcTransformMatrix issue appears for fake bold
+  plus script: its reused scaleFactor also changes yy, whereas the region
+  renderer keeps bold out of yy. The patch leaves that old behavior intact.
+  Treat it as a separate driver issue rather than attributing it to this
+  horizontal correction.
+
+The first exploratory script-region comparison used an overly tight four-LSB
+expectation; the extreme-byte sweep exposed five LSB. Follow-up comparisons
+confirmed exact agreement with the independent advance-width routine and
+quantified the region-route rounding difference as above. It was not hidden
+or changed into a claim of bit-identical raster output.
+
+Compilation of the final host fixture had no diagnostics, and all asserted
+checks passed. Temporary source, executables and the geode-local Test folder
+were removed. No geode rebuild was needed because production code was not
+changed; GEOS was not started. The repository wiki now records the supported
+cross-function scaling and EPS contracts.
+
+## Corrected ttpath.c review findings
+
+The user explicitly requested correction of the review findings. Changed
+only Driver/Font/TrueType/Adapter/ttpath.c in production code, preserving
+its LF line endings:
+- Read each width/weight percentage once into a byte. Skip MUL_100_WWFIXED
+  when the attribute is FWI_MEDIUM or FW_NORMAL. The normal case avoids
+  two fixed-point divisions and two multiplications.
+- CalcTransformMatrix keeps the original vertical scale separately. Fake
+  bold continues to modify horizontal scale. Script text halves horizontal
+  and vertical scales independently, so fake bold no longer increases
+  script height. Horizontal scale, italic shear and script translation
+  preserve their previous values. No ABI, resource or persistent data change.
+- Kept percentage multiplication order, which agrees with advance-width
+  scaling. Small script rounding differences against the region X matrix
+  are not a separate behavior defect and were not altered.
+
+Host regression: used the installed Watcom compiler, real GEOS/driver
+headers, the exact current and HEAD matrix functions/arithmetic blocks,
+and the independent InitDriversTransformMatrix / CalcScaleForWidths source.
+A small C89 fixed-point model uses native signed-product truncation and
+unsigned integer-divisor rules. Checks pass for 1,105,152 matrices: 3,328
+default-attribute/style combinations, the full byte percentage sweep over
+16 geometric-style combinations, and representative percentage extremes
+at 13 raw point-size boundaries. All horizontal scale, shear, translation
+and other fields are unchanged from HEAD; all vertical scales match the
+region renderer on the common 1000-unit em grid. The intended height
+correction was exercised in 409,536 cases. Exact advance-scale agreement
+is retained.
+
+Math/getter counts also pass: 100/100 uses one base-scale division and no
+multiply; one non-default attribute uses two divisions/one multiply; both
+non-default use three divisions/two multiplies. Each attribute getter is
+called once. These counts exclude unrelated glyph-loading operations.
+The temporary geode-local host fixture and Test folder were removed before
+the geode build. No GEOS process was started.
+
+TrueType EC/NC builds through aihelp.py succeed. The unchanged diagnostics
+are an empty ttadapter_TEXT segment (EC/NC), large ttraster_TEXT (EC), and
+fixed-memory reduction advice (EC/NC). These are existing module/resource
+layout issues; restructuring those resources is outside this small transform
+correction. No new compiler or linker diagnostics remain. Diff checks,
+source LF endings, the send truetype entry/final c in swat.rc and scratch
+cleanup pass.
+
+NEXT ACTION: the corrections are ready for review. Native EPS and broader
+style appearance checks remain user-run before PR acceptance. Keep all
+earlier accepted PDF limits. No commit or push was made.

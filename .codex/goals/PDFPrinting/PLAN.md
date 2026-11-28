@@ -87,3 +87,10 @@ temporary glyph pen to document zero after caller matrix changes, before
 the font driver queries its position. Consume the setup move separately
 from font contours. Check the actual decoder host-side with GEOS pen
 semantics, build EC/NC and confirm native appearance.
+
+## L. Correct the reviewed TrueType transform issues
+
+Skip normal width/weight percentage arithmetic and separate script height
+from fake-bold horizontal scaling. Preserve X scale, shear and placement.
+Check the actual matrix source with Watcom host tests and build TrueType
+EC/NC. Native EPS and broad style acceptance remain user-run.
