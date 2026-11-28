@@ -23,8 +23,8 @@ longname "GeoLex"
 #
 # DB Token
 #
-tokenchars "cntb"
-tokenid 0
+tokenchars "gbks"
+tokenid 10
 usernotes ""
 #
 # Heapspace: rough non-discardable memory usage of the application.
