@@ -19,7 +19,7 @@ name    geolex.app
 #
 # Long name
 #
-longname "GeoLex"
+longname "Bookshelf for GEOS"
 #
 # DB Token
 #
