@@ -219,8 +219,10 @@ EC(     ECCheckBounds( (void*)fontHeader ) );
 
         /* calculate transformation matrix and apply it */
         CalcTransformMatrix( &transMatrix, pointSize, stylesToImplement );
-        /* Match InitDriversTransformMatrix: scale the horizontal glyph axis
-         * by the selected width and weight. Keep the italic shear separate. */
+        /* Native character metrics already include width and weight. Apply
+         * the same percentages to the outline's horizontal axis so shape and
+         * advance stay consistent. Keep the italic shear separate. Skip normal
+         * (100%) values to avoid a division and multiply for each attribute. */
         widthScale = MakeWWFixed(transMatrix.TM_e11.WWF_int) +
                      transMatrix.TM_e11.WWF_frac;
         percentage = GrGetFontWidth(gstate);
@@ -697,7 +699,9 @@ static void CalcTransformMatrix( TransMatrix*    transMatrix,
 
 
                 scaleFactor = GrMulWWFixed( scaleFactor, SCRIPT_FACTOR );
-                /* Fake bold must not increase the script glyph height. */
+                /* Scale script height from the original size. The horizontal
+                 * scale can include fake bold; reusing it would make script
+                 * text taller. Keep Y independent, as in the region renderer. */
                 heightScale = GrMulWWFixed( heightScale, SCRIPT_FACTOR );
 
                 transMatrix->TM_e11.WWF_frac = FractionOf( scaleFactor );
