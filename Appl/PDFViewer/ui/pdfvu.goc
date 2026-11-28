@@ -1029,12 +1029,11 @@ Boolean onTV, g_showTools;
 @start StringResource, data;
 
 @chunk char PDFOpenError[] = "PDF Viewer encountered an error while trying to "
-                        "open the file.  The file may be corrupt or may not "
+                        "open the file. The file may be corrupt or may not "
                         "be a PDF file.";
 
 @chunk char PDFOpenEncryptedError[] = "This PDF file is encrypted with a method "
-                        "PDF Viewer does not support (for example AES). "
-                        "The file itself is not corrupt.";
+                        "PDF Viewer does not support. The file itself is not corrupt.";
 
 @chunk char PDFOutOfMemoryError[] = "There is not enough memory to open the "
                         "file or to display this page.";
@@ -2653,42 +2652,44 @@ static word
 PDFCopyOpenFile(FileHandle src, const char *destName)
 {
     FileHandle dst;
-    MemHandle mh;
-    byte *buf;
-    dword remaining;
-    word chunk;
-    word result = 0;
+    MemHandle  mh;
+    byte       *buf;
+    word       chunk;
+    word       result = 1;
 
     mh = MemAlloc(PDF_SAVE_BUF_SIZE, HF_SWAPABLE, HAF_LOCK);
-    if (!mh) {
+    if (!mh)
         return 1;
-    }
-    buf = MemDeref(mh);
 
     dst = FileCreate(destName,
         FILE_CREATE_ONLY | FCF_NATIVE | FILE_ACCESS_W | FILE_DENY_RW, 0);
-    if (!dst) {
-        MemFree(mh);
-        return 1;
-    }
 
-    remaining = FileSize(src);
-    FilePos(src, 0, FILE_POS_START);
-    while (remaining > 0) {
-        chunk = (remaining > PDF_SAVE_BUF_SIZE) ?
-            PDF_SAVE_BUF_SIZE : (word)remaining;
-        if (FileRead(src, buf, chunk, FALSE) != chunk ||
-            FileWrite(dst, buf, chunk, FALSE) != chunk) {
+    if (dst) {
+        buf = MemDeref(mh);
+        FilePos(src, 0, FILE_POS_START);
+
+        do {
+            chunk = FileRead(src, buf, PDF_SAVE_BUF_SIZE, FALSE);
+
+            if (chunk == (word)-1)
+                break;
+
+            if (chunk && FileWrite(dst, buf, chunk, FALSE) != chunk)
+                break;
+
+            if (chunk < PDF_SAVE_BUF_SIZE) {
+                result = 0;
+                break;
+            }
+        } while (TRUE);
+
+        if (FileClose(dst, FALSE))
             result = 1;
-            break;
-        }
-        remaining -= chunk;
+
+        if (result)
+            FileDelete(destName);
     }
 
-    FileClose(dst, FALSE);
-    if (result) {
-        FileDelete(destName);
-    }
     MemFree(mh);
     return result;
 }
@@ -2886,14 +2887,14 @@ SendSelectNotify(Boolean canCopy)
  *******************************************************************/
 @method PDFDocumentClass, MSG_META_CLIPBOARD_COPY
 {
-    VMFileHandle      transferVMFile;
-    VMBlockHandle     headerVMBlock;
-    VMBlockHandle     dataVMBlock;
+    VMFileHandle        transferVMFile;
+    VMBlockHandle       headerVMBlock;
+    VMBlockHandle       dataVMBlock;
     ClipboardItemHeader *headerMem;
-    MemHandle         headerMemHandle;
-    PdfError          err;
+    MemHandle           headerMemHandle;
+    PdfError            err;
     GStateHandle        gstate;
-    Point             pageSize;
+    Point               pageSize;
 
     /* Edit menu is disabled when /P forbids copying; guard anyway */
     if (!PdfOkToCopy(pself->PDFDoc_engine)) {
@@ -2951,10 +2952,8 @@ SendSelectNotify(Boolean canCopy)
         (VMChain)(((dword)(dataVMBlock))<<16L) ;
 
     /* Real page size from the engine */
-    headerMem->CIH_formats[0].CIFI_extra1 =
-    (sword)(pageSize.P_x);
-    headerMem->CIH_formats[0].CIFI_extra2 =
-    (sword)(pageSize.P_y);
+    headerMem->CIH_formats[0].CIFI_extra1 = (sword)(pageSize.P_x);
+    headerMem->CIH_formats[0].CIFI_extra2 = (sword)(pageSize.P_y);
     VMUnlock(headerMemHandle);
 
     /* Register the transfer item with the clipboard */
