@@ -53,8 +53,9 @@ gfxFont.eobj: Ansi/stdlib.h geos.h Ansi/string.h char.h Ansi/ctype.h \
 crypt.obj \
 crypt.eobj: 
 crypt.obj \
-crypt.eobj: Ansi/string.h geos.h obj.h pdfGeode.h file.h gtypes.h \
-                array.h dict.h gstr.h gmem.h Ansi/stdio.h crypt.h
+crypt.eobj: Ansi/string.h geos.h heap.h lmem.h ec.h obj.h pdfGeode.h \
+                file.h gtypes.h array.h dict.h gstr.h gmem.h Ansi/stdio.h \
+                crypt.h
 pdfvu.obj \
 pdfvu.eobj: stdapp.goh object.goh ui.goh Objects/metaC.goh \
                 Objects/inputC.goh Objects/clipbrd.goh \
@@ -91,7 +92,7 @@ catalog.eobj: pdfGeode.h geos.h file.h gtypes.h catalog.h obj.h page.h \
 xref.obj \
 xref.eobj: Ansi/string.h geos.h Ansi/stdlib.h Ansi/stdio.h obj.h \
                 pdfGeode.h file.h gtypes.h array.h stream.h parser.h \
-                dict.h xref.h lexer.h gmem.h crypt.h vm.h lmem.h \
+                dict.h xref.h lexer.h gmem.h crypt.h vm.h lmem.h heap.h \
                 hugearr.h Ansi/ctype.h ec.h
 pdfEngine.obj \
 pdfEngine.eobj: pdfGeode.h geos.h file.h gtypes.h pdfEngine.h graphics.h \
@@ -118,7 +119,8 @@ lexer.eobj: pdfGeode.h geos.h file.h gtypes.h char.h Ansi/ctype.h ec.h \
                 gmem.h gstr.h
 obj.obj \
 obj.eobj: Ansi/string.h geos.h obj.h pdfGeode.h file.h gtypes.h \
-                array.h dict.h xref.h stream.h gmem.h Ansi/stdio.h gstr.h
+                array.h dict.h xref.h stream.h gmem.h Ansi/stdio.h gstr.h \
+                ec.h
 dctStream.obj \
 dctStream.eobj: geos.h heap.h ec.h Ansi/string.h Ansi/stdio.h obj.h \
                 pdfGeode.h file.h gtypes.h stream.h gmem.h jpeglib.h \
@@ -126,7 +128,7 @@ dctStream.eobj: geos.h heap.h ec.h Ansi/string.h Ansi/stdio.h obj.h \
                 geode.h
 dict.obj \
 dict.eobj: Ansi/string.h geos.h obj.h pdfGeode.h file.h gtypes.h \
-                xref.h dict.h gmem.h Ansi/stdio.h
+                dict.h gmem.h Ansi/stdio.h
 array.obj \
 array.eobj: pdfGeode.h geos.h file.h gtypes.h array.h gmem.h \
                 Ansi/stdio.h obj.h
