@@ -598,7 +598,7 @@ REVISION HISTORY:
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
 
 SPOOLGETDEFAULTPRINTER	proc	far
-		uses	cx, dx, si, di, bp, ds, es
+		uses	bx, cx, dx, si, di, bp, ds, es
 defaultName	local	GEODE_MAX_DEVICE_NAME_SIZE dup (byte)
 		.enter
 	
@@ -661,7 +661,7 @@ REVISION HISTORY:
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
 
 SpoolSetDefaultPrinter	proc	far
-		uses	ax, cx, dx, si, di, bp, ds, es
+		uses	ax, bx, cx, dx, si, di, bp, ds, es
 defaultName	local	GEODE_MAX_DEVICE_NAME_SIZE dup (byte)
 		.enter
 	
@@ -729,7 +729,7 @@ REVISION HISTORY:
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
 FindPrinterByName	proc	near
-		uses	cx, dx, si, di, ds, es
+		uses	bx, cx, dx, si, di, ds, es
 wantedName	local	fptr.char	push	es, di
 otherName	local	GEODE_MAX_DEVICE_NAME_SIZE dup (byte)
 printerNum	local	word
