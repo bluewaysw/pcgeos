@@ -188,7 +188,7 @@ if ( $opt_i ) {
 # Set up some gbuild arguments first
 AddGbuildArg( "sourceDirs", $RealInfo{sourceDirs} );
 
-# Always delete destination tree
+# Do not prompt before destination tree deletion
 AddGbuildArg( "promptOnDeleteDestTree", "false" );
 
 # Run gbuild in debug mode if we are in debug mode
@@ -556,7 +556,7 @@ $GbuildResult = system( "gbuild $RealInfo{targetfile} $GbuildArgs" );
 
 if ( $GbuildResult != 0 ) {
     print "\nbuildbbx not completed because of errors.\n";
-    exit( $GbuildResult );
+    exit( 1 );
 } else {
     #
     # Generate FreeGEOS setup copy scripts and copy the image into the
@@ -1759,7 +1759,8 @@ sub RmTree {
 
     if ( ! $opt_debug ) {
 	if ( IsWinNT() ){ # NT system
-	    rmtree($_[0], 0, 1);
+	    # Clear read-only attributes before deletion on Windows.
+	    rmtree($_[0], 0, 0);
 	} else {          # Unixsystem
 	    system("\\rm -rf $_[0]");
 	}
