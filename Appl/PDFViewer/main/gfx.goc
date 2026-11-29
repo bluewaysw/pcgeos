@@ -632,65 +632,63 @@ static void GfxResourcesFree(GfxResources *this)
  *******************************************************************/
 GBool GfxDisplay(Gfx *this, Obj *obj)
 {
-    Obj obj2;
-    word i, count;
-    Parser *parser;
-    Parser *oldParser;
+    Parser *parser, *oldParser;
     Lexer *lexer;
     XRef *xref = this->xref;
     GBool goRetval;
 
     if (isArray(obj))
     {
+        Obj obj2;
+        word i, count;
+
         count = ObjArrayGetLength(obj);
+
         for (i = 0; i < count; ++i)
         {
             ObjArrayGet(obj, i, &obj2, xref);
+
             if (!isStream(&obj2))
             {
                 EC_WARNING(-1);
-
                 GfxObjFree(&obj2);
                 return gFalse;
             }
+
             GfxObjFree(&obj2);
         }
     }
     else if (!isStream(obj))
     {
         EC_WARNING(-1);
-
         return gFalse;
     }
 
-    lexer = gmalloc(sizeof(Lexer)); /* ParserFree frees this */
+    lexer = gmalloc(sizeof(Lexer));
     if (!lexer)
-    {
         return gFalse;
-    }
+
     LexerInitFromObj(lexer, obj, xref);
-    if (GMemHadError())
+
+    if (GMemHadError() || !(parser = gmalloc(sizeof(Parser))))
     {
         LexerFree(lexer);
         gfree(lexer);
         return gFalse;
     }
-    /* heap, not stack: re-entered once per Form XObject level */
-    parser = gmalloc(sizeof(Parser));
-    if (!parser)
-    {
-        LexerFree(lexer);
-        gfree(lexer);
-        return gFalse;
-    }
+
+    /* Heap, not stack: re-entered per Form XObject level */
     ParserInit(parser, lexer);
 
-    /* Forms re-enter GfxDisplay: restore the outer parser afterwards */
+    /* Preserve the outer parser during recursive calls */
     oldParser = this->parser;
     this->parser = parser;
+
     goRetval = GfxGo(this, parser);
+
     ParserFree(parser);
     gfree(parser);
+
     this->parser = oldParser;
 
     return goRetval;
@@ -721,77 +719,68 @@ static GBool GfxGo(Gfx *this, Parser *parser)
     Obj obj;
     Obj *args;
     Operator *pOpTab;
-    long streamStart;
-    long streamLen;
-    int numCmds, numArgs;
+    long streamStart, streamLen;
+    int numCmds = 0, numArgs = 0;
     short i;
-    GBool retval;
 
     /* Operands on the heap: GfxGo recurses once per form level */
     args = gmalloc(maxArgs * sizeof(Obj));
     if (!args)
-    {
         return gFalse;
-    }
 
-    numCmds = 0;
-    numArgs = 0;
     streamStart = ParserGetPos(parser);
     streamLen = ParserGetLength(parser);
+
     MemLock(OptrToHandle(@opTab));
     pOpTab = LMemDeref(@opTab);
-    ParserGetObj(parser, &obj);
-    while (!isEOF(&obj))
+
+    for (;;)
     {
+        ParserGetObj(parser, &obj);
+
+        if (isEOF(&obj))
+        {
+            GfxObjFree(&obj);
+            break;
+        }
 
         if (isCmd(&obj))
         {
             GfxExecOp(this, &obj, args, numArgs, pOpTab);
             GfxObjFree(&obj);
+
             for (i = 0; i < numArgs; ++i)
-            {
                 GfxObjFree(&args[i]);
-            }
+
             numArgs = 0;
 
             /* A resource limit in an image operator ends the page */
             if (this->resourceLimitExceeded)
-            {
                 break;
-            }
 
-            /* Progress every 200 operators */
+            /* Report progress */
             if (++numCmds > 200)
             {
                 numCmds = 0;
+
                 if (this->progressCallback)
-                {
-                    GfxReportProgress(this, PDF_PROGRESS_PAGE, ParserGetPos(parser) - streamStart, streamLen);
-                }
+                    GfxReportProgress(this, PDF_PROGRESS_PAGE,
+                        ParserGetPos(parser) - streamStart, streamLen);
             }
+
             /* Stop after each operator once Stop was pressed */
             if (this->cancelFlag && *this->cancelFlag)
-            {
                 break;
-            }
-
         }
         else if (numArgs < maxArgs)
-        {
             ObjMove(&args[numArgs++], &obj);
-
-            /* Too many operands: drop them */
-        }
         else
         {
             EC_WARNING(-1);
-
             GfxObjFree(&obj);
         }
-
-        ParserGetObj(parser, &obj);
     }
-    GfxObjFree(&obj);
+
     MemUnlock(OptrToHandle(@opTab));
 
     /* Operands without an operator at the end */
@@ -800,17 +789,13 @@ static GBool GfxGo(Gfx *this, Parser *parser)
         EC_WARNING(-1);
 
         for (i = 0; i < numArgs; ++i)
-        {
             GfxObjFree(&args[i]);
-        }
     }
 
     gfree(args);
 
-    /* gFalse reports cancellation, not a rendering error. */
-    retval = !this->resourceLimitExceeded &&
+    return !this->resourceLimitExceeded &&
         !(this->cancelFlag && *this->cancelFlag);
-    return retval;
 }
 
 /********************************************************************
@@ -834,49 +819,36 @@ static GBool GfxGo(Gfx *this, Parser *parser)
  *      ----      ----      -----------
  *      08/22/26  JK        Initial Revision
  *******************************************************************/
-static void GfxExecOp(Gfx *gfx, Obj *cmd, Obj args[], int numArgs, Operator *pOpTab)
+static void GfxExecOp(Gfx *gfx, Obj *cmd, Obj args[], int numArgs,
+    Operator *pOpTab)
 {
     Operator *op;
-    char *name;
-    int i;
+    int expected, i;
 
     EC(ECCheckBounds(gfx));
     EC(ECCheckBounds(cmd));
     EC(ECCheckBounds(args));
     EC(ECCheckBounds(pOpTab));
 
-    name = getCmd(cmd);
-    if (!(op = GfxFindOp(name, pOpTab)))
-    {
+    op = GfxFindOp(getCmd(cmd), pOpTab);
+    if (!op)
+        return;
 
+    /* Check the operand count */
+    expected = op->numArgs;
+
+    if (expected >= 0 ? numArgs != expected : numArgs > -expected)
+    {
+        EC_WARNING(-1);
         return;
     }
 
-    /* Check the operand count and types */
-    if (op->numArgs >= 0)
-    {
-        if (numArgs != op->numArgs)
-        {
-            EC_WARNING(-1);
-
-            return;
-        }
-    }
-    else
-    {
-        if (numArgs > -op->numArgs)
-        {
-            EC_WARNING(-1);
-
-            return;
-        }
-    }
+    /* Check the operand types */
     for (i = 0; i < numArgs; ++i)
     {
         if (!GfxCheckArg(&args[i], op->tchk[i]))
         {
             EC_WARNING(-1);
-
             return;
         }
     }
@@ -1306,42 +1278,37 @@ static void GfxConcatCtm(GfxState *state, const gdouble *m)
  *******************************************************************/
 static void GfxApplyLineWidth(GfxState *state)
 {
-    WWFixedAsDWord scale, width, pdfWidth;
+    WWFixedAsDWord scale, width = 0, pdfWidth;
 
     EC(ECCheckBounds((void *)state));
 
-    scale = (GfxApproxLength(state->ctm[0], state->ctm[1]) >> 1) +
-        (GfxApproxLength(state->ctm[2], state->ctm[3]) >> 1);
+    if (state->lineWidth > 0)
+    {
+        scale = (GfxApproxLength(state->ctm[0], state->ctm[1]) >> 1) +
+            (GfxApproxLength(state->ctm[2], state->ctm[3]) >> 1);
 
-    /* A negative width is not valid: use the thinnest line */
-    if (state->lineWidth <= 0 || scale == 0)
-    {
-        width = 0;
-    }
-    else
-    {
-        pdfWidth = GdoubleToWWFixed(state->lineWidth);
-        if (scale >= MakeWWFixed(1) && pdfWidth >=
-            GrUDivWWFixed(MakeWWFixed(GFX_MAX_LINE_WIDTH), scale))
+        if (scale)
         {
+            pdfWidth = GdoubleToWWFixed(state->lineWidth);
+
             /* Prevent an overflow of the multiplication */
-            width = MakeWWFixed(GFX_MAX_LINE_WIDTH);
+            if (scale >= MakeWWFixed(1) && pdfWidth >=
+                GrUDivWWFixed(MakeWWFixed(GFX_MAX_LINE_WIDTH), scale))
+                width = MakeWWFixed(GFX_MAX_LINE_WIDTH);
+            else
+            {
+                width = GrMulWWFixed(pdfWidth, scale);
+
+                if (width > MakeWWFixed(GFX_MAX_LINE_WIDTH))
+                    width = MakeWWFixed(GFX_MAX_LINE_WIDTH);
+            }
         }
-        else
-            width = GrMulWWFixed(pdfWidth, scale);
     }
 
-    /* The kernel accepts widths up to GFX_MAX_LINE_WIDTH only */
-    if (width > MakeWWFixed(GFX_MAX_LINE_WIDTH))
-    {
-        width = MakeWWFixed(GFX_MAX_LINE_WIDTH);
-    }
-
-    /* Same width as in the GString: no new element (each cm calls this) */
+    /* Avoid redundant GString elements */
     if (width == state->geosLineWidth)
-    {
         return;
-    }
+
     GrSetLineWidth(state->gstring, width);
     state->geosLineWidth = width;
 }
@@ -1539,65 +1506,63 @@ static void _near opConcat(Gfx *gfx, Obj args[], int numArgs)
 static void _near opSetDash(Gfx *gfx, Obj args[], int numArgs)
 {
     Array *a;
-    word length;
     Obj obj;
+    word length, i;
+    byte dash[MAX_DASH_ARRAY_PAIRS * 2];
+    Handle gstring = gfx->state->gstring;
+    XRef *xref = gfx->xref;
 
-    word            i;
-    byte            dash[MAX_DASH_ARRAY_PAIRS * 2];
-    Handle          gstring = gfx->state->gstring;
-    WWFixedAsDWord  lineWidth;
+#ifdef USE_NATIVE_FLOAT_TYPE
+    WWFixedAsDWord lineWidth = gfx->state->lineWidth;
+#endif
+
+    (void)numArgs;
 
     a = getArray(&args[0]);
     length = ArrayGetLength(a);
-    if (length == 0)
+
+    if (!length)
     {
         GrSetLineStyle(gstring, LS_SOLID, 0, 0, 0);
+        return;
     }
-    else
+
+    if (length > sizeof(dash))
+        length = sizeof(dash);
+
+    /* GEOS dash lengths are in line widths */
+    for (i = 0; i < length; ++i)
     {
-        /*
-         * The PDF width, not the GEOS width: dash lengths and the PDF
-         * width are both in user space, the CTM scale cancels out.
-         */
-        lineWidth = gfx->state->lineWidth;
+        ArrayGet(a, i, &obj, xref);
 
-        /* GEOS dash lengths are in line widths */
-        for (i = 0; i < length && i < MAX_DASH_ARRAY_PAIRS * 2; ++i)
-        {
-            ArrayGet(a, i, &obj, gfx->xref);
 #ifdef USE_NATIVE_FLOAT_TYPE
-            if ((sdword)lineWidth > 0)
-            {
-                dash[i] = (byte)((0x8000 + GrUDivWWFixed(getNum(&obj), lineWidth)) >> 16);
-            }
-            else
-            {
-                dash[i] = (byte)((0x8000 + getNum(&obj)) >> 16);
-            }
+        if ((sdword)lineWidth > 0)
+            dash[i] = (byte)((0x8000 +
+                GrUDivWWFixed(getNum(&obj), lineWidth)) >> 16);
+        else
+            dash[i] = (byte)((0x8000 + getNum(&obj)) >> 16);
 #else
-            dash[i] = (byte)(0.5 + getNum(&obj));
+        dash[i] = (byte)(0.5 + getNum(&obj));
 #endif
-            if (i & 1)
-            {
-                ++dash[i];
-            }
 
-            if (!dash[i])
-            {
-                dash[i] = 1;
-            }
-            GfxObjFree(&obj);
-        }
+        dash[i] += i & 1;
 
-        if (length == 1) { /* single # implies two...*/
-            dash[1] = dash[0];
-            length = 2;
-        }
-        GrSetLineStyle(gstring, LS_CUSTOM, GdoubleToWord(getNum(&args[1])),
-            (word *)dash, length >> 1);
+        if (!dash[i])
+            dash[i] = 1;
+
+        GfxObjFree(&obj);
     }
 
-    (void)numArgs;
+    /* Single value implies two */
+    if (length == 1)
+    {
+        dash[1] = dash[0];
+        length = 2;
+    }
+
+    GrSetLineStyle(gstring, LS_CUSTOM,
+        GdoubleToWord(getNum(&args[1])),
+        (word *)dash, length >> 1);
 }
 
 /********************************************************************
@@ -1814,80 +1779,85 @@ static void _near GfxExtGStateLineParams(Gfx *gfx, Dict *gs)
     Obj args[2];
     GfxResources *resPtr;
     GfxFont *font;
+    XRef *xref = gfx->xref;
 
-    DictLookup(gs, "LW", &fieldObj, gfx->xref);
+    DictLookup(gs, "LW", &fieldObj, xref);
     if (isNum(&fieldObj))
-    {
         opSetLineWidth(gfx, &fieldObj, 1);
-    }
+
     GfxObjFree(&fieldObj);
 
-    DictLookup(gs, "LC", &fieldObj, gfx->xref);
-    if (isInt(&fieldObj) && getInt(&fieldObj) >= 0 && getInt(&fieldObj) <= 2)
-    {
+    DictLookup(gs, "LC", &fieldObj, xref);
+    if (isInt(&fieldObj) && (unsigned long)getInt(&fieldObj) <= 2)
         opSetLineCap(gfx, &fieldObj, 1);
-    }
+
     GfxObjFree(&fieldObj);
 
-    DictLookup(gs, "LJ", &fieldObj, gfx->xref);
-    if (isInt(&fieldObj) && getInt(&fieldObj) >= 0 && getInt(&fieldObj) <= 2)
-    {
+    DictLookup(gs, "LJ", &fieldObj, xref);
+    if (isInt(&fieldObj) && (unsigned long)getInt(&fieldObj) <= 2)
         opSetLineJoin(gfx, &fieldObj, 1);
-    }
+
     GfxObjFree(&fieldObj);
 
-    DictLookup(gs, "ML", &fieldObj, gfx->xref);
+    DictLookup(gs, "ML", &fieldObj, xref);
     if (isNum(&fieldObj))
-    {
         opSetMiterLimit(gfx, &fieldObj, 1);
-    }
+
     GfxObjFree(&fieldObj);
 
     /* /D [dashArray dashPhase] */
-    DictLookup(gs, "D", &fieldObj, gfx->xref);
+    DictLookup(gs, "D", &fieldObj, xref);
     if (isArray(&fieldObj) && ObjArrayGetLength(&fieldObj) == 2)
     {
-        ObjArrayGet(&fieldObj, 0, &args[0], gfx->xref);
-        ObjArrayGet(&fieldObj, 1, &args[1], gfx->xref);
+        ObjArrayGet(&fieldObj, 0, &args[0], xref);
+        ObjArrayGet(&fieldObj, 1, &args[1], xref);
+
         if (isArray(&args[0]) && isNum(&args[1]))
-        {
             opSetDash(gfx, args, 2);
-        }
+
         GfxObjFree(&args[0]);
         GfxObjFree(&args[1]);
     }
+
     GfxObjFree(&fieldObj);
 
     /* /Font [fontRef size] */
-    DictLookup(gs, "Font", &fieldObj, gfx->xref);
+    DictLookup(gs, "Font", &fieldObj, xref);
     if (isArray(&fieldObj) && ObjArrayGetLength(&fieldObj) == 2)
     {
         ObjArrayGetNF(&fieldObj, 0, &args[0]);
-        ObjArrayGet(&fieldObj, 1, &args[1], gfx->xref);
+        ObjArrayGet(&fieldObj, 1, &args[1], xref);
+
         if (isRef(&args[0]) && isNum(&args[1]))
         {
+            Ref ref = getRef(&args[0]);
+
             font = NULL;
-            for (resPtr = gfx->res; resPtr && !font; resPtr = resPtr->next)
+
+            for (resPtr = gfx->res; resPtr; resPtr = resPtr->next)
             {
-                if (resPtr->fonts)
-                {
-                    font = GfxFontDictLookupRef(resPtr->fonts,
-                        getRef(&args[0]));
-                }
+                if (!resPtr->fonts)
+                    continue;
+
+                font = GfxFontDictLookupRef(resPtr->fonts, ref);
+
+                if (font)
+                    break;
             }
+
             if (font)
             {
                 GfxStateSetFont(gfx->state, font, getNum(&args[1]));
                 gfx->fontChanged = gTrue;
             }
             else
-            {
                 EC_WARNING(-1);
-            }
         }
+
         GfxObjFree(&args[0]);
         GfxObjFree(&args[1]);
     }
+
     GfxObjFree(&fieldObj);
 }
 
@@ -2227,7 +2197,9 @@ GfxApplyColorN(Gfx *gfx, GfxColorSpace *cs, Obj args[], int numArgs, GBool strok
         EC_WARNING(-1);
         return;
     }
-    x[0] = x[1] = x[2] = x[3] = 0;
+
+    x[1] = x[2] = x[3] = 0;
+
     for (i = 0; i < numArgs; ++i)
     {
         if (!isNum(&args[i]))
@@ -2235,6 +2207,7 @@ GfxApplyColorN(Gfx *gfx, GfxColorSpace *cs, Obj args[], int numArgs, GBool strok
             EC_WARNING(-1);
             return;
         }
+
         x[i] = GdoubleToWord(255 * getNum(&args[i]));
     }
 
@@ -2263,31 +2236,30 @@ GfxApplyColorN(Gfx *gfx, GfxColorSpace *cs, Obj args[], int numArgs, GBool strok
  *******************************************************************/
 static void _near opSetFillColorSpace(Gfx *gfx, Obj args[], int numArgs)
 {
-    Obj obj, resolved;
+    Obj obj;
     GfxColorSpace cs;
     short zero[4];
 
-    GfxLookupColorSpace(gfx, getName(&args[0]), &resolved);
-    if (!isNull(&resolved))
+    (void)numArgs;
+
+    GfxLookupColorSpace(gfx, getName(&args[0]), &obj);
+
+    if (isNull(&obj))
     {
-        ObjMove(&obj, &resolved);
-    }
-    else
-    {
-        GfxObjFree(&resolved);
+        GfxObjFree(&obj);
         ObjMove(&obj, &args[0]);
     }
 
     /* Pattern: the color (pattern name) follows with scn */
     cs.ok = gFalse;
+
     if (GfxIsPatternSpace(gfx, &obj, &cs))
     {
         GfxObjFree(&obj);
+
         if (cs.ok)
-        {
             gfx->state->fillColorSpace = cs;
-        }
-        (void)numArgs;
+
         return;
     }
 
@@ -2296,18 +2268,17 @@ static void _near opSetFillColorSpace(Gfx *gfx, Obj args[], int numArgs)
 
     if (cs.ok && !cs.indexed)
     {
-        /* ATTENTION: Indexed fill color spaces are not supported (rare) */
+        /* Indexed fill color spaces are not supported */
         gfx->state->fillColorSpace = cs;
 
-        /* PDF default: color 0 in the new color space */
+        /* Initialize the color in the new color space */
         zero[0] = zero[1] = zero[2] = zero[3] = 0;
-        GfxApplyColorArray(gfx, &gfx->state->fillColorSpace, zero, gFalse);
+
+        GfxApplyColorArray(gfx, &gfx->state->fillColorSpace,
+            zero, gFalse);
     }
     else
-    {
         EC_WARNING(-1);
-    }
-    (void)numArgs;
 }
 
 /********************************************************************
@@ -2494,27 +2465,30 @@ static void _near opSetStrokeColor(Gfx *gfx, Obj args[], int numArgs)
 static GBool GfxIsPatternSpace(Gfx *gfx, Obj *obj, GfxColorSpace *base)
 {
     Obj first;
-    GBool isPattern = isNameSame(obj, "Pattern");
+    GBool isPattern;
 
-    if (isArray(obj))
+    if (!isArray(obj))
+        return isNameSame(obj, "Pattern");
+
+    ObjArrayGet(obj, 0, &first, gfx->xref);
+    isPattern = isNameSame(&first, "Pattern");
+    ObjFree(&first);
+
+    if (!isPattern)
+        return gFalse;
+
+    /* [/Pattern base]: uncolored patterns take their color from base */
+    if (ObjArrayGetLength(obj) > 1)
     {
-        ObjArrayGet(obj, 0, &first, gfx->xref);
-        isPattern = isNameSame(&first, "Pattern");
+        ObjArrayGet(obj, 1, &first, gfx->xref);
+        GfxColorSpaceInit(base, &first, gfx->xref);
         ObjFree(&first);
 
-        /* [/Pattern base]: uncolored patterns take their color from base */
-        if (isPattern && ObjArrayGetLength(obj) > 1)
-        {
-            ObjArrayGet(obj, 1, &first, gfx->xref);
-            GfxColorSpaceInit(base, &first, gfx->xref);
-            ObjFree(&first);
-            if (!base->ok || base->indexed)
-            {
-                base->ok = gFalse;
-            }
-        }
+        if (base->indexed)
+            base->ok = gFalse;
     }
-    return isPattern;
+
+    return gTrue;
 }
 
 /********************************************************************
@@ -3056,14 +3030,12 @@ static GBool
 GfxFillWithMinThickness(Gfx *gfx, RegionFillRule rule)
 {
     GfxState *state = gfx->state;
-    Handle gstring = state->gstring;
+    Handle gstring;
     sword minX, minY, maxX, maxY;
-    GBool collapsedX, collapsedY;
+    GBool collapsed = gFalse;
 
     if (!state->pathRawBoundsValid)
-    {
         return gFalse;
-    }
 
     minX = GdoubleToWordRounded(state->pathRawMinX);
     maxX = GdoubleToWordRounded(state->pathRawMaxX);
@@ -3071,26 +3043,26 @@ GfxFillWithMinThickness(Gfx *gfx, RegionFillRule rule)
     maxY = GdoubleToWordRounded(state->pathRawMaxY);
 
     /* Only if rounding makes a real extent zero */
-    collapsedX = (maxX == minX) &&
-        (state->pathRawMaxX - state->pathRawMinX > 0.01);
-    collapsedY = (maxY == minY) &&
-        (state->pathRawMaxY - state->pathRawMinY > 0.01);
-
-    if (!collapsedX && !collapsedY)
+    if (maxX == minX &&
+        state->pathRawMaxX - state->pathRawMinX > 0.01)
     {
+        ++maxX;
+        collapsed = gTrue;
+    }
+
+    if (maxY == minY &&
+        state->pathRawMaxY - state->pathRawMinY > 0.01)
+    {
+        ++maxY;
+        collapsed = gTrue;
+    }
+
+    if (!collapsed)
         return gFalse;
-    }
 
-    if (collapsedX)
-    {
-        maxX = minX + 1;
-    }
-    if (collapsedY)
-    {
-        maxY = minY + 1;
-    }
+    gstring = state->gstring;
 
-    /* End the open degenerate path of m/l first */
+    /* Replace the degenerate path */
     GrEndPath(gstring);
     GrBeginPath(gstring, PCT_REPLACE);
     GrMoveTo(gstring, minX, minY);
@@ -3100,10 +3072,12 @@ GfxFillWithMinThickness(Gfx *gfx, RegionFillRule rule)
     GrDrawLineTo(gstring, minX, minY);
     GrCloseSubPath(gstring);
     GrEndPath(gstring);
+
     GfxFillPath(gfx, rule);
 
     state->pathType = PATH_NONE;
     state->pathSubpathStartValid = gFalse;
+
     return gTrue;
 }
 
@@ -3144,103 +3118,127 @@ static void GfxFillPath(Gfx *gfx, RegionFillRule rule)
 static GBool GfxShadingMidColor(Gfx *gfx, Obj *shading, GfxColor *col)
 {
     Dict *dict;
-    Obj csObj, fnObj, sub, arr;
+    Obj obj, sub, arr;
     GfxColorSpace cs;
     gdouble c0[4], c1[4], n;
     short x[4];
     short i, nComps;
     GBool ok = gFalse;
+    XRef *xref = gfx->xref;
 
     dict = isDict(shading) ? getDict(shading) :
         isStream(shading) ? ObjStreamGetDict(shading) : NULL;
+
     if (!dict)
-    {
         return gFalse;
-    }
-    DictLookup(dict, "ColorSpace", &csObj, gfx->xref);
-    if (isName(&csObj))
+
+    DictLookup(dict, "ColorSpace", &obj, xref);
+
+    if (isName(&obj))
     {
-        /* named color space of the resources */
-        GfxLookupColorSpace(gfx, getName(&csObj), &sub);
+        /* Named color space of the resources */
+        GfxLookupColorSpace(gfx, getName(&obj), &sub);
+
         if (!isNull(&sub))
         {
-            ObjFree(&csObj);
-            ObjMove(&csObj, &sub);
+            ObjFree(&obj);
+            ObjMove(&obj, &sub);
         }
         else
-        {
             ObjFree(&sub);
-        }
     }
-    GfxColorSpaceInit(&cs, &csObj, gfx->xref);
-    ObjFree(&csObj);
+
+    GfxColorSpaceInit(&cs, &obj, xref);
+    ObjFree(&obj);
+
     if (!cs.ok)
     {
         GfxColorSpaceFree(&cs);
         return gFalse;
     }
+
     nComps = GfxColorSpaceGetNumPixelComps(&cs);
+
     if (nComps > 4)
-    {
         nComps = 4;
-    }
+
     x[0] = x[1] = x[2] = x[3] = 0;
 
-    DictLookup(dict, "Function", &fnObj, gfx->xref);
-    if (isArray(&fnObj))
+    DictLookup(dict, "Function", &obj, xref);
+
+    if (isArray(&obj))
     {
-        /* one 1-out function per component */
+        /* One 1-out function per component */
         ok = gTrue;
-        for (i = 0; i < nComps && ok; ++i)
+
+        for (i = 0; i < nComps; ++i)
         {
-            ObjArrayGet(&fnObj, i, &sub, gfx->xref);
-            ok = GfxParseType2Function(&sub, gfx->xref, c0, c1, &n);
+            ObjArrayGet(&obj, i, &sub, xref);
+            ok = GfxParseType2Function(&sub, xref, c0, c1, &n);
             ObjFree(&sub);
+
+            if (!ok)
+                break;
+
             x[i] = GdoubleToWord(255 * ((c0[0] + c1[0]) / 2));
         }
     }
-    else if (isDict(&fnObj) || isStream(&fnObj))
+    else if (isDict(&obj) || isStream(&obj))
     {
-        ok = GfxParseType2Function(&fnObj, gfx->xref, c0, c1, &n);
-        if (!ok && isDict(&fnObj))
+        ok = GfxParseType2Function(&obj, xref, c0, c1, &n);
+
+        if (!ok && isDict(&obj))
         {
-            /* Type 3: middle part; a dictionary (types 0 and 4 are streams) */
-            ObjDictLookup(&fnObj, "Functions", &arr, gfx->xref);
-            if (isArray(&arr) && ObjArrayGetLength(&arr) > 0)
+            /* Type 3: middle part */
+            ObjDictLookup(&obj, "Functions", &arr, xref);
+
+            if (isArray(&arr))
             {
-                ObjArrayGet(&arr, ObjArrayGetLength(&arr) / 2, &sub,
-                    gfx->xref);
-                ok = GfxParseType2Function(&sub, gfx->xref, c0, c1, &n);
-                ObjFree(&sub);
+                word count = ObjArrayGetLength(&arr);
+
+                if (count)
+                {
+                    ObjArrayGet(&arr, count / 2, &sub, xref);
+                    ok = GfxParseType2Function(&sub, xref, c0, c1, &n);
+                    ObjFree(&sub);
+                }
             }
+
             ObjFree(&arr);
         }
-        for (i = 0; ok && i < nComps; ++i)
+
+        if (ok)
         {
-            x[i] = GdoubleToWord(255 * ((c0[i] + c1[i]) / 2));
+            for (i = 0; i < nComps; ++i)
+                x[i] = GdoubleToWord(255 * ((c0[i] + c1[i]) / 2));
         }
     }
-    ObjFree(&fnObj);
+
+    ObjFree(&obj);
 
     if (!ok)
     {
-        DictLookup(dict, "Background", &arr, gfx->xref);
-        if (isArray(&arr) && ObjArrayGetLength(&arr) >= nComps)
+        DictLookup(dict, "Background", &obj, xref);
+
+        if (isArray(&obj) && ObjArrayGetLength(&obj) >= nComps)
         {
             ok = gTrue;
+
             for (i = 0; i < nComps; ++i)
             {
-                ObjArrayGet(&arr, i, &sub, gfx->xref);
-                x[i] = isNum(&sub) ? GdoubleToWord(255 * getNum(&sub)) : 0;
+                ObjArrayGet(&obj, i, &sub, xref);
+                x[i] = isNum(&sub) ?
+                    GdoubleToWord(255 * getNum(&sub)) : 0;
                 ObjFree(&sub);
             }
         }
-        ObjFree(&arr);
+
+        ObjFree(&obj);
     }
+
     if (ok)
-    {
         GfxColorSpaceGetColor(&cs, x, col);
-    }
+
     GfxColorSpaceFree(&cs);
     return ok;
 }
@@ -4227,53 +4225,50 @@ static void _near opShowSpaceText(Gfx *gfx, Obj args[], int numArgs)
     Obj obj;
     Obj *elem;
     GBool fetched;
-    word i, count;
+    word i, count, fontSize;
     GfxState *state = gfx->state;
+
+    (void)numArgs;
 
     if (!GfxStateGetFont(state))
     {
         EC_WARNING(-1);
-
         return;
     }
+
     a = getArray(&args[0]);
     setTextTransform(gfx);
+
+    fontSize = GdoubleToWord(GfxStateGetFontSize(state));
     count = ArrayGetLength(a);
+
     for (i = 0; i < count; ++i)
     {
         /*
-         * Direct elements (numbers and strings) are read in the array: no
-         * copy of each string. Only an indirect reference is fetched.
+         * Direct elements are read without copying.
+         * Only indirect references are fetched.
          */
         elem = ArrayElemPtr(a, i);
         fetched = isRef(elem);
+
         if (fetched)
         {
             ArrayGet(a, i, &obj, gfx->xref);
             elem = &obj;
         }
-        if (isNum(elem))
-        {
-            GfxStateTextShift(state,
-                -(getNum(elem) / 1000) *
-                GdoubleToWord(GfxStateGetFontSize(state)));
 
-        }
+        if (isNum(elem))
+            GfxStateTextShift(state, -(getNum(elem) / 1000) * fontSize);
         else if (isString(elem))
-        {
             doShowText(gfx, getString(elem));
-        }
         else
-        {
             EC_WARNING(-1);
-        }
+
         if (fetched)
-        {
             GfxObjFree(&obj);
-        }
     }
+
     resetTextTransform(gfx);
-    (void)numArgs;
 }
 
 /*
@@ -4306,80 +4301,61 @@ static void setTextTransform(Gfx *gfx)
     GfxFont *font;
     Handle gstring = gfx->state->gstring;
     char ch;
-    WWFixedAsDWord geosWidthM, pdfWidthM;
-    WWFixedAsDWord scaledWidthFactor;
+    WWFixedAsDWord geosWidthM, pdfWidthM, widthFactor;
 
     if (gfx->fontChanged)
     {
-
         GfxUpdateFont(gfx);
         gfx->fontChanged = gFalse;
+
         font = GfxStateGetFont(gfx->state);
+        widthFactor = font->fontWidthFactor;
 
-        if (!font->fontWidthFactor)
+        if (!widthFactor)
         {
+            widthFactor = MakeWWFixed(1);
+            ch = GfxFontFindChar(font, 'm');
 
-            if ((ch = GfxFontFindChar(font, 'm')) == 0)
+            if (ch)
             {
-                pdfWidthM = 0;
-            }
-            else
-            {
-                pdfWidthM = MakeWWFixed(font->widths[(unsigned char)ch]) / 1000;
-            }
+                pdfWidthM =
+                    MakeWWFixed(font->widths[(unsigned char)ch]) / 1000;
 
-            if (pdfWidthM)
-            {
-                geosWidthM = GrTextWidthWWFixed(gstring, "m", 1) >> 5;
-
-                if (geosWidthM)
+                if (pdfWidthM)
                 {
-                    font->fontWidthFactor =
-                        GrUDivWWFixed(
-                        GrMulWWFixed(
-                        GdoubleToWWFixed(GfxStateGetFontSize(gfx->state)),
-                        pdfWidthM),
-                        geosWidthM);
-                }
-                else
-                {
-                    font->fontWidthFactor = 1L << 16;
-                }
+                    geosWidthM = GrTextWidthWWFixed(gstring, "m", 1) >> 5;
 
+                    if (geosWidthM)
+                        widthFactor = GrUDivWWFixed(
+                            GrMulWWFixed(
+                                GdoubleToWWFixed(
+                                    GfxStateGetFontSize(gfx->state)),
+                                pdfWidthM),
+                            geosWidthM);
+                }
             }
-            else
-            {
-                /* No pdf width */
-                font->fontWidthFactor = 1L << 16;
-            }
+
             /* Not wider, and at most 3 times narrower */
-            if (font->fontWidthFactor > (1L << 16))
-            {
-                font->fontWidthFactor = 1L << 16;
-            }
-            else
-            if (font->fontWidthFactor < 0x5555)
-            {
-                font->fontWidthFactor = 1L << 16;
-            }
+            if (widthFactor > MakeWWFixed(1) || widthFactor < 0x5555)
+                widthFactor = MakeWWFixed(1);
+
+            font->fontWidthFactor = widthFactor;
         }
-        /* Horizontal scaling into a local value, not into the font */
-        scaledWidthFactor = GrMulWWFixed(font->fontWidthFactor,
+
+        /* Horizontal scaling must not modify the cached factor */
+        widthFactor = GrMulWWFixed(widthFactor,
             GfxStateGetHorizScaling(gfx->state));
 
-        GrSetFontWidth(gstring, IntegerOf(scaledWidthFactor * 100));
-
-    } /* if fontChanged */
+        GrSetFontWidth(gstring, IntegerOf(widthFactor * 100));
+    }
 
     GrSaveTransform(gstring);
 
     /* Apply text rise (super/sub scripting) */
-    GrApplyTranslation(gstring,
-        0,
-        GfxStateGetRise(gfx->state));
+    GrApplyTranslation(gstring, 0, GfxStateGetRise(gfx->state));
 
     GrApplyScale(gstring, MakeWWFixed(1) / FONT_SCALING_FACTOR,
-        (-1L << 16) / FONT_SCALING_FACTOR);
+        -(1L << 16) / FONT_SCALING_FACTOR);
 }
 
 static void resetTextTransform(Gfx *gfx)
@@ -4457,11 +4433,11 @@ static void doShowText(Gfx *gfx, GooString *s)
     Handle gstring = state->gstring;
 
     WWFixedAsDWord fontSize, widthScale, charSpace, wordSpace;
-    WWFixedAsDWord startX, drawY;
+    WWFixedAsDWord startX, curX, drawY;
 
     word len, i;
     word render, paint, passes, pass;
-    GBool is16Bit, draw, usePath, moveFirst;
+    GBool is16Bit, draw, usePath, moveFirst, hasRise;
 
     if (font->hasCharSet && (font->flags & fontSymbolic))
         return;
@@ -4477,8 +4453,10 @@ static void doShowText(Gfx *gfx, GooString *s)
     startX = state->curTextX;
     len = GStrGetLength(s);
     is16Bit = GfxFontIs16Bit(font);
+    hasRise = !is16Bit && font->charRise != 0;
+
     if (is16Bit)
-        len >>= 1; /* two bytes per CID */
+        len >>= 1;
 
     fontSize = GdoubleToWWFixed(GfxStateGetFontSize(state));
     widthScale = GrMulWWFixed(fontSize,
@@ -4487,16 +4465,12 @@ static void doShowText(Gfx *gfx, GooString *s)
     charSpace = GdoubleToWWFixed(GfxStateGetCharSpace(state));
     wordSpace = GdoubleToWWFixed(GfxStateGetWordSpace(state));
 
-    /* Calculate the scaled baseline once. */
     drawY = -state->lineY;
 
-    /* Baseline, moved by the font's glyph offset (CMEX) */
-    if (!is16Bit && font->charRise)
-    {
-        /* signed: GrMulWWFixed returns an unsigned WWFixedAsDWord */
+    /* Baseline offset for CMEX fonts */
+    if (hasRise)
         drawY -= (sdword)GrMulWWFixed(
             fontSize, MakeWWFixed(font->charRise)) / 1000;
-    }
 
     drawY <<= 5;
 
@@ -4505,21 +4479,19 @@ static void doShowText(Gfx *gfx, GooString *s)
         if (!(passes & pass))
             continue;
 
-        state->curTextX = startX;
+        curX = startX;
 
-        draw = (pass != 4);
-        usePath = (pass == 2 || (pass == 1 && paint != 0));
-        moveFirst = usePath || (!is16Bit && font->charRise != 0);
+        draw = pass != 4;
+        usePath = pass == 2 || (pass == 1 && paint != 0);
+        moveFirst = usePath || hasRise;
 
         if (usePath)
-        {
             GrBeginPath(gstring, (pass == 2 && gfx->textClip) ?
                 PCT_UNION : PCT_REPLACE);
-        }
 
         if (is16Bit)
         {
-            /* Type0, Identity-H: 2 bytes per CID; Tw is not used (no code 32) */
+            /* Type0, Identity-H: two bytes per CID */
             GfxCidLock cidLock;
             word cid, cidWidth;
             byte ch;
@@ -4532,72 +4504,65 @@ static void doShowText(Gfx *gfx, GooString *s)
                 cid = ((word)bp[0] << 8) | bp[1];
                 GfxCidFontLookup(&cidLock, cid, &cidWidth, &ch);
 
-                if (draw && ch != 0 && ch != C_SPACE)
+                if (draw && ch && ch != C_SPACE)
                 {
                     if (i || moveFirst)
-                    {
                         GrMoveToWWFixed(gstring,
-                            (sdword)((dword)state->curTextX << 5),
+                            (sdword)((dword)curX << 5),
                             (sdword)drawY);
-                    }
 
                     GfxDrawMappedChar(gstring, ch);
                 }
 
-                /* Integer width: a plain multiply gives the WWFixed result */
-                state->curTextX += widthScale * cidWidth + charSpace;
+                curX += widthScale * cidWidth + charSpace;
             }
 
             GfxCidFontUnlock(font);
         }
         else if (len)
         {
-            char *cp = GStrGetCString(s);
-            WWFixedAsDWord width;
+            Guchar *cp = (Guchar *)GStrGetCString(s);
+            byte code, ch;
 
-            for (i = 0; i < len; ++i, ++cp)
+            for (i = 0; i < len; ++i)
             {
+                code = *cp++;
+
                 if (draw)
                 {
-                    /* Direct charMap access: no far call for each char */
-                    byte c = font->charMap[(byte)*cp];
+                    ch = font->charMap[code];
 
-                    /* 0 is an unmapped code, it is drawn as a space */
-                    if (c != 0 && c != C_SPACE)
+                    if (ch && ch != C_SPACE)
                     {
                         if (i || moveFirst)
-                        {
                             GrMoveToWWFixed(gstring,
-                                (sdword)((dword)state->curTextX << 5),
+                                (sdword)((dword)curX << 5),
                                 (sdword)drawY);
-                        }
 
-                        if (font->symChars[(byte)*cp >> 3] &
-                            (1 << (*cp & 7)))
+                        if (font->symChars[code >> 3] &
+                            (1 << (code & 7)))
                         {
-                            /* Greek letter: GEOS Symbol font for one char */
                             WWFixedAsDWord ptSize;
                             FontID oldID = GrGetFont(gstring, &ptSize);
 
-                            GrSetFont(gstring, FID_DTC_URW_SYMBOLPS, ptSize);
-                            GrDrawCharAtCP(gstring, c);
+                            GrSetFont(gstring,
+                                FID_DTC_URW_SYMBOLPS, ptSize);
+                            GrDrawCharAtCP(gstring, ch);
                             GrSetFont(gstring, oldID, ptSize);
                         }
                         else
-                        {
-                            GfxDrawMappedChar(gstring, c);
-                        }
+                            GfxDrawMappedChar(gstring, ch);
                     }
                 }
 
-                width = widthScale * font->widths[(byte)*cp] + charSpace;
+                curX += widthScale * font->widths[code] + charSpace;
 
-                if (*cp == ' ')
-                    width += wordSpace;
-
-                state->curTextX += width;
+                if (code == ' ')
+                    curX += wordSpace;
             }
         }
+
+        state->curTextX = curX;
 
         if (usePath)
         {
@@ -4611,9 +4576,7 @@ static void doShowText(Gfx *gfx, GooString *s)
                 GrDrawPath(gstring);
             }
             else
-            {
                 gfx->textClip = gTrue;
-            }
         }
     }
 
@@ -4938,202 +4901,185 @@ static void GfxDoImage(Gfx *gfx, Stream *str, GBool inlineImg)
     short bits;
     long rawVal;
     GBool mask;
-    GfxColorSpace colorSpace;
-    GfxImageColorMap colorMap;
-    GBool invert;
-    Obj maskObj;
-    GfxImageMask imgMask;
-    short k, nComps;
+    XRef *xref = gfx->xref;
 
     dict = StreamGetDict(str);
 
-    GfxLookupImageEntry(dict, "Width", "W", &obj1, gfx->xref);
+    GfxLookupImageEntry(dict, "Width", "W", &obj1, xref);
     if (!isInt(&obj1))
-    {
         goto err2;
-    }
-    /* Check the long value before it becomes a word */
+
     rawVal = getInt(&obj1);
     if (rawVal <= 0 || rawVal > 65535)
-    {
         goto err2;
-    }
+
     width = (word)rawVal;
     ObjFree(&obj1);
-    GfxLookupImageEntry(dict, "Height", "H", &obj1, gfx->xref);
+
+    GfxLookupImageEntry(dict, "Height", "H", &obj1, xref);
     if (!isInt(&obj1))
-    {
         goto err2;
-    }
-    /* Same check as for /Width */
+
     rawVal = getInt(&obj1);
     if (rawVal <= 0 || rawVal > 65535)
-    {
         goto err2;
-    }
+
     height = (word)rawVal;
     ObjFree(&obj1);
 
-    GfxLookupImageEntry(dict, "ImageMask", "IM", &obj1, gfx->xref);
+    GfxLookupImageEntry(dict, "ImageMask", "IM", &obj1, xref);
+
     mask = gFalse;
+
     if (isBool(&obj1))
-    {
         mask = getBool(&obj1);
-    }
     else if (!isNull(&obj1))
-    {
         goto err2;
-    }
+
     ObjFree(&obj1);
 
-    GfxLookupImageEntry(dict, "BitsPerComponent", "BPC", &obj1, gfx->xref);
+    GfxLookupImageEntry(dict, "BitsPerComponent", "BPC", &obj1, xref);
+
     if (mask && isNull(&obj1))
-    {
-        rawVal = 1;  /* optional for stencil masks, always 1 */
-    }
-    else if (!isInt(&obj1))
-    {
-        goto err2;
-    }
-    else
-    {
+        rawVal = 1;
+    else if (isInt(&obj1))
         rawVal = getInt(&obj1);
-    }
-    /* /BitsPerComponent: 1, 2, 4, 8 or 16 (ISO 32000-1 Table 89) */
-    if (rawVal != 1 && rawVal != 2 && rawVal != 4 && rawVal != 8
-        && rawVal != 16)
-    {
+    else
         goto err2;
-    }
+
+    if (rawVal != 1 && rawVal != 2 && rawVal != 4 &&
+        rawVal != 8 && rawVal != 16)
+        goto err2;
+
     bits = (short)rawVal;
     ObjFree(&obj1);
 
     if (mask)
     {
+        GBool invert = gFalse;
 
         if (bits != 1)
-        {
             goto err1;
-        }
-        invert = gFalse;
-        GfxLookupImageEntry(dict, "Decode", "D", &obj1, gfx->xref);
+
+        GfxLookupImageEntry(dict, "Decode", "D", &obj1, xref);
+
         if (isArray(&obj1))
         {
-            ObjArrayGet(&obj1, 0, &obj2, gfx->xref);
-            if (isInt(&obj2) && getInt(&obj2) == 1)
-            {
-                invert = gTrue;
-            }
+            ObjArrayGet(&obj1, 0, &obj2, xref);
+            invert = isInt(&obj2) && getInt(&obj2) == 1;
             ObjFree(&obj2);
         }
         else if (!isNull(&obj1))
-        {
             goto err2;
-        }
+
         ObjFree(&obj1);
 
         GfxDrawImageMask(gfx, str, width, height, invert, inlineImg);
-
     }
     else
     {
+        GfxColorSpace colorSpace;
+        GfxImageColorMap colorMap;
+        GfxImageMask imgMask;
+        short k, nComps;
 
-        GfxLookupImageEntry(dict, "ColorSpace", "CS", &obj1, gfx->xref);
+        GfxLookupImageEntry(dict, "ColorSpace", "CS", &obj1, xref);
+
         if (isName(&obj1))
         {
             GfxLookupColorSpace(gfx, getName(&obj1), &obj2);
+
             if (!isNull(&obj2))
             {
                 ObjFree(&obj1);
                 ObjMove(&obj1, &obj2);
             }
             else
-            {
                 ObjFree(&obj2);
-            }
         }
-        GfxColorSpaceInit(&colorSpace, &obj1, gfx->xref);
+
+        GfxColorSpaceInit(&colorSpace, &obj1, xref);
         ObjFree(&obj1);
+
         if (!colorSpace.ok)
         {
             GfxColorSpaceFree(&colorSpace);
             goto err1;
         }
-        GfxLookupImageEntry(dict, "Decode", "D", &obj1, gfx->xref);
-        GfxImageColorMapInit(&colorMap, bits, &obj1, &colorSpace, gfx->xref);
+
+        GfxLookupImageEntry(dict, "Decode", "D", &obj1, xref);
+        GfxImageColorMapInit(&colorMap, bits, &obj1, &colorSpace, xref);
         ObjFree(&obj1);
+
         if (!colorMap.ok)
         {
             GfxImageColorMapFree(&colorMap);
             goto err1;
         }
 
-        /* /SMask wins over /Mask (stencil stream or color key array) */
+        /* /SMask wins over /Mask */
         imgMask.str = NULL;
         imgMask.nKey = 0;
-        DictLookup(dict, "SMask", &maskObj, gfx->xref);
-        if (isStream(&maskObj))
-        {
-            GfxImageMaskStream(gfx, &maskObj, &imgMask);
-        }
+
+        DictLookup(dict, "SMask", &obj2, xref);
+
+        if (isStream(&obj2))
+            GfxImageMaskStream(gfx, &obj2, &imgMask);
         else
         {
-            ObjFree(&maskObj);
-            DictLookup(dict, "Mask", &maskObj, gfx->xref);
-            if (isStream(&maskObj))
+            ObjFree(&obj2);
+            DictLookup(dict, "Mask", &obj2, xref);
+
+            if (isStream(&obj2))
             {
-                GfxImageMaskStream(gfx, &maskObj, &imgMask);
-                imgMask.invert = !imgMask.invert;  /* 1 = masked out */
+                GfxImageMaskStream(gfx, &obj2, &imgMask);
+                imgMask.invert = !imgMask.invert;
             }
-            else if (isArray(&maskObj))
+            else if (isArray(&obj2))
             {
                 nComps = GfxImageColorMapGetNumPixelComps(&colorMap);
-                if (nComps <= 4 && ObjArrayGetLength(&maskObj) == 2 * nComps)
+
+                if (nComps <= 4 &&
+                    ObjArrayGetLength(&obj2) == 2 * nComps)
                 {
                     for (k = 0; k < 2 * nComps; ++k)
                     {
-                        ObjArrayGet(&maskObj, k, &obj1, gfx->xref);
+                        ObjArrayGet(&obj2, k, &obj1, xref);
                         rawVal = isInt(&obj1) ? getInt(&obj1) : 0;
                         ObjFree(&obj1);
+
                         if (bits == 16)
-                        {
-                            rawVal >>= 8;  /* samples keep the high byte */
-                        }
+                            rawVal >>= 8;
+
                         if (rawVal < 0)
-                        {
                             rawVal = 0;
-                        }
                         else if (rawVal > 255)
-                        {
                             rawVal = 255;
-                        }
+
                         if (k & 1)
-                        {
                             imgMask.keyMax[k >> 1] = (Guchar)rawVal;
-                        }
                         else
-                        {
                             imgMask.keyMin[k >> 1] = (Guchar)rawVal;
-                        }
                     }
+
                     imgMask.nKey = nComps;
                 }
             }
         }
 
-        GfxDrawImage(gfx, str, width, height, &colorMap, inlineImg,
-            &imgMask);
-        ObjFree(&maskObj);
+        GfxDrawImage(gfx, str, width, height, &colorMap,
+            inlineImg, &imgMask);
+
+        ObjFree(&obj2);
         GfxImageColorMapFree(&colorMap);
     }
 
     return;
 
-    err2:
+err2:
     ObjFree(&obj1);
-    err1:
+err1:
     EC_WARNING(-1);
-
 }
 
 /********************************************************************
@@ -5199,7 +5145,7 @@ static void GfxDoForm(Gfx *gfx, Obj *str)
 {
     Dict *formDict;
     GfxFormFrame *f;
-    Handle gstring = gfx->state->gstring;
+    Handle gstring;
 
     if (gfx->formDepth >= PDF_MAX_FORM_DEPTH)
     {
@@ -5209,45 +5155,41 @@ static void GfxDoForm(Gfx *gfx, Obj *str)
 
     f = gmalloc(sizeof(GfxFormFrame));
     if (!f)
-    {
         return;
-    }
+
     formDict = ObjStreamGetDict(str);
 
     /* /FormType is optional; if present it must be 1 */
     DictLookup(formDict, "FormType", &f->obj1, gfx->xref);
-    if (!isNull(&f->obj1) && !(isInt(&f->obj1) && getInt(&f->obj1) == 1))
-    {
-        ObjFree(&f->obj1);
-        gfree(f);
-        EC_WARNING(-1);
-        return;
-    }
+
+    if (!isNull(&f->obj1) &&
+        !(isInt(&f->obj1) && getInt(&f->obj1) == 1))
+        goto err;
+
     ObjFree(&f->obj1);
 
     DictLookup(formDict, "BBox", &f->obj1, gfx->xref);
+
     if (!isArray(&f->obj1) || ObjArrayGetLength(&f->obj1) < 4)
-    {
-        ObjFree(&f->obj1);
-        gfree(f);
-        EC_WARNING(-1);
-        return;
-    }
+        goto err;
+
     GfxReadNumArray(&f->obj1, f->bbox, 4, gfx->xref);
     ObjFree(&f->obj1);
 
     DictLookup(formDict, "Matrix", &f->obj1, gfx->xref);
+
     if (isArray(&f->obj1) && ObjArrayGetLength(&f->obj1) >= 6)
-    {
         GfxReadNumArray(&f->obj1, f->matrix, 6, gfx->xref);
-    }
     else
     {
-        f->matrix[0] = IntToGdouble(1); f->matrix[1] = 0;
-        f->matrix[2] = 0; f->matrix[3] = IntToGdouble(1);
-        f->matrix[4] = 0; f->matrix[5] = 0;
+        f->matrix[0] = f->matrix[3] = IntToGdouble(1);
+        f->matrix[1] = f->matrix[2] =
+            f->matrix[4] = f->matrix[5] = 0;
     }
+
     ObjFree(&f->obj1);
+
+    gstring = gfx->state->gstring;
 
     GfxPushResources(gfx, &f->res, formDict);
 
@@ -5256,13 +5198,14 @@ static void GfxDoForm(Gfx *gfx, Obj *str)
 
     GfxApplyMatrix6(gstring, f->matrix);
     GfxConcatCtm(gfx->state, f->matrix);
+
     GrSetClipRect(gstring, PCT_INTERSECTION,
         GdoubleToWord(f->bbox[0]), GdoubleToWord(f->bbox[1]),
         GdoubleToWord(f->bbox[2]), GdoubleToWord(f->bbox[3]));
 
-    gfx->formDepth++;
+    ++gfx->formDepth;
     GfxDisplayNested(gfx, str);
-    gfx->formDepth--;
+    --gfx->formDepth;
 
     GfxStateRestore(gfx->state);
     GrRestoreState(gstring);
@@ -5270,6 +5213,13 @@ static void GfxDoForm(Gfx *gfx, Obj *str)
     gfx->res = f->res.next;
     GfxResourcesFree(&f->res);
     gfree(f);
+
+    return;
+
+err:
+    ObjFree(&f->obj1);
+    gfree(f);
+    EC_WARNING(-1);
 }
 
 /********************************************************************
@@ -5328,38 +5278,37 @@ static void GfxReadNumArray(Obj *arrObj, gdouble *out, short n, XRef *xref)
 static void opBeginImage(Gfx *gfx, Obj args[], int numArgs)
 {
     Stream *str;
-    short c1, c2;
+    short c, prev = 0;
+
+    (void)args;
+    (void)numArgs;
 
     /* On the heap: StreamFree frees chained streams */
     str = gmalloc(sizeof(Stream));
     if (!str)
-    {
         return;
-    }
 
     buildImageStream(gfx, &str);
 
-    if (str->kind != strEOF)
+    if (str->kind == strEOF)
+        return;
+
+    GfxDoImage(gfx, str, gTrue);
+
+    /* Find the EI operator */
+    while ((c = StreamGetChar(str)) != EOF)
     {
-        GfxDoImage(gfx, str, gTrue);
+        if (prev == 'E' && c == 'I')
+            break;
 
-        c1 = StreamGetChar(str);
-        c2 = StreamGetChar(str);
-        while (!(c1 == 'E' && c2 == 'I') && c2 != EOF)
-        {
-            c1 = c2;
-            c2 = StreamGetChar(str);
-        }
-        if (c2 == EOF)
-        {
-            EC_WARNING(-1);
-        } /* no EI tag */
-
-        StreamFree(str);
-        gfree(str);
+        prev = c;
     }
-    (void)args;
-    (void)numArgs;
+
+    if (c == EOF)
+        EC_WARNING(-1);
+
+    StreamFree(str);
+    gfree(str);
 }
 
 /********************************************************************
@@ -5383,56 +5332,67 @@ static void opBeginImage(Gfx *gfx, Obj args[], int numArgs)
  *******************************************************************/
 static void buildImageStream(Gfx *gfx, Stream **str)
 {
-    Obj dict;
-    Obj obj;
+    Obj dict, obj;
     char *key;
+    Parser *parser = gfx->parser;
 
     initDict(&dict);
+
     if (GMemHadError())
     {
         EOFStreamInit(*str, NULL);
         return;
     }
-    ParserGetObj(gfx->parser, &obj);
-    while (!isCmdSame(&obj, "ID") && !isEOF(&obj))
+
+    for (;;)
     {
+        ParserGetObj(parser, &obj);
+
+        if (isCmdSame(&obj, "ID"))
+            break;
+
+        if (isEOF(&obj) || isError(&obj))
+            goto err;
+
         if (!isName(&obj))
         {
             EC_WARNING(-1);
             ObjFree(&obj);
-            ParserGetObj(gfx->parser, &obj);
+            continue;
         }
-        else
+
+        key = copyString(getName(&obj));
+        ObjFree(&obj);
+
+        if (!key)
+            goto errDict;
+
+        ParserGetObj(parser, &obj);
+
+        if (isEOF(&obj) || isError(&obj))
         {
-            key = copyString(getName(&obj));
-            ObjFree(&obj);
-            if (!key)
-            {
-                ObjFree(&dict);
-                EOFStreamInit(*str, NULL);
-                return;
-            }
-            ParserGetObj(gfx->parser, &obj);
-            if (isEOF(&obj) || isError(&obj))
-            {
-                break;
-            }
-            ObjDictAdd(&dict, key, &obj);
+            gfree(key);
+            goto err;
         }
-        ParserGetObj(gfx->parser, &obj);
-    }
-    if (isEOF(&obj))
-    {
-        EC_WARNING(-1);
+
+        ObjDictAdd(&dict, key, &obj);
     }
 
     ObjFree(&obj);
 
-    SubStreamInit(*str, LexerGetStream(gfx->parser->lexer), &dict);
+    SubStreamInit(*str, LexerGetStream(parser->lexer), &dict);
     *str = StreamAddFilters(*str, &dict, gfx->xref);
     ObjFree(&dict);
 
     return;
+
+err:
+    ObjFree(&obj);
+    EC_WARNING(-1);
+
+errDict:
+    ObjFree(&dict);
+    EOFStreamInit(*str, NULL);
 }
 
 #ifdef __BORLANDC__
@@ -5655,11 +5615,11 @@ static void GfxDrawImageRows(GStateHandle gstring, VMFileHandle vmFile,
 {
     GBool clip;
 
-    if (validRows == 0)
-    {
+    if (!validRows)
         return;
-    }
-    clip = (validRows < sampledHeight);
+
+    clip = validRows < sampledHeight;
+
     if (clip)
     {
         GrSaveState(gstring);
@@ -5667,18 +5627,14 @@ static void GfxDrawImageRows(GStateHandle gstring, VMFileHandle vmFile,
             0, (sword)(sampledHeight - validRows),
             (sword)sampledWidth, (sword)sampledHeight);
     }
+
     if (fill)
-    {
         GrFillHugeBitmap(gstring, 0, 0, vmFile, bitmap);
-    }
     else
-    {
         GrDrawHugeBitmap(gstring, 0, 0, vmFile, bitmap);
-    }
+
     if (clip)
-    {
         GrRestoreState(gstring);
-    }
 }
 
 /********************************************************************
@@ -5704,6 +5660,7 @@ static void GfxDrawImageRows(GStateHandle gstring, VMFileHandle vmFile,
 static void GfxImageMaskStream(Gfx *gfx, Obj *maskObj, GfxImageMask *m)
 {
     Dict *mdict = ObjStreamGetDict(maskObj);
+    XRef *xref = gfx->xref;
     Obj obj1, obj2;
     long val;
 
@@ -5712,62 +5669,75 @@ static void GfxImageMaskStream(Gfx *gfx, Obj *maskObj, GfxImageMask *m)
     m->bits = 8;
     m->invert = gFalse;
 
-    DictLookup(mdict, "Width", &obj1, gfx->xref);
+    DictLookup(mdict, "Width", &obj1, xref);
     val = isInt(&obj1) ? getInt(&obj1) : 0;
     ObjFree(&obj1);
+
     if (val <= 0 || val > 65535)
-    {
         return;
-    }
+
     m->width = (word)val;
-    DictLookup(mdict, "Height", &obj1, gfx->xref);
+
+    DictLookup(mdict, "Height", &obj1, xref);
     val = isInt(&obj1) ? getInt(&obj1) : 0;
     ObjFree(&obj1);
+
     if (val <= 0 || val > 65535)
-    {
         return;
-    }
+
     m->height = (word)val;
-    DictLookup(mdict, "BitsPerComponent", &obj1, gfx->xref);
-    if (isInt(&obj1))
-    {
-        val = getInt(&obj1);
-        if (val == 1 || val == 2 || val == 4 || val == 8 || val == 16)
-        {
-            m->bits = (short)val;
-        }
-    }
-    ObjFree(&obj1);
-    DictLookup(mdict, "ImageMask", &obj1, gfx->xref);
+
+    DictLookup(mdict, "ImageMask", &obj1, xref);
+
     if (isBool(&obj1) && getBool(&obj1))
-    {
         m->bits = 1;
-    }
+
     ObjFree(&obj1);
-    DictLookup(mdict, "Decode", &obj1, gfx->xref);
+
+    /* Stencil masks always use one bit per component */
+    if (m->bits != 1)
+    {
+        DictLookup(mdict, "BitsPerComponent", &obj1, xref);
+
+        if (isInt(&obj1))
+        {
+            val = getInt(&obj1);
+
+            if (val == 1 || val == 2 || val == 4 ||
+                val == 8 || val == 16)
+                m->bits = (short)val;
+        }
+
+        ObjFree(&obj1);
+    }
+
+    DictLookup(mdict, "Decode", &obj1, xref);
+
     if (isArray(&obj1))
     {
-        ObjArrayGet(&obj1, 0, &obj2, gfx->xref);
-        if (isNum(&obj2) && getNum(&obj2) > 0)
-        {
-            m->invert = gTrue;
-        }
+        ObjArrayGet(&obj1, 0, &obj2, xref);
+        m->invert = isNum(&obj2) && getNum(&obj2) > 0;
         ObjFree(&obj2);
     }
+
     ObjFree(&obj1);
 
     m->str = getStream(maskObj);
+
     if (m->str->kind == strDCT)
     {
-        /* JPEG soft mask: decoded at reduced size like any JPEG */
+        /* JPEG soft mask: decoded at reduced size */
         val = DCTStreamScaleFor(m->width, m->height);
-        m->width = (word)(((dword)m->width + val - 1) / val);
-        m->height = (word)(((dword)m->height + val - 1) / val);
+
+        if (val != 1)
+        {
+            m->width = (word)(((dword)m->width + val - 1) / val);
+            m->height = (word)(((dword)m->height + val - 1) / val);
+        }
     }
+
     if (!StreamResetImage(m->str, m->width, 1, m->bits))
-    {
         m->str = NULL;
-    }
 }
 
 /********************************************************************
@@ -5799,129 +5769,136 @@ static void GfxImageMaskStream(Gfx *gfx, Obj *maskObj, GfxImageMask *m)
 static void GfxDrawImageMask(Gfx *gfx, Stream *str, word width, word height,
     GBool invert, GBool inlineImage)
 {
-
     Guchar pixBuf[4];
     word i, j;
-
     VMBlockHandle bitmap;
     GStateHandle bmState;
-    byte *line;
-    word lockedRows;
+    byte *line, *out;
+    byte bit, rowMask;
+    byte ditherMasks[4];
+    word lockedRows, size;
     dword bitmapBytes;
-    word size;
     Handle gstring = gfx->state->gstring;
-    word maskBytes, sx, alpha, dither;
+    word maskBytes, alpha, dither;
     sdword fa;
     word xSamp, ySamp, xMod, yCount;
     word sampledWidth, sampledHeight, arrayInd;
     GBool useLine;
-    GBool dataEnd = gFalse;  /* image data ended early */
-    word validRows = 0;      /* complete bitmap rows */
-    /* Reverse the invert test */
+    GBool dataEnd = gFalse;
+    word validRows = 0;
+
     invert = !invert;
 
-    if (!StreamResetImage(str, width, 1, 1))
-    {
+    if (!width || !height)
         return;
-    }
+
+    if (!StreamResetImage(str, width, 1, 1))
+        return;
 
     if (!inlineImage && gfx->progressCallback)
-    {
         GfxReportProgress(gfx, PDF_PROGRESS_IMAGE_BEGIN, 0, height);
-    }
 
-    /* Sample images over 1500 pixels, as GfxDrawImage */
+    /* Sample images over 1500 pixels */
     xSamp = width / 1500 + 1;
     ySamp = height / 1500 + 1;
 
-    /* Ceiling division: floor made the bitmap one pixel too small */
-    sampledWidth = (word)(((dword)width + xSamp - 1) / xSamp);
-    sampledHeight = (word)(((dword)height + ySamp - 1) / ySamp);
+    /* Ceiling division without 32-bit arithmetic */
+    sampledWidth = (width - 1) / xSamp + 1;
+    sampledHeight = (height - 1) / ySamp + 1;
 
-    /* PDF image space is a unit square */
     GrSaveTransform(gstring);
     GrApplyScale(gstring,
         (1L << 16) / sampledWidth,
         (1L << 16) / sampledHeight);
-    /* Mask: monochrome bitmap, set bits are filled with the fill color */
+
     fa = (GrMulWWFixed(gfx->state->fillAlpha, IntToGdouble(255)) +
         0x8000L) >> 16;
+
     alpha = (fa < 0) ? 0 : (fa > 255) ? 255 : (word)fa;
+
     maskBytes = (sampledWidth + 7) >> 3;
-    bitmapBytes = (dword)maskBytes * (dword)sampledHeight;
+    bitmapBytes = (dword)maskBytes * sampledHeight;
+
     if (!GfxCheckPageResourceBudget(gfx, bitmapBytes))
-    {
-        GrRestoreTransform(gstring);
-        if (!inlineImage && gfx->progressCallback)
-        {
-            GfxReportProgress(gfx, PDF_PROGRESS_IMAGE_END, height, height);
-        }
-        return;
-    }
+        goto cleanup;
 
     bitmap = GrCreateBitmap(BMF_MONO | BMT_COMPLEX,
-        sampledWidth,
-        sampledHeight,
-        gfx->vmFile,
-        0,
-        &bmState);
+        sampledWidth, sampledHeight, gfx->vmFile, 0, &bmState);
 
     if (!bitmap)
     {
         gfx->resourceLimitExceeded = gTrue;
-        GrRestoreTransform(gstring);
-        if (!inlineImage && gfx->progressCallback)
-        {
-            GfxReportProgress(gfx, PDF_PROGRESS_IMAGE_END, height, height);
-        }
-        return;
+        goto cleanup;
     }
 
     GrDestroyBitmap(bmState, BMD_LEAVE_DATA);
-
-    /* account the pixel payload; the GString keeps a copy (see below) */
     gfx->pageResourceBytes += bitmapBytes;
+
+    /*
+     * Precompute the repeating 4x4 dithering pattern.
+     * Each byte contains two repetitions of the horizontal pattern.
+     */
+    if (alpha == 255)
+        memset(ditherMasks, 0xff, sizeof(ditherMasks));
+    else
+    {
+        for (i = 0; i < 4; ++i)
+        {
+            rowMask = 0;
+
+            for (j = 0; j < 4; ++j)
+            {
+                dither = j ^ i;
+                dither = ((dither & 1) << 3) |
+                    ((i & 1) << 2) |
+                    (dither & 2) |
+                    ((i & 2) >> 1);
+
+                if (alpha > (dither << 4) + 8)
+                    rowMask |= (byte)(0x88 >> j);
+            }
+
+            ditherMasks[i] = rowMask;
+        }
+    }
 
     arrayInd = sampledHeight;
     yCount = 0;
+
     for (i = 0; i < height; ++i)
     {
         /* PDF y goes up the page: flip the rows */
-        useLine = (yCount == 0);
+        useLine = yCount == 0;
+
         if (++yCount == ySamp)
-        {
             yCount = 0;
-        }
+
         if (useLine)
         {
             --arrayInd;
+
             lockedRows = (word)(HugeArrayLock(gfx->vmFile,
-                bitmap,
-                arrayInd,
-                (void **) & line,
-                &size) >> 16);
+                bitmap, arrayInd, (void **)&line, &size) >> 16);
         }
         else
-        {
             lockedRows = 0;
-        }
+
         if (lockedRows)
         {
-            /* All bits clear: nothing is painted */
             EC_ERROR_IF(size < maskBytes, -1);
+
             memset(line, 0, maskBytes);
+
+            out = line;
+            bit = 0x80;
+            rowMask = ditherMasks[arrayInd & 3];
+            xMod = 0;
         }
 
-        xMod = 0;
-        sx = 0;
         for (j = 0; j < width; ++j)
         {
-
-            /* Check the cancel flag also within a row */
-            if ((j & 0xff) == 0 && gfx->cancelFlag && *gfx->cancelFlag)
-            {
+            if (!(j & 0xff) && gfx->cancelFlag && *gfx->cancelFlag)
                 break;
-            }
 
             if (StreamGetImagePixel(str, pixBuf) == EOF)
             {
@@ -5929,28 +5906,24 @@ static void GfxDrawImageMask(Gfx *gfx, Stream *str, word width, word height,
                 break;
             }
 
-            if (lockedRows && xMod == 0)
+            if (lockedRows)
             {
-
-                /* Source bit XOR invert selects the painted pixels */
-                if (alpha && ((pixBuf[0] & 1) ^ (invert ? 1 : 0)))
+                if (!xMod)
                 {
-                    if (alpha == 255)
-                        line[sx >> 3] |= (byte)(0x80 >> (sx & 7));
-                    else
+                    if ((rowMask & bit) && ((pixBuf[0] & 1) ^ invert))
+                        *out |= bit;
+
+                    bit >>= 1;
+
+                    if (!bit)
                     {
-                        dither = sx ^ arrayInd;
-                        dither = ((dither & 1) << 3) | ((arrayInd & 1) << 2) |
-                            (dither & 2) | ((arrayInd & 2) >> 1);
-                        if (alpha > (dither << 4) + 8)
-                            line[sx >> 3] |= (byte)(0x80 >> (sx & 7));
+                        bit = 0x80;
+                        ++out;
                     }
                 }
-                ++sx;
-            }
-            if (++xMod == xSamp)
-            {
-                xMod = 0;
+
+                if (++xMod == xSamp)
+                    xMod = 0;
             }
         }
 
@@ -5959,48 +5932,40 @@ static void GfxDrawImageMask(Gfx *gfx, Stream *str, word width, word height,
             HugeArrayDirty(line);
             HugeArrayUnlock(line);
         }
+
         if (dataEnd)
-        {
             break;
-        }
+
         if (useLine)
-        {
             ++validRows;
-        }
+
         /* Progress every 32 rows */
-        if (!(i & 0x1f))
-        {
-            if (gfx->progressCallback)
-            {
-                GfxReportProgress(gfx, PDF_PROGRESS_IMAGE_UPDATE, i, height);
-            }
-        }
+        if (!(i & 0x1f) && gfx->progressCallback)
+            GfxReportProgress(gfx, PDF_PROGRESS_IMAGE_UPDATE, i, height);
+
         if (gfx->cancelFlag && *gfx->cancelFlag)
-        {
             break;
-        }
     }
+
     if (!(gfx->cancelFlag && *gfx->cancelFlag))
     {
         if (alpha < 255)
-        {
-            /* /ca is in the bitmap mask, not the area mask */
             GrSetAreaMaskSys(gstring, SDM_100);
-        }
+
         GfxDrawImageRows(gstring, gfx->vmFile, bitmap, sampledWidth,
             sampledHeight, validRows, gTrue);
+
         if (alpha < 255)
-        {
             GrSetAreaMaskSys(gstring, GfxAlphaMask(gfx->state->fillAlpha));
-        }
     }
-    /* the GString holds a copy now, see GfxDrawImageRows */
+
     HugeArrayDestroy(gfx->vmFile, bitmap);
+
+cleanup:
     GrRestoreTransform(gstring);
+
     if (!inlineImage && gfx->progressCallback)
-    {
         GfxReportProgress(gfx, PDF_PROGRESS_IMAGE_END, height, height);
-    }
 }
 
 /********************************************************************
@@ -6028,44 +5993,49 @@ static void GfxDrawImageMask(Gfx *gfx, Stream *str, word width, word height,
 static void GfxImageRowToRGB(GfxImageColorMap *cm, Guchar *src, byte *dst,
     word count, word xSamp, short nComps)
 {
-    word step = xSamp * nComps;
+    word step;
     short *p;
 
-    EC(ECCheckBounds(src));
-    EC(ECCheckBounds(dst));
+EC( ECCheckBounds(src));
+EC( ECCheckBounds(dst));
 
     if (cm->indexed)
     {
-        for (; count > 0; --count)
+        step = xSamp * nComps;
+
+        for (; count; --count)
         {
             p = cm->lookup[*src];
+
             dst[0] = (byte)p[0];
             dst[1] = (byte)p[1];
             dst[2] = (byte)p[2];
+
             dst += 3;
             src += step;
         }
     }
     else if (nComps == 1)
     {
-        for (; count > 0; --count)
+        for (; count; --count)
         {
             dst[0] = dst[1] = dst[2] = *src;
             dst += 3;
-            src += step;
+            src += xSamp;
         }
     }
     else if (xSamp == 1)
-    {
         memcpy(dst, src, count * 3);
-    }
     else
     {
-        for (; count > 0; --count)
+        step = xSamp * nComps;
+
+        for (; count; --count)
         {
             dst[0] = src[0];
             dst[1] = src[1];
             dst[2] = src[2];
+
             dst += 3;
             src += step;
         }
@@ -6104,107 +6074,131 @@ static void GfxImageRowToRGB(GfxImageColorMap *cm, Guchar *src, byte *dst,
 static void GfxDrawImage(Gfx *gfx, Stream *str, word width, word height,
     GfxImageColorMap *colorMap, GBool inlineImage, GfxImageMask *m)
 {
+    static const byte ditherThreshold[4][4] = {
+        {   8, 136,  40, 168 },
+        { 200,  72, 232, 104 },
+        {  56, 184,  24, 152 },
+        { 248, 120, 216,  88 }
+    };
 
-    Guchar pixBuf[4];
-    Guchar maskPixBuf[4];
-    Guchar *maskRowBuf;
-    long maskRowLoaded;
-    long maskTargetRow;
+    Guchar pixBuf[4], maskPixBuf[4];
+    Guchar *maskRowBuf = NULL;
+    Stream *maskStream = m->str;
+    long maskRowLoaded = -1;
+    long maskTargetRow = 0;
+    long maskAccum = 0;
     word maskCol, maskFrac, maskStep, maskRem, maskCarry;
-    long maskAccum;
-    word alpha, fillAlpha, dither;
+    word maskScale = 1;
+    byte maskXor = 0;
+    word alpha, fillAlpha;
     short nComps, nBits, k;
     GfxColor color;
-    word i, j;
+    word i, j, n;
     word sampledWidth, sampledHeight, arrayInd;
-    VMBlockHandle bitmap;
+    VMBlockHandle bitmap = NullHandle;
     GStateHandle bmState;
-    byte *line;
-    byte *maskLine;
-    word lockedRows;
+    byte *line, *maskLine;
+    byte maskBit;
+    const byte *ditherRow;
+    word lockedRows, size;
     dword bitmapBytes;
-    word size;
     Handle gstring = gfx->state->gstring;
     word xSamp, ySamp, xMod, yCount;
     word maskBytes, sx;
-    GBool useLine, useMask;
-    GBool dataEnd = gFalse;  /* image data ended early */
-    word validRows = 0;      /* complete bitmap rows */
-    GBool fastRows;          /* whole rows through StreamRead */
-    word n;
+    GBool useLine, useMask, fastRows;
+    GBool dataEnd = gFalse;
+    word validRows = 0;
 
     nComps = GfxImageColorMapGetNumPixelComps(colorMap);
     nBits = GfxImageColorMapGetBits(colorMap);
 
-    /* Large JPEGs: use the reduced size the decoder delivers */
+    if (!width || !height || nComps < 1 || nComps > 4)
+        return;
+
+    /* Large JPEGs: use the reduced decoder dimensions */
     if (str->kind == strDCT)
     {
         k = (short)DCTStreamScaleFor(width, height);
-        width = (word)(((dword)width + k - 1) / k);
-        height = (word)(((dword)height + k - 1) / k);
+
+        if (k <= 0)
+            return;
+
+        if (k != 1)
+        {
+            width = (width - 1) / k + 1;
+            height = (height - 1) / k + 1;
+        }
     }
 
-    /* Sample the actual decoded dimensions, once. */
     xSamp = width / 1500 + 1;
     ySamp = height / 1500 + 1;
-    sampledWidth = (word)(((dword)width + xSamp - 1) / xSamp);
-    sampledHeight = (word)(((dword)height + ySamp - 1) / ySamp);
 
-    /* Incremental floor(j * maskWidth / width) for sampled pixels. */
+    sampledWidth = (width - 1) / xSamp + 1;
+    sampledHeight = (height - 1) / ySamp + 1;
+
+    /* Incremental horizontal mask sampling */
     maskStep = maskRem = 0;
     maskCarry = width;
-    if (m->str && m->width != width)
+
+    if (maskStream && m->width != width)
     {
         dword step = (dword)xSamp * m->width;
+
         maskStep = (word)(step / width);
         maskRem = (word)(step - (dword)maskStep * width);
         maskCarry = width - maskRem;
     }
 
-    /* constant fill alpha 0..255 */
+    /* Constant fill alpha */
     {
         sdword fa = (GrMulWWFixed(gfx->state->fillAlpha,
             IntToGdouble(255)) + 0x8000L) >> 16;
+
         fillAlpha = (fa < 0) ? 0 : (fa > 255) ? 255 : (word)fa;
     }
+
     if (m->nKey > nComps)
-    {
         m->nKey = 0;
-    }
-    useMask = (m->str != NULL || m->nKey > 0 || fillAlpha < 255);
+
+    useMask = maskStream || m->nKey > 0 || fillAlpha < 255;
     maskBytes = useMask ? ((sampledWidth + 7) >> 3) : 0;
 
-    /* Fast path: 8-bit Gray/RGB (default /Decode) or Indexed, no mask */
-    fastRows = (nBits == 8 && !useMask &&
+    /* Fast path for 8-bit Gray/RGB or Indexed images */
+    fastRows = nBits == 8 && !useMask &&
         !colorMap->colorSpace->hasFunction &&
         ((colorMap->indexed && nComps == 1) ||
          (colorMap->isIdentity &&
           ((colorMap->mode == colorRGB && nComps == 3) ||
-           (colorMap->mode == colorGray && nComps == 1)))));
+           (colorMap->mode == colorGray && nComps == 1))));
 
-    /* Mask row buffer: one decoded row at a time */
-    maskRowBuf = NULL;
-    maskRowLoaded = -1;
-    maskAccum = 0;
-    maskTargetRow = 0;
-    if (m->str)
+    if (maskStream)
     {
         maskRowBuf = gmalloc(m->width);
+
         if (!maskRowBuf)
-        {
             return;
+
+        /* Convert mask samples to 8-bit alpha */
+        switch (m->bits)
+        {
+            case 1: maskScale = 255; break;
+            case 2: maskScale = 85; break;
+            case 4: maskScale = 17; break;
         }
+
+        maskXor = m->invert ? 0xff : 0;
     }
 
     if (!StreamResetImage(str, width, nComps, nBits))
     {
-        gfree(maskRowBuf);
+        if (maskRowBuf)
+            gfree(maskRowBuf);
+
         return;
     }
+
     if (!inlineImage && gfx->progressCallback)
-    {
         GfxReportProgress(gfx, PDF_PROGRESS_IMAGE_BEGIN, 0, height);
-    }
 
     /* PDF image space is a unit square */
     GrSaveTransform(gstring);
@@ -6212,162 +6206,148 @@ static void GfxDrawImage(Gfx *gfx, Stream *str, word width, word height,
         (1L << 16) / sampledWidth,
         (1L << 16) / sampledHeight);
 
-    bitmapBytes = ((dword)sampledWidth * 3UL + maskBytes) *
-        (dword)sampledHeight;
+    bitmapBytes = ((dword)sampledWidth * 3 + maskBytes) *
+        sampledHeight;
 
-    bitmap = NullHandle;
-    if (GfxCheckPageResourceBudget(gfx, bitmapBytes))
+    if (!GfxCheckPageResourceBudget(gfx, bitmapBytes))
+        goto cleanup;
+
+    bitmap = GrCreateBitmap(BMF_24BIT | BMT_COMPLEX |
+        (useMask ? BMT_MASK : 0),
+        sampledWidth, sampledHeight, gfx->vmFile, 0, &bmState);
+
+    if (!bitmap)
     {
-        bitmap = GrCreateBitmap(BMF_24BIT | BMT_COMPLEX |
-            (useMask ? BMT_MASK : 0),
-            sampledWidth,
-            sampledHeight,
-            gfx->vmFile,
-            0,
-            &bmState);
-        if (bitmap)
+        gfx->resourceLimitExceeded = gTrue;
+        goto cleanup;
+    }
+
+    GrDestroyBitmap(bmState, BMD_LEAVE_DATA);
+    gfx->pageResourceBytes += bitmapBytes;
+
+    arrayInd = sampledHeight;
+    yCount = 0;
+
+    for (i = 0; i < height; ++i)
+    {
+        /* PDF y goes up the page: flip the rows */
+        useLine = yCount == 0;
+
+        if (++yCount == ySamp)
+            yCount = 0;
+
+        if (useLine)
+            --arrayInd;
+
+        if (maskStream)
         {
-            GrDestroyBitmap(bmState, BMD_LEAVE_DATA);
-            /* account the pixel payload; the GString keeps a copy */
-            gfx->pageResourceBytes += bitmapBytes;
+            if (m->height == height)
+                maskTargetRow = i;
+
+            while (maskRowLoaded < maskTargetRow)
+            {
+                for (maskCol = 0; maskCol < m->width; ++maskCol)
+                {
+                    if (StreamGetImagePixel(maskStream, maskPixBuf) == EOF)
+                    {
+                        dataEnd = gTrue;
+                        break;
+                    }
+
+                    alpha = maskPixBuf[0];
+
+                    if (maskScale != 1)
+                        alpha *= maskScale;
+
+                    maskRowBuf[maskCol] = (byte)alpha ^ maskXor;
+                }
+
+                if (dataEnd)
+                    break;
+
+                ++maskRowLoaded;
+            }
+
+            if (dataEnd)
+                break;
+
+            if (m->height != height)
+            {
+                maskAccum += m->height;
+
+                while (maskAccum >= (long)height)
+                {
+                    maskAccum -= height;
+                    ++maskTargetRow;
+                }
+            }
+        }
+
+        lockedRows = 0;
+
+        if (useLine)
+        {
+            lockedRows = (word)(HugeArrayLock(gfx->vmFile,
+                bitmap, arrayInd, (void **)&line, &size) >> 16);
+
+            if (!lockedRows)
+            {
+                gfx->resourceLimitExceeded = gTrue;
+                break;
+            }
+
+            maskLine = line;
+
+            if (useMask)
+            {
+                memset(maskLine, 0, maskBytes);
+                line += maskBytes;
+
+                maskBit = 0x80;
+                ditherRow = ditherThreshold[arrayInd & 3];
+            }
+        }
+
+        if (fastRows)
+        {
+            n = StreamRead(str, str->rawLine, str->rowBytes);
+
+            if (!n)
+                dataEnd = gTrue;
+            else
+            {
+                if (n < str->rowBytes)
+                    memset(str->rawLine + n, 0, str->rowBytes - n);
+
+                if (lockedRows)
+                    GfxImageRowToRGB(colorMap, str->rawLine, line,
+                        sampledWidth, xSamp, nComps);
+            }
         }
         else
         {
-            gfx->resourceLimitExceeded = gTrue;
-        }
-    }
-
-    if (bitmap)
-    {
-        arrayInd = sampledHeight;
-        yCount = 0;
-        for (i = 0; i < height; ++i)
-        {
-            /* PDF y goes up the page: flip the rows */
-            useLine = (yCount == 0);
-            if (++yCount == ySamp)
-            {
-                yCount = 0;
-            }
-            if (useLine)
-            {
-                --arrayInd;
-            }
-
-            if (m->str)
-            {
-                if (m->height == height)
-                {
-                    maskTargetRow = i;
-                }
-
-                while (maskRowLoaded < maskTargetRow)
-                {
-                    for (maskCol = 0; maskCol < m->width; ++maskCol)
-                    {
-                        StreamGetImagePixel(m->str, maskPixBuf);
-                        switch (m->bits)
-                        {
-                            case 1:
-                                alpha = maskPixBuf[0] ? 255 : 0;
-                                break;
-                            case 2:
-                                alpha = maskPixBuf[0] * 85;
-                                break;
-                            case 4:
-                                alpha = maskPixBuf[0] * 17;
-                                break;
-                            default:
-                                alpha = maskPixBuf[0];
-                                break;
-                        }
-                        maskRowBuf[maskCol] = (Guchar)(m->invert ?
-                            255 - alpha : alpha);
-                    }
-                    ++maskRowLoaded;
-                }
-
-                if (m->height != height)
-                {
-                    maskAccum += m->height;
-                    while (maskAccum >= (long)height)
-                    {
-                        maskAccum -= height;
-                        ++maskTargetRow;
-                    }
-                }
-            }
-            if (useLine)
-            {
-                lockedRows = (word)(HugeArrayLock(gfx->vmFile,
-                    bitmap, arrayInd, (void **) & line, &size) >> 16);
-            }
-            else
-            {
-                lockedRows = 0;
-            }
-            if (lockedRows)
-            {
-                maskLine = line;
-                if (maskBytes)
-                {
-                    memset(maskLine, 0, maskBytes);
-                    line += maskBytes;
-                }
-            }
-
-            xMod = 0;
-            sx = 0;
+            xMod = sx = 0;
             maskCol = maskFrac = 0;
 
-            if (fastRows)
+            for (j = 0; j < width; ++j)
             {
-                /* the row buffer of StreamResetImage holds one raw row */
-                n = StreamRead(str, str->rawLine, str->rowBytes);
-                if (n == 0)
-                {
-                    dataEnd = gTrue;
-                }
-                else
-                {
-                    if (n < str->rowBytes)
-                    {
-                        /* truncated image data -- fill the rest of the row */
-                        memset(str->rawLine + n, 0, str->rowBytes - n);
-                    }
-                    if (lockedRows)
-                    {
-                        GfxImageRowToRGB(colorMap, str->rawLine, line,
-                            sampledWidth, xSamp, nComps);
-                    }
-                }
-                j = width;          /* skip the per pixel loop */
-            }
-            else
-            {
-                j = 0;
-            }
-
-            for (; j < width; ++j)
-            {
-
-                /* Check the cancel flag also within a row */
-                if ((j & 0xff) == 0 && gfx->cancelFlag && *gfx->cancelFlag)
-                {
+                if (!(j & 0xff) &&
+                    gfx->cancelFlag && *gfx->cancelFlag)
                     break;
-                }
 
                 if (StreamGetImagePixel(str, pixBuf) == EOF)
                 {
                     dataEnd = gTrue;
                     break;
                 }
-                /* Transfer the pixel if the line is locked and sampled */
-                if (lockedRows &&
-                    (xMod == 0))
-                {
 
+                if (!lockedRows)
+                    continue;
+
+                if (!xMod)
+                {
                     GfxImageColorMapGetColor(colorMap, pixBuf, &color);
+
                     *line++ = (byte)color.r;
                     *line++ = (byte)color.g;
                     *line++ = (byte)color.b;
@@ -6375,19 +6355,27 @@ static void GfxDrawImage(Gfx *gfx, Stream *str, word width, word height,
                     if (useMask)
                     {
                         alpha = fillAlpha;
-                        if (m->str)
+
+                        if (maskStream)
                         {
                             if (m->width == width)
                                 maskCol = j;
+
                             if (alpha == 255)
                                 alpha = maskRowBuf[maskCol];
                             else
-                                alpha = (word)(((word)maskRowBuf[maskCol] *
-                                    alpha + 127) / 255);
+                            {
+                                word v = (word)maskRowBuf[maskCol] *
+                                    alpha + 127;
+
+                                /* Exact unsigned division by 255 */
+                                alpha = (v + 1 + (v >> 8)) >> 8;
+                            }
 
                             if (m->width != width)
                             {
                                 maskCol += maskStep;
+
                                 if (maskFrac >= maskCarry)
                                 {
                                     maskFrac -= maskCarry;
@@ -6397,95 +6385,82 @@ static void GfxDrawImage(Gfx *gfx, Stream *str, word width, word height,
                                     maskFrac += maskRem;
                             }
                         }
+
                         if (m->nKey)
                         {
                             for (k = 0; k < m->nKey; ++k)
                             {
                                 if (pixBuf[k] < m->keyMin[k] ||
                                     pixBuf[k] > m->keyMax[k])
-                                {
                                     break;
-                                }
                             }
+
                             if (k == m->nKey)
-                            {
                                 alpha = 0;
-                            }
                         }
-                        /* Only partial alpha needs ordered dithering. */
-                        if (alpha == 255)
-                            maskLine[sx >> 3] |= (byte)(0x80 >> (sx & 7));
-                        else if (alpha)
-                        {
-                            dither = sx ^ arrayInd;
-                            dither = ((dither & 1) << 3) | ((arrayInd & 1) << 2) |
-                                (dither & 2) | ((arrayInd & 2) >> 1);
-                            if (alpha > (dither << 4) + 8)
-                                maskLine[sx >> 3] |= (byte)(0x80 >> (sx & 7));
-                        }
+
+                        /* Ordered dithering */
+                        if (alpha > ditherRow[sx & 3])
+                            maskLine[sx >> 3] |= maskBit;
+
+                        maskBit >>= 1;
+
+                        if (!maskBit)
+                            maskBit = 0x80;
+
+                        ++sx;
                     }
-                    ++sx;
                 }
+
                 if (++xMod == xSamp)
-                {
                     xMod = 0;
-                }
-            }
-            if (lockedRows)
-            {
-                HugeArrayDirty(maskLine);
-                HugeArrayUnlock(maskLine);
-            }
-            if (dataEnd)
-            {
-                break;
-            }
-            if (useLine)
-            {
-                ++validRows;
-            }
-            /* Progress every 32 rows */
-            if (!(i & 0x1f))
-            {
-                if (gfx->progressCallback)
-                {
-                    GfxReportProgress(gfx, PDF_PROGRESS_IMAGE_UPDATE, i, height);
-                }
-            }
-            if (gfx->cancelFlag && *gfx->cancelFlag)
-            {
-                break;
             }
         }
+
+        if (lockedRows)
+        {
+            HugeArrayDirty(maskLine);
+            HugeArrayUnlock(maskLine);
+        }
+
+        if (dataEnd)
+            break;
+
+        if (useLine)
+            ++validRows;
+
+        /* Progress every 32 rows */
+        if (!(i & 0x1f) && gfx->progressCallback)
+            GfxReportProgress(gfx, PDF_PROGRESS_IMAGE_UPDATE, i, height);
+
+        if (gfx->cancelFlag && *gfx->cancelFlag)
+            break;
     }
-    if (bitmap && !(gfx->cancelFlag && *gfx->cancelFlag))
+
+    if (!(gfx->cancelFlag && *gfx->cancelFlag))
     {
         if (fillAlpha < 255)
-        {
-            /* /ca is in the bitmap mask, not the area mask */
             GrSetAreaMaskSys(gstring, SDM_100);
-        }
-        GfxDrawImageRows(gstring, gfx->vmFile, bitmap, sampledWidth,
-            sampledHeight, validRows, gFalse);
+
+        GfxDrawImageRows(gstring, gfx->vmFile, bitmap,
+            sampledWidth, sampledHeight, validRows, gFalse);
+
         if (fillAlpha < 255)
-        {
-            GrSetAreaMaskSys(gstring, GfxAlphaMask(gfx->state->fillAlpha));
-        }
+            GrSetAreaMaskSys(gstring,
+                GfxAlphaMask(gfx->state->fillAlpha));
     }
+
+cleanup:
     GrRestoreTransform(gstring);
+
     if (!inlineImage && gfx->progressCallback)
-    {
         GfxReportProgress(gfx, PDF_PROGRESS_IMAGE_END, height, height);
-    }
+
     if (bitmap)
-    {
-        /* the GString holds a copy now, see GfxDrawImageRows */
         HugeArrayDestroy(gfx->vmFile, bitmap);
-    }
+
     if (maskRowBuf)
-    {
         gfree(maskRowBuf);
-    }
 }
 
 /*
@@ -6533,13 +6508,12 @@ static void GfxPathReset(Gfx *gfx)
 
     if (!buf)
     {
-        buf = gmalloc(sizeof(GfxPathBuf));
-        gfx->pathBuf = buf;
+        gfx->pathBuf = buf = gmalloc(sizeof(GfxPathBuf));
+
         if (!buf)
-        {
-            return;             /* GfxStrokePath falls back */
-        }
+            return; /* GfxStrokePath falls back */
     }
+
     buf->count = 0;
     buf->overflow = gFalse;
 }
@@ -6672,52 +6646,65 @@ static void GfxStrokePath(Gfx *gfx)
 {
     GfxPathBuf *buf = (GfxPathBuf *)gfx->pathBuf;
     Handle gstring = gfx->state->gstring;
-    word i, j, k, m, n;
+    word i, j, k, m, n, count;
+    byte type;
     GBool closed, allLines;
     Point *pts;
 
-    if (!buf || buf->overflow || buf->count == 0)
+    if (!buf || buf->overflow || !buf->count)
     {
         GrDrawPath(gstring);
         return;
     }
+
     pts = buf->pts;
+    count = buf->count;
 
     i = 0;
-    while (i < buf->count)
+    while (i < count)
     {
-        /* subpath: anchor i, segments i+1 .. j-1 */
+        /* Subpath: anchor i, segments i+1 .. j-1 */
         allLines = gTrue;
-        for (j = i + 1; j < buf->count && buf->types[j] != GFX_SEG_MOVE &&
-            buf->types[j] != GFX_SEG_CLOSE; ++j)
+
+        for (j = i + 1; j < count; ++j)
         {
-            if (buf->types[j] == GFX_SEG_CURVE)
-            {
+            type = buf->types[j];
+
+            if (type == GFX_SEG_MOVE || type == GFX_SEG_CLOSE)
+                break;
+
+            if (type == GFX_SEG_CURVE)
                 allLines = gFalse;
-            }
         }
-        closed = (j < buf->count && buf->types[j] == GFX_SEG_CLOSE);
-        n = j - i;                      /* points including the anchor */
+
+        closed = j < count && buf->types[j] == GFX_SEG_CLOSE;
+        n = j - i;
 
         if (closed && allLines && n >= 3)
         {
-            if (pts[j - 1].P_x == pts[i].P_x && pts[j - 1].P_y == pts[i].P_y)
-            {
-                --n;                    /* explicit line back to start */
-            }
+            if (pts[j - 1].P_x == pts[i].P_x &&
+                pts[j - 1].P_y == pts[i].P_y)
+                --n;
+
             GrDrawPolygon(gstring, &pts[i], n);
+        }
+        else if (!closed && allLines && n >= 2)
+        {
+            /* Open polyline: no second traversal needed */
+            GrDrawPolyline(gstring, &pts[i], n);
         }
         else if (n >= 2)
         {
             k = i;
+
             while (k + 1 < j)
             {
                 if (buf->types[k + 1] == GFX_SEG_LINE)
                 {
                     for (m = k + 1; m + 1 < j &&
                         buf->types[m + 1] == GFX_SEG_LINE; ++m)
-                    {
-                    }
+                        ;
+
                     GrDrawPolyline(gstring, &pts[k], m - k + 1);
                     k = m;
                 }
@@ -6727,17 +6714,15 @@ static void GfxStrokePath(Gfx *gfx)
                     k += 3;
                 }
                 else
-                {
-                    break;              /* incomplete curve */
-                }
+                    break;
             }
+
             if (closed && (pts[j - 1].P_x != pts[i].P_x ||
                 pts[j - 1].P_y != pts[i].P_y))
-            {
                 GrDrawLine(gstring, pts[j - 1].P_x, pts[j - 1].P_y,
                     pts[i].P_x, pts[i].P_y);
-            }
         }
-        i = j;                  /* CLOSE entry anchors the next subpath */
+
+        i = j;
     }
 }
