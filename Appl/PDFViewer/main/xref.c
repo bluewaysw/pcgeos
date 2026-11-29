@@ -70,6 +70,13 @@ static GBool XRefReadXRefStream(XRef *xref, Stream *fs, long *pos,
 static void XRefFetchFromObjStm(XRef *xref, long objStmNum, long idxInStm,
     Obj *obj);
 
+/*
+ * Code to open a document (xref table, trailer, encryption check) and to
+ * free it runs once for each document. It has an own resource, thus the
+ * resident code for XRefFetch stays small.
+ */
+#pragma code_seg("XRefOpen")
+
 /********************************************************************
  *                      XRefInitNull
  ********************************************************************
@@ -402,47 +409,6 @@ static GBool XRefSectionIsStream(XRef *xref, Stream *fs, long pos)
 }
 
 /********************************************************************
- *                      XRefStreamReadField
- ********************************************************************
- * SYNOPSIS:      Read one field of a cross-reference stream entry.
- *
- * PARAMETERS:    *streamObj            Ptr to the decoded stream object.
- *                width                 Field width in bytes (/W).
- *                defaultVal            Value for width 0.
- *
- * RETURNS:       long                  Field value (big-endian).
- *
- * STRATEGY:
- *
- * REVISION HISTORY:
- *      Date      Name      Description
- *      ----      ----      -----------
- *      08/22/26  JK        Initial Revision
- *******************************************************************/
-static long XRefStreamReadField(Obj *streamObj, long width, long defaultVal)
-{
-    long val;
-    long i;
-    int c;
-
-    if (width <= 0)
-    {
-        return defaultVal;
-    }
-    val = 0;
-    for (i = 0; i < width; ++i)
-    {
-        c = ObjStreamGetChar(streamObj);
-        if (c == EOF)
-        {
-            c = 0;
-        }
-        val = (val << 8) | (c & 0xff);
-    }
-    return val;
-}
-
-/********************************************************************
  *                      XRefReadTrailerFromStream
  ********************************************************************
  * SYNOPSIS:      Read /Size, /Root and the trailer of a cross-reference stream.
@@ -543,6 +509,50 @@ static long XRefReadTrailerFromStream(XRef *xref, Stream *fs, long pos)
 
     ObjFree(&streamObj);
     return pos;
+}
+
+/* Xref streams (PDF 1.5): also once for each document */
+#pragma code_seg("XRefStrm")
+
+/********************************************************************
+ *                      XRefStreamReadField
+ ********************************************************************
+ * SYNOPSIS:      Read one field of a cross-reference stream entry.
+ *
+ * PARAMETERS:    *streamObj            Ptr to the decoded stream object.
+ *                width                 Field width in bytes (/W).
+ *                defaultVal            Value for width 0.
+ *
+ * RETURNS:       long                  Field value (big-endian).
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static long XRefStreamReadField(Obj *streamObj, long width, long defaultVal)
+{
+    long val;
+    long i;
+    int c;
+
+    if (width <= 0)
+    {
+        return defaultVal;
+    }
+    val = 0;
+    for (i = 0; i < width; ++i)
+    {
+        c = ObjStreamGetChar(streamObj);
+        if (c == EOF)
+        {
+            c = 0;
+        }
+        val = (val << 8) | (c & 0xff);
+    }
+    return val;
 }
 
 /********************************************************************
@@ -844,6 +854,8 @@ static GBool XRefReadXRefStream(XRef *xref, Stream *fs, long *pos, GBool isFirst
     EC_WARNING(-1);
     return gFalse;
 }
+
+#pragma code_seg("XRefOpen")
 
 /********************************************************************
  *                      XRefReadTrailer
@@ -1403,6 +1415,9 @@ GBool XRefCheckEncrypted(XRef *xref)
     ObjFree(&obj);
     return encrypted;
 }
+
+/* Object fetch: called while the pages are drawn */
+#pragma code_seg()
 
 /********************************************************************
  *                      ObjStreamGetCharCounted
