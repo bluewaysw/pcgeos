@@ -119,6 +119,87 @@ Pending work is finished first, so a later commit cannot recreate the removed
 category from an old snapshot. Older kernels do not support the @deleted marker.
 For the API rules, see [InitFileDeleteEntry](../Routines/rrouth_l.md#initfiledeleteentry).
 
+### 9.1.2 Lists in Layered INI Files
+
+A list key holds several entries in a blob, one entry per line:
+
+    [fileManager]
+    filenameTokens = {
+    *.TXT = "TeEd",0,"TeEd",0
+    *.HLP = "FILE",0,"TeEd",0
+    }
+
+In a layered setup, each list key has one *visible list*:
+
+1. the factory entries of all lower INI files, from the highest to the lowest
+   file, up to the first file that holds the deletion marker for the key,
+2. minus the entries in the key.disabled entry of the primary file,
+3. plus the local entries of the primary file.
+
+Exact duplicates appear once. Entries are compared as token streams, so
+spacing differences do not matter. The visible order is factory entries
+first, then local entries.
+
+The entries in key.disabled are exact copies of factory entries. Deleting a
+factory entry adds it there; writing it again removes it. Later factory
+updates still apply: a new factory entry appears, and a factory entry that an
+update removes disappears, unless the primary file holds a local copy.
+
+An explicitly empty list is different from a missing list. If every factory
+entry is in key.disabled and there is no local entry, the list is present and
+has no entries. Without factory entries, an empty list is stored as an empty
+value (`key = {}` in SBCS files). A whole-key marker (`key = @deleted`) makes
+the list missing; the application then uses its own default.
+
+To return a list to its factory state by hand, remove the primary list key and
+the primary key.disabled entry.
+
+#### Kinds of list keys
+
+Not every key that holds several values is a mergeable list. Code and
+documentation use these classes:
+
+| Class | Meaning | Examples |
+|---|---|---|
+| Collection | Entries are independent; the visible list is merged as above. | `[ui] execOnStartup`, `[link] drives`, `[accpnt] contents`, `[socket] LoadOnMsg`, `[printer] printers` |
+| Ordered collection | Merged, but the first matching entry wins, so order matters. Local entries cannot yet be placed before factory entries. | `[fileManager] filenameTokens`, `dosAssociations`, `dosParameters` |
+| Value set | Several values form one setting and replace each other as a whole. Never merged; the first file with the key wins. | `handshake`, `stopRemote`, `stopLocal` in port categories |
+
+#### Rules for applications
+
+Read a collection with InitFileEnumStringSection, InitFileReadStringSection
+or InitFileReadStringSectionList. Change it with InitFileWriteStringSection,
+InitFileDeleteStringSectionByValue, InitFileReplaceStringSectionList or
+InitFileResetStringSection.
+
+Do not read a collection with InitFileReadString: it returns the raw text of
+the first file that has the key. If the primary file has local entries, that
+text lacks the factory entries; if it has none, the text still contains
+factory entries the user disabled.
+
+Do not write a collection with InitFileWriteString: merged readers treat the
+text as local additions, not as a replacement, so deselected factory entries
+stay visible, and plain readers stop seeing factory updates. EC kernels report
+the warning INIT_FILE_PLAIN_WRITE_TO_LAYERED_LIST for such writes.
+
+IFRF_FIRST_ONLY gives the raw primary-file view of a list. Do not pass an
+index from that view to InitFileDeleteStringSection, which indexes the visible
+list. IFRF_READ_ALL has no effect on list routines: the visible list already
+includes all lower files.
+
+Older kernels merged only the first lower file that held the key, unless the
+caller passed IFRF_READ_ALL. Kernels without INI_STRING_SECTION_TOMBSTONES, and
+systems with a single INI file, have no factory entries; their visible list is
+the primary list.
+
+#### Recovering factory access points
+
+Between kernels with list tombstones (split setup version 2) and the
+AccPnt change that reads the access point list merged, creating an access
+point could move the factory access points into
+`[accpnt] contents.disabled`. To restore them, close GEOS and remove the
+`contents.disabled` entry from the `[accpnt]` category of the primary INI file.
+
 ## 9.2 Categories in the INI File
 
 Code Display 9-1 shows a short list, without description, of all the categories 

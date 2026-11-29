@@ -944,6 +944,25 @@ Nothing.
 **Library:** initfile.def
 
 ----------
+### InitFileDeleteStringSectionByValue
+Deletes the entries of a list key that match the passed entry, without an
+index. Entries match as token streams. A factory entry is recorded in
+key.disabled; a local entry is removed from the primary file.
+
+**Pass:**  
+ds:si - Category (null-terminated ASCII string).  
+cx:dx - Key (null-terminated ASCII string).  
+es:di - Entry (null-terminated string, no CR or LF).
+
+**Returns:**  
+CF - Clear if at least one entry was deleted, set if none matched.
+
+**Destroyed:**  
+Nothing.
+
+**Library:** initfile.def
+
+----------
 ### InitFileEnumStringSection
 Calls the passed function on each matching string section within the 
 GEOS.INI file.
@@ -1140,6 +1159,66 @@ cx - Number of bytes retrieved (excluding null-terminator).
 bx - (If IFRF_SIZE = 0 was passed in  - ) Memory handle to block 
 containing entry; otherwise not defined.  
 es:di - (If IFRF_SIZE was non-zero) Buffer filled.
+
+**Destroyed:**  
+Nothing.
+
+**Library:** initfile.def
+
+----------
+### InitFileReadStringSectionList
+Returns the visible list of a list key (factory entries of all lower INI
+files, minus key.disabled, plus local entries) as one string, entries
+separated by CR/LF. Use it instead of InitFileReadString for list keys.
+
+**Pass:**  
+ds:si - Category (null-terminated ASCII string).  
+cx:dx - Key (null-terminated ASCII string).  
+bp - **InitFileReadFlags**. If IFRF_SIZE is zero, a block is allocated;
+otherwise es:di is a buffer of IFRF_SIZE bytes.
+
+**Returns:**  
+CF - Clear if the key exists (an explicitly empty list returns cx = 0);
+set if it is missing or the buffer is too small.  
+cx - Number of characters, without the null terminator.  
+bx - Block handle (if IFRF_SIZE is zero).
+
+**Destroyed:**  
+bx if IFRF_SIZE is not zero.
+
+**Library:** initfile.def
+
+----------
+### InitFileReplaceStringSectionList
+Makes the visible list of a list key equal to the passed entries. Passed
+factory entries stay factory entries, other factory entries are recorded in
+key.disabled, and new entries are stored locally. An empty string stores an
+explicitly empty list.
+
+**Pass:**  
+ds:si - Category (null-terminated ASCII string).  
+cx:dx - Key (null-terminated ASCII string).  
+es:di - List (null-terminated string, entries separated by CR and/or LF).
+
+**Returns:**  
+CF - Set if memory could not be allocated.
+
+**Destroyed:**  
+Nothing.
+
+**Library:** initfile.def
+
+----------
+### InitFileResetStringSection
+Returns a list key to its factory state: removes the local list, any
+whole-key marker and key.disabled from the primary INI file.
+
+**Pass:**  
+ds:si - Category (null-terminated ASCII string).  
+cx:dx - Key (null-terminated ASCII string).
+
+**Returns:**  
+Nothing.
 
 **Destroyed:**  
 Nothing.
