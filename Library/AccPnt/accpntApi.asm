@@ -138,6 +138,12 @@ noZ:
 		call	FindContentsEntry
 		jnc	nextValue
 	;
+	; A deleted factory access point keeps its category in the lower
+	; INI file. Do not reuse its ID.
+	;
+		call	CheckEntryCategoryUsed		; carry if in use
+		jc	nextValue
+	;
 	; this is the value we want to use
 	;
 valueOK::
