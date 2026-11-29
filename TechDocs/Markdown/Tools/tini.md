@@ -126,130 +126,106 @@ A list key holds several entries in a blob, one entry per line:
     [fileManager]
     filenameTokens = {
     *.TXT = "TeEd",0,"TeEd",0
-    *.HLP = "FILE",0,"TeEd",0
+    *.* = "FILE",0,"TeEd",0
     }
 
-In a layered setup, each list key has one *visible list*:
+By default a list behaves like any other key: the first INI file that has it
+wins, and a local list replaces the lower list completely. `IFRF_READ_ALL`
+chains the lists of all files, local entries first. Entry *n* stays entry *n*
+as long as that file does not change.
+
+#### Merged lists
+
+A list can be marked for merging with a scalar key next to it:
+
+    filenameTokens.list = local-first
+    execOnStartup.list = merged
+
+`key.list` follows the rules for single values: the first INI file that has it
+decides, so a factory INI file declares its lists and the primary file can
+override the class. Values (any case):
+
+| Value | Visible list |
+|---|---|
+| `merged` | factory entries of all lower INI files, then local entries |
+| `local-first` | local entries, then factory entries |
+| anything else, or no `key.list` | not merged (as above) |
+
+For a merged list, the visible list consists of:
 
 1. the factory entries of all lower INI files, from the highest to the lowest
    file, up to the first file that holds the deletion marker for the key,
-2. minus the entries in the key.disabled entry of the primary file,
+2. minus the entries in the `key.disabled` entry of the primary file,
 3. plus the local entries of the primary file.
 
-Exact duplicates appear once. Entries are compared as token streams, so
-spacing differences do not matter. The visible order is factory entries
-first, then local entries, unless the list is ordered local-first (see
-below).
+Entries are compared as token streams, so spacing differences do not matter;
+equivalent entries appear once. The `key.disabled` entries are copies of
+factory entries. Later factory updates still apply: a new factory entry
+appears, and a factory entry that an update removes disappears. If an update
+changes the text of an entry the user disabled, the new text is a new entry.
 
-The entries in key.disabled are exact copies of factory entries. Deleting a
-factory entry adds it there; writing it again removes it. Later factory
-updates still apply: a new factory entry appears, and a factory entry that an
-update removes disappears, unless the primary file holds a local copy.
+Positions in a merged list are not stable: disabling a factory entry or a
+factory update moves the entries behind it. Do not store list positions; refer
+to entries by their text. Lists whose entries belong to the entries of another
+list by position (for example `[system] availableSystemLanguages` and
+`languageDescriptions`) must stay unmarked.
 
-An explicitly empty list is different from a missing list. If every factory
-entry is in key.disabled and there is no local entry, the list is present and
-has no entries. Without factory entries, an empty list is stored as an empty
-value (`key = {}` in SBCS files). A whole-key marker (`key = @deleted`) makes
-the list missing; the application then uses its own default.
+#### The INI routines on merged lists
 
-To return a list to its factory state by hand, remove the primary list key and
-the primary key.disabled entry.
+Applications use the normal routines. For a merged list the kernel applies
+the list rules:
 
-#### Kinds of list keys
+| Routine | Merged list |
+|---|---|
+| InitFileReadString | the visible list, one entry per line |
+| InitFileEnumStringSection, InitFileReadStringSection | the visible list |
+| InitFileWriteString | the string is the new list: factory entries in it stay factory entries, the other factory entries go into `key.disabled`, the remaining entries are stored locally. An empty string stores an explicitly empty list. |
+| InitFileWriteStringSection | appends a local entry; a factory entry is re-enabled instead |
+| InitFileDeleteStringSection | deletes the entry at that position of the visible list and every equivalent entry |
+| InitFileDeleteEntry | returns the list to its factory state: removes the local list and `key.disabled` |
 
-Not every key that holds several values is a mergeable list. Code and
-documentation use these classes:
+An explicitly empty list reads as present with no entries. A whole-key marker
+(`key = @deleted`) makes the key read as missing.
 
-| Class | Meaning | Examples |
-|---|---|---|
-| Collection | Entries are independent; the visible list is merged as above. | `[ui] execOnStartup`, `[link] drives`, `[accpnt] contents`, `[socket] LoadOnMsg`, `[printer] printers` |
-| Ordered collection | Merged, but the first matching entry wins, so order matters. Declared local-first with `key.order = local`. | `[fileManager] filenameTokens`, `dosAssociations`, `dosParameters` |
-| Value set | Several values form one setting and replace each other as a whole. Never merged; the first file with the key wins. | `handshake`, `stopRemote`, `stopLocal` in port categories |
+`IFRF_FIRST_ONLY` reads the raw primary list. Do not pass an index from that
+view to InitFileDeleteStringSection.
 
-#### Local entries first
+For unmarked lists, InitFileWriteStringSection copies the list of the first INI
+file that has the key into the primary file before it appends, so an appended
+entry never hides the lower list.
 
-In an ordered collection a local entry must be able to override a factory
-entry. The factory `filenameTokens` list, for example, ends with the
-catch-all `*.*`; a local mapping behind it would never match. Such a list is
-declared local-first with a scalar key next to it:
+#### Marked lists in the factory INI files
 
-    [fileManager]
-    filenameTokens = {
-    *.TXT = "TeEd",0,"TeEd",0
-    *.* = "FILE",0,"TeEd",0
-    }
-    filenameTokens.order = local
+| Class | Keys |
+|---|---|
+| local-first | `[fileManager] filenameTokens` |
+| merged | `[ui] execOnStartup`, `execOnStartupBackground`; `[system] font`; `[system] fs` (GFS layout); `[socket] LoadOnMsg`, `domains`; `[fileManager] openWith`; `[HTMLView] mimeDrivers`, `urlDrivers`; `[mimeDoc] fileTypes`; `[extURL] apps`; `[preflvl] resetAppCategories`; `[accpnt] contents`; `[PCtrl] FS` |
 
-`key.order` follows the rules for single values: the first INI file that has
-the key decides. A factory INI file can declare the order of its lists, and
-the primary file can override it (`key.order = factory`, or any other value,
-restores factory-first). The value is not case-sensitive.
+In the GFS layout, GFS.INI (written by gsetup) lists MegaFile in `[system] fs`,
+and NET.INI lists the BASEBOX host file system driver and marks `fs.list =
+merged`; the merged list loads MegaFile first.
 
-In a local-first list, the local entries come first, in the order in which
-they are stored, then the factory entries that are not disabled. Every list
-routine uses this order, so section numbers from an enumeration still match
-InitFileDeleteStringSection. Resetting a list to its factory state also
-removes a local `key.order`.
+Not marked on purpose: value sets such as `handshake`, `stopRemote` and
+`stopLocal`; parallel lists such as the language lists and the fax dialing
+codes.
 
-#### Rules for applications
-
-Read a collection with InitFileEnumStringSection, InitFileReadStringSection
-or InitFileReadStringSectionList. Change it with InitFileWriteStringSection,
-InitFileDeleteStringSectionByValue, InitFileReplaceStringSectionList or
-InitFileResetStringSection.
-
-Do not read a collection with InitFileReadString: it returns the raw text of
-the first file that has the key. If the primary file has local entries, that
-text lacks the factory entries; if it has none, the text still contains
-factory entries the user disabled.
-
-Do not write a collection with InitFileWriteString: merged readers treat the
-text as local additions, not as a replacement, so deselected factory entries
-stay visible, and plain readers stop seeing factory updates. EC kernels report
-the warning INIT_FILE_PLAIN_WRITE_TO_LAYERED_LIST for such writes.
-
-IFRF_FIRST_ONLY gives the raw primary-file view of a list. Do not pass an
-index from that view to InitFileDeleteStringSection, which indexes the visible
-list. IFRF_READ_ALL has no effect on list routines: the visible list already
-includes all lower files.
-
-Applications built for an older platform (for example `platform geos20` in
-the .gp file) cannot import the new list routines. They read a list with
-InitFileEnumStringSection and replace it with InitFileDeleteEntry followed
-by InitFileWriteStringSection for each entry. Layered kernels treat this pair
-as a list replacement; older kernels store the list as before.
-
-Preferences item groups that edit a list (non-exclusive groups with
-`useItemStrings` or `useItemMonikers`) set `mergedList` in `initFileFlags`.
-They then load the visible list and save with
-InitFileReplaceStringSectionList. Set it only for keys whose readers use the
-list routines: after a list save, the primary file holds only the local
-entries, which a reader of the raw text would take for the whole list. Item
-groups for value sets keep the plain behavior.
-
-Some keys are parallel lists: entry *n* of one list belongs to entry *n* of
-another, as with `[system] availableSystemLanguages` and
-`languageDescriptions`. Change such lists only together, in the same INI file;
-disabling or adding an entry in one list shifts the pairing.
-
-Older kernels merged only the first lower file that held the key, unless the
-caller passed IFRF_READ_ALL. Kernels without INI_STRING_SECTION_TOMBSTONES, and
-systems with a single INI file, have no factory entries; their visible list is
-the primary list.
-
-The kernel reads the driver lists `[system] fs`, `font` and `memory` as
-visible lists. In the GFS layout, GFS.INI (written by gsetup) lists MegaFile, and NET.INI
-lists the BASEBOX host file system driver; the merged list loads MegaFile
-first. The Spooler counts installed printers from the visible
-`[printer] printers` list; the `count` keys are kept for the local-only query.
+`[printer] printers` can be marked: the Spooler stores the default printer by
+name (`[printer] defaultPrinterName`) and looks up its position in the current
+list. `defaultPrinter` still holds the number for older Spooler versions; INI
+files that only have the number get the name on the next change.
 
 #### Recovering factory access points
 
-Between kernels with list tombstones (split setup version 2) and the
-AccPnt change that reads the access point list merged, creating an access
-point could move the factory access points into
-`[accpnt] contents.disabled`. To restore them, close GEOS and remove the
-`contents.disabled` entry from the `[accpnt]` category of the primary INI file.
+With split setup version 2 kernels and AccPnt versions before the merged
+access point list, creating an access point could move the factory access
+points into `[accpnt] contents.disabled`. To restore them, close GEOS and
+remove that entry from the primary INI file.
+
+#### Older kernels
+
+Kernels without the marker merge every list read with InitFileEnumStringSection
+or InitFileReadStringSection (split setup version 2), or no list at all
+(earlier kernels). They ignore `key.list`.
 
 ## 9.2 Categories in the INI File
 

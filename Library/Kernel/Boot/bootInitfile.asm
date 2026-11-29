@@ -316,7 +316,7 @@ LoadFontDriver	proc	near
 	mov	dx, offset cs:[fontDrvString]
 	mov	bp, offset InitFontDriver	;bp <- callback routine
 
-	call	GetSystemList
+	call	GetSystemString
 	jc	useDefault
 
 	mov	di, SP_FONT_DRIVERS
@@ -650,7 +650,7 @@ LoadMemoryDriver	proc	near
 	jc	loadDiskDriver
 
 	mov	dx, offset cs:[memDrvString]
-	call	GetSystemList			;present?, ds:si <- str
+	call	GetSystemString			;present?, ds:si <- str
 	jnc	load				;check for presence ourselves
 
 	call	LoadEMS				;load EMS if present
@@ -988,60 +988,6 @@ GetSystemString	proc	near
 	mov	si, offset cs:[systemCategoryString]
 	GOTO	GetString
 GetSystemString	endp
-
-
-COMMENT @-----------------------------------------------------------------------
-
-FUNCTION:	GetSystemList
-
-DESCRIPTION:	Locate and return the visible list of the given key under
-		the system category: the factory entries of the lower INI
-		files plus the local entries of the primary file. Used for
-		the driver lists (fs, font, memory), which Preferences
-		changes as lists.
-
-CALLED BY:	INTERNAL (LoadFontDriver, LoadMemoryDrivers, FSDInit)
-
-PASS:		dx - offset to key ASCIIZ string
-
-RETURN:		carry clear if successful
-			ds:si - pointer to retrieved string, entries
-				separated by CR/LF
-		else carry set
-			category/key not located
-
-DESTROYED:	nothing
-
-REVISION HISTORY:
-	Name	Date		Description
-	----	----		-----------
-	Claude	11/29/26	Initial version
-
--------------------------------------------------------------------------------@
-
-GetSystemList	proc	near
-	uses	ax, bx, cx, bp, di, es
-	.enter
-
-	mov	si, offset cs:[systemCategoryString]
-	LoadVarSeg	es, ax
-	mov	es:[bootInitFileBufHan], 0
-
-	mov	cx, cs
-	mov	ds, cx
-
-	clr	bp			;get routine to return buffer
-	call	InitFileReadStringSectionList	;bx - handle to buffer
-	jc	exit
-
-	mov	es:[bootInitFileBufHan], bx
-	call	MemLock
-	mov	ds, ax
-	clr	si
-exit:
-	.leave
-	ret
-GetSystemList	endp
 
 
 COMMENT @-----------------------------------------------------------------------

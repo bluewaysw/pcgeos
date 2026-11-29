@@ -59,11 +59,7 @@ StringListSaveOptions	proc far
 	mov	bx, bp
 
 locals	local	PrefItemGroupStringVars
-listFlags local	PrefInitFileFlags
 	.enter 
-
-	mov	al, ds:[di].PIGI_initFileFlags
-	mov	listFlags, al
 
 DBCS <	test	ds:[di].PIGI_initFileFlags, mask PIFF_NUMERIC_MONIKERS	>
 DBCS <	jnz	numericMonikers						>
@@ -90,14 +86,8 @@ DBCS <	mov	{wchar} locals.PIGSV_buffer, 0				>
 	lea	dx, ss:[bx].GOP_key
 	lea	si, ss:[bx].GOP_category
 	lea	di, locals.PIGSV_buffer
-	test	listFlags, mask PIFF_MERGED_LIST
 	mov	bp, size PIGSV_buffer
-	jz	appendPlainRead
-	call	InitFileReadStringSectionList
-	jmp	appendReadDone
-appendPlainRead:
 	call	InitFileReadString
-appendReadDone:
 
 EC <	cmp	cx, PREF_ITEM_GROUP_STRING_BUFFER_SIZE	>
 EC <	ERROR_AE OVERRAN_STRING_ITEM_BUFFER		>
@@ -136,17 +126,7 @@ callIt:
 	lea	si, ss:[bx].GOP_category
 	lea	dx, ss:[bx].GOP_key
 	lea	di, locals.PIGSV_buffer
-	;
-	; A merged list is replaced as a list: kept factory entries stay
-	; factory entries, deselected ones are recorded as disabled.
-	;
-	test	listFlags, mask PIFF_MERGED_LIST
-	jz	plainWrite
-	call	InitFileReplaceStringSectionList
-	jmp	writeDone
-plainWrite:
 	call	InitFileWriteString
-writeDone:
 
 DBCS <done:								>
 	.leave
@@ -292,12 +272,8 @@ if DBCS_PCGEOS
 	jnz	numericMonikers
 endif
 
-	; Read the init file string into the buffer. A merged list is read
-	; as its visible list (factory and local entries).
+	; Read the init file string into the buffer
 
-	mov	di, ds:[si]
-	add	di, ds:[di].Pref_offset
-	mov	al, ds:[di].PIGI_initFileFlags
 	push	bx, bp, ds, si			; item group
 	mov	cx, ss
 	mov	es, cx
@@ -306,13 +282,7 @@ endif
 	lea	dx, ds:[bx].GOP_key
 	lea	di, locals.PIGSV_buffer
 	mov	bp, PREF_ITEM_GROUP_STRING_BUFFER_SIZE
-	test	al, mask PIFF_MERGED_LIST
-	jz	loadPlainRead
-	call	InitFileReadStringSectionList
-	jmp	loadReadDone
-loadPlainRead:
 	call	InitFileReadString
-loadReadDone:
 	pop	bx, bp, ds, si			; item group
 	jc	checkQuery
 

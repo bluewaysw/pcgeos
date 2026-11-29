@@ -14,11 +14,12 @@ writes GEOS.INI.
 
 Other file system drivers, such as the BASEBOX host file system driver, are
 declared in `[system] fs` of NET.INI, which the build generates together with
-the driver files. The kernel reads `fs` as a list merged over all INI files:
+the driver files. NET.INI marks the key with `fs.list = merged`, so the kernel
+reads `fs` as a list merged over all INI files:
 GFS.INI entries first (MegaFile), then NET.INI entries (HostFS), then drivers
 added in GEOS.INI. Drivers removed in Preferences are recorded as
 `fs.disabled` in GEOS.INI; because the names come from the INI files, not
 from the installation, such a removal stays valid when gsetup runs again.
 
-Kernels without the layered list contract take `fs` from the first INI file
-that has it, which is GFS.INI: they load MegaFile only.
+Kernels that ignore `key.list` and do not merge lists take `fs` from the first
+INI file that has it, which is GFS.INI: they load MegaFile only.

@@ -815,8 +815,11 @@ rewrite snapshots directly from lower files, below the primary marker.
 Whole-key marker support does not depend on INI_STRING_SECTION_TOMBSTONES.
 
 To restore a lower value for a scalar key by hand, remove its primary entry.
-For a full factory-list reset, also remove the local list and its key.disabled
-entry. InitFileDeleteEntry does not request a factory reset. Existing callers
+For a key marked as a merged list (`key.list`), **InitFileDeleteEntry()** is
+the factory reset: it removes the local list, a whole-key marker and
+`key.disabled`, and writes no marker. To store an explicitly empty list, write
+an empty string with **InitFileWriteString()**. For unmarked keys,
+InitFileDeleteEntry does not request a factory reset. Existing callers
 keep using this API. For example, video recovery deletes keys to request
 autodetection, and mouse preferences delete a port key that no longer applies.
 OpenWith and ConfigUI delete keys before list writes. PreflvlResetAppFeatures
@@ -861,53 +864,20 @@ be edited.
 
 stringNum - The zero-based string section number.
 
-When the kernel is built with `INI_STRING_SECTION_TOMBSTONES` and a lower INI
-file is present, string sections are read as a merged list from the layered INI
-files. If a section entry that originated in a lower-priority INI file is
+For a key marked as a merged list (`key.list = merged` or `local-first`, see
+[Lists in Layered INI Files](../Tools/tini.md#912-lists-in-layered-ini-files)), when the kernel is built with `INI_STRING_SECTION_TOMBSTONES` and a
+lower INI file is present, string sections are read as a merged list from the
+layered INI files. *stringNum* indexes that list, and deleting it also removes
+every equivalent entry (same tokens), so no copy reappears. If a section entry that originated in a lower-priority INI file is
 deleted, the kernel stores the exact original factory entry in a sidecar string
 section named `key.disabled` in the same category. Kernels built with
-`INI_STRING_SECTION_TOMBSTONES=FALSE`, and runtimes with only one INI file, use
-the legacy local-only string-section delete behavior.
+`INI_STRING_SECTION_TOMBSTONES=FALSE`, runtimes with only one INI file, and
+unmarked keys use the legacy behavior: the list of the first INI file that has
+the key is copied into the primary file without the deleted section.
 
 Item deletion finishes any pending list rewrite before resolving stringNum.
 The index therefore refers to the current visible list. A later commit cannot
 replace the new deletion with an older snapshot.
-
-The visible list includes the factory entries of all lower INI files. Take
-stringNum from **InitFileEnumStringSection()** or
-**InitFileReadStringSectionBlock()** without `IFRF_FIRST_ONLY`; an index from a
-primary-only read can name a different entry. To delete an entry by its text,
-use **InitFileDeleteStringSectionByValue()**, which needs no index.
-
-**Include:** initfile.h
-
-----------
-### InitFileDeleteStringSectionByValue()
-    Boolean InitFileDeleteStringSectionByValue(
-            const char *        category,
-            const char *        key,
-            const char *        entry);
-
-This routine deletes the entries of a list key that match *entry*. Entries
-match as they do in the list merge: as token streams, so spacing differences
-do not matter. A matching factory entry is recorded in `key.disabled`; a
-matching local entry is removed from the primary file. If an older INI file
-holds a local copy of a factory entry, the copy is removed as well. The
-routine holds the INI lock for the whole operation.
-
-Pass the following:
-
-*category* - A pointer to the null-terminated category string.
-
-*key* - A pointer to the null-terminated key string.
-
-*entry* - A pointer to the null-terminated entry. It may not contain carriage
-returns or line feeds.
-
-The routine returns *true* if no entry matched, *false* if at least one entry
-was deleted.
-
-See [Lists in Layered INI Files](../Tools/tini.md#912-lists-in-layered-ini-files).
 
 **Include:** initfile.h
 
@@ -948,18 +918,16 @@ described below.
 This routine returns a Boolean value. It returns *true* if the callback routine
 halted the enumeration by returning *true*; otherwise, it returns *false*.
 
-For string-section keys, enumeration uses the layered INI merge only when
+For string-section keys marked as merged lists (`key.list = merged` or
+`local-first`), enumeration uses the layered INI merge when
 `INI_STRING_SECTION_TOMBSTONES` is enabled and a lower INI file is present.
-Entries from all lower INI files, up to a file that holds the deletion marker
-for the key, are combined with local entries, exact duplicates are removed,
-and entries listed in the primary file sidecar key `key.disabled` are
-suppressed. If the scalar key `key.order` has the value `local`, the local
-entries come before the factory entries; see
-[Lists in Layered INI Files](../Tools/tini.md#912-lists-in-layered-ini-files).
-`IFRF_READ_ALL` has no further effect. Passing `IFRF_FIRST_ONLY`
-returns the raw primary-file list; do not pass section numbers from that view
-to **InitFileDeleteStringSection()**. Disabled kernels and single-file
-runtimes use the legacy read behavior.
+Entries from all lower INI files are combined with local entries, equivalent
+entries appear once, and entries listed in the primary file sidecar key
+`key.disabled` are suppressed; `local-first` puts the local entries first.
+`IFRF_READ_ALL` has no further effect. Unmarked keys, disabled kernels and
+single-file runtimes use the legacy behavior: the list of the first INI file
+that has the key, or all files chained with `IFRF_READ_ALL`. Passing
+`IFRF_FIRST_ONLY` reads the primary file only. See [Lists in Layered INI Files](../Tools/tini.md#912-lists-in-layered-ini-files).
 
 **Callback Routine:**
 
@@ -1166,6 +1134,11 @@ the string (in bytes) actually read from the file.
 The function's return value will be *true* if an error occurs or if the entry could 
 not be found; it will be *false* otherwise.
 
+For a key marked as a merged list (`key.list = merged` or `local-first`) and
+without `IFRF_FIRST_ONLY`, the string is the visible list of the layered INI
+files, entries separated by carriage return and line feed. Other keys return
+the raw text of the first INI file that has them. See [Lists in Layered INI Files](../Tools/tini.md#912-lists-in-layered-ini-files).
+
 **Include:** initfile.h
 
 ----------
@@ -1207,6 +1180,11 @@ the string (in bytes) actually read from the file.
 The function's return value will be *true* if an error occurs or if the entry could 
 not be found; it will be *false* otherwise.
 
+For a key marked as a merged list (`key.list = merged` or `local-first`) and
+without `IFRF_FIRST_ONLY`, the string is the visible list of the layered INI
+files, entries separated by carriage return and line feed. Other keys return
+the raw text of the first INI file that has them. See [Lists in Layered INI Files](../Tools/tini.md#912-lists-in-layered-ini-files).
+
 **Include:** initfile.h
 
 ----------
@@ -1221,12 +1199,9 @@ not be found; it will be *false* otherwise.
 
 This routine reads a string section from the specified entry in the GEOS.INI
 file, allocates a new block on the global heap, and copies the read string
-section into the new block. If the kernel is built with
-`INI_STRING_SECTION_TOMBSTONES` and a lower INI file is present, layered INI
-entries are merged so that factory entries from lower-priority INI files remain
-visible after local customization. Local entries are included, exact duplicates
-are removed, and factory entries listed in the sidecar key `key.disabled` are
-suppressed.
+section into the new block. For a key marked as a merged list (`key.list`),
+the section is taken from the merged list described for
+**InitFileEnumStringSection()**.
 
 This routine is used for reading data written with **InitFileWriteString()** or 
 **InitFileWriteStringSection()**. Pass it the following parameters:
@@ -1267,12 +1242,8 @@ not be found; it will be *false* otherwise.
             word *              dataSize);
 
 This routine reads a string section from the specified entry in the GEOS.INI
-file, copying it into a passed, locked buffer. If the kernel is built with
-`INI_STRING_SECTION_TOMBSTONES` and a lower INI file is present, layered INI
-entries are merged so that factory entries from lower-priority INI files remain
-visible after local customization. Local entries are included, exact duplicates
-are removed, and factory entries listed in the sidecar key `key.disabled` are
-suppressed.
+file, copying it into a passed, locked buffer. For a key marked as a merged list (`key.list`), the section is taken from the
+merged list described for **InitFileEnumStringSection()**.
 
 This routine is used for reading data written with 
 **InitFileWriteStringSection()**. Pass it the following parameters:
@@ -1301,84 +1272,6 @@ the string section (in bytes) actually read from the file.
 
 The function's return value will be *true* if an error occurs or if the entry could 
 not be found; it will be *false* otherwise.
-
-**Include:** initfile.h
-
-----------
-### InitFileReadStringSectionListBlock()
-    Boolean InitFileReadStringSectionListBlock(
-            const char *        category,
-            const char *        key,
-            MemHandle *         block,
-            InitFileReadFlags   flags,
-            word *              dataSize);
-
-This routine returns the visible list of a list key as one string in a newly
-allocated block, entries separated by carriage return and line feed. The
-visible list is the one **InitFileEnumStringSection()** walks. Use this
-routine, not **InitFileReadStringBlock()**, when code parses a list key
-itself: **InitFileReadStringBlock()** returns the raw text of the first INI
-file that has the key.
-
-*flags* selects the character conversion; the size field must be zero.
-*dataSize* receives the number of characters, without the null terminator.
-
-The routine returns *true* if the key is missing. An explicitly empty list
-returns *false* with \**dataSize* zero.
-
-**Include:** initfile.h
-
-----------
-### InitFileReadStringSectionListBuffer()
-    Boolean InitFileReadStringSectionListBuffer(
-            const char *        category,
-            const char *        key,
-            char *              buffer,
-            InitFileReadFlags   flags,
-            word *              dataSize);
-
-This routine is like **InitFileReadStringSectionListBlock()**, but fills the
-passed buffer. The size field of *flags* holds the buffer size in bytes. The
-routine returns *true* if the key is missing or the list and its null
-terminator do not fit.
-
-**Include:** initfile.h
-
-----------
-### InitFileReplaceStringSectionList()
-    Boolean InitFileReplaceStringSectionList(
-            const char *        category,
-            const char *        key,
-            const char *        list);
-
-This routine makes the visible list of a list key equal to *list*, whose
-entries are separated by carriage returns and/or line feeds. Factory entries
-that are passed stay factory entries, so later factory changes to them still
-apply. Factory entries that are not passed are recorded in `key.disabled`.
-Other entries are stored locally. The routine holds the INI lock, so other
-threads never see a partial list.
-
-An empty string stores an explicitly empty list: the key reads as present
-with no entries. **InitFileDeleteEntry()**, in contrast, makes the key read as
-missing. The visible order stays factory entries first, then local entries,
-unless `key.order = local` puts the local entries first; within the local
-entries, the passed order is kept.
-
-The routine returns *true* if memory could not be allocated.
-
-**Include:** initfile.h
-
-----------
-### InitFileResetStringSection()
-    void    InitFileResetStringSection(
-            const char *        category,
-            const char *        key);
-
-This routine returns a list key to its factory state. It removes the local
-list, any whole-key marker, `key.disabled` and `key.order` from the primary
-file. The key
-then shows the factory list of the lower INI files, including later factory
-updates. With no lower INI file, the key is missing afterwards.
 
 **Include:** initfile.h
 
@@ -1517,11 +1410,11 @@ automatically have a backslash inserted before them.
 To read a string written with this routine, use **InitFileReadStringBlock()** 
 or **InitFileReadStringBuffer()**.
 
-Do not use this routine to change a list key that also has entries in a lower
-INI file. Merged readers treat the written text as local additions, not as a
-replacement. Use **InitFileReplaceStringSectionList()** instead. EC kernels
-report the warning `INIT_FILE_PLAIN_WRITE_TO_LAYERED_LIST` when a multi-line
-string is written to such a key.
+For a key marked as a merged list (`key.list`), the string is the new list,
+one entry per line: factory entries it contains stay factory entries, the
+other factory entries are recorded in `key.disabled`, and the remaining
+entries are stored locally. An empty string stores an explicitly empty list.
+See [Lists in Layered INI Files](../Tools/tini.md#912-lists-in-layered-ini-files).
 
 **Include:** initfile.h
 
@@ -1550,14 +1443,16 @@ Once written, the segment may be read with
 **InitFileReadStringSectionBlock()** or
 **InitfileReadStringSectionBuffer()**.
 
-When `INI_STRING_SECTION_TOMBSTONES` is enabled and a lower INI file is present,
+For a key marked as a merged list (`key.list`), when
+`INI_STRING_SECTION_TOMBSTONES` is enabled and a lower INI file is present,
 a string section being rewritten after deleting the local key causes the kernel
 to temporarily list the current factory entries in `key.disabled` and remove
 each entry again when it is written back with only lexical formatting changes.
 The sidecar stores exact factory string-section entries. This preserves user
 deletions and modifications while still allowing new lower-priority INI entries
-to appear later. Disabled kernels and single-file runtimes append string
-sections with the legacy local-only behavior.
+to appear later. Unmarked keys, disabled kernels and single-file runtimes
+append to the list of the first INI file that has the key: if only a lower file
+has it, that list is copied into the primary file first.
 
 After each list write, key.disabled contains the current exclusions. This also
 applies when a factory-item match skips the local write. Reads see the current

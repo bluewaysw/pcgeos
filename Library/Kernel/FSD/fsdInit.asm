@@ -461,7 +461,7 @@ loadIniDrivers:
 	; 
 		mov	dx, offset fsDrvString
 		clr	bp
-		call	GetSystemList
+		call	GetSystemString
 		jc	checkSecondaries	; => key non-existent
 		
 		mov	di, SP_FILE_SYSTEM_DRIVERS

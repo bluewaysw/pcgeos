@@ -495,6 +495,34 @@ REVISION HISTORY:
 ------------------------------------------------------------------------------@
 
 InitFileReadString	proc	far
+if INI_STRING_SECTION_TOMBSTONES
+	;
+	; A key marked as a list (key.list = merged or local-first) returns
+	; its visible list: factory entries of the lower INI files, minus
+	; key.disabled, plus local entries. Unmarked keys return the raw text
+	; of the first INI file that has them, as before.
+	;
+	test	bp, mask IFRF_FIRST_ONLY
+	jnz	raw
+	call	InitFileIsMergedList
+	jnc	raw
+	GOTO	InitFileReadStringSectionList
+raw:
+endif
+	GOTO	InitFileReadStringRaw
+InitFileReadString	endp
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileReadStringRaw
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	InitFileReadString without list handling: the raw text of
+		the first INI file that has the key. Kernel routines use it
+		to read local lists, sidecars and list markers.
+
+PASS, RETURN:	as InitFileReadString
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileReadStringRaw	proc	far
 	uses 	bp
 	.enter
 
@@ -512,7 +540,7 @@ notFound:
 	mov	cx, 0			; don't trash carry
 	jmp	done
 
-InitFileReadString	endp
+InitFileReadStringRaw	endp
 
 
 COMMENT @----------------------------------------------------------------------
@@ -792,7 +820,7 @@ InitFileReadStringSection	proc	far
 if INI_STRING_SECTION_TOMBSTONES
 	call	InitFileReadMergedStringSection
 else
-	call	InitFileReadString
+	call	InitFileReadStringRaw
 endif
 	pop	bp				; restore flags
 	jc	done				; if error, we're done
@@ -903,7 +931,7 @@ InitFileEnumStringSection	proc	far
 if INI_STRING_SECTION_TOMBSTONES
 	call	InitFileReadMergedStringSection
 else
-	call	InitFileReadString
+	call	InitFileReadStringRaw
 endif
 	pop	dx				; data => DX
 	cmc
@@ -980,11 +1008,10 @@ SYNOPSIS:	Return the visible list of a string-section key as one
 		walks: the factory entries of all lower INI files, minus
 		those in the primary key.disabled sidecar, plus the local
 		entries of the primary file, without exact duplicates.
-		Use this routine instead of InitFileReadString when code
-		parses a list key itself; InitFileReadString returns the
-		raw text of the first file that has the key.
+		InitFileReadString returns this list for keys marked with
+		key.list; other keys return the raw text of one file.
 
-CALLED BY:	GLOBAL
+CALLED BY:	INTERNAL (InitFileReadString for merged lists)
 
 PASS:		DS:SI	= Category ASCIIZ string
 		CX:DX	= Key ASCIIZ string
@@ -1022,7 +1049,7 @@ InitFileReadStringSectionList	proc	far
 if INI_STRING_SECTION_TOMBSTONES
 	call	InitFileReadMergedStringSection
 else
-	call	InitFileReadString
+	call	InitFileReadStringRaw
 endif
 	pop	bp				; restore flags
 	jc	done
@@ -1223,8 +1250,12 @@ sidecarKey	local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
 
 		test	ss:[readFlags], mask IFRF_FIRST_ONLY
 		LONG	jnz	readOne
-
-		call	InitFileHaveLowerIniFile
+	;
+	; Only lists marked with key.list are merged. Unmarked keys keep the
+	; behavior before layered lists: the first INI file with the key, or
+	; all files chained together with IFRF_READ_ALL.
+	;
+		call	InitFileIsMergedList
 		LONG	jnc	readOne
 	;
 	; A primary @deleted marker blocks the complete list. Test it before
@@ -1267,7 +1298,7 @@ sidecarKey	local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
 		lea	dx, ss:[sidecarKey]
 		push	bp
 		mov	bp, mask IFRF_FIRST_ONLY
-		call	InitFileReadString
+		call	InitFileReadStringRaw
 		pop	bp
 		jc	noDisabled
 		inc	cx
@@ -1278,7 +1309,7 @@ noDisabled:
 		movdw	cxdx, ss:[keyString]
 		push	bp
 		mov	bp, mask IFRF_FIRST_ONLY
-		call	InitFileReadString
+		call	InitFileReadStringRaw
 		pop	bp
 		jc	noLocal
 		inc	cx
@@ -1306,20 +1337,27 @@ noLocal:
 		mov	si, ss:[disabledHan]
 		mov	di, ss:[disabledSize]
 		call	InitFileBuildMergedStringBlock	; bx, cx <- factory view
-		jc	freeLocalReadOne
+		jc	freeLocalFail
 		mov	ax, bx
 		mov	dx, cx
 		mov	bx, ss:[localHan]
 		mov	cx, ss:[localSize]
 		clr	si, di
 		call	InitFileBuildMergedStringBlock
-		jc	readOne
+		jc	mergeFailed
 		jmp	merged
 
-freeLocalReadOne:
+freeLocalFail:
 		mov	bx, ss:[localHan]
 		call	MemFree
-		jmp	readOne
+mergeFailed:
+	;
+	; Out of memory. Never return the unfiltered factory list: callers
+	; would show disabled entries or delete by a wrong index.
+	;
+		clr	cx
+		stc
+		jmp	done
 
 factoryFirst:
 		mov	bx, ss:[factoryHan]
@@ -1329,7 +1367,7 @@ factoryFirst:
 		mov	si, ss:[disabledHan]
 		mov	di, ss:[disabledSize]
 		call	InitFileBuildMergedStringBlock
-		jc	readOne
+		jc	mergeFailed
 merged:
 		dec	cx			; match InitFileReadString return value
 		clc
@@ -1348,7 +1386,7 @@ readOne:
 		movdw	cxdx, ss:[keyString]
 		push	bp
 		mov	bp, ss:[readFlags]
-		call	InitFileReadString
+		call	InitFileReadStringRaw
 		pop	bp
 		jmp	done
 InitFileReadMergedStringSection	endp
@@ -1554,36 +1592,6 @@ done:
 	ret
 InitFilePendingRewriteIsLowerBlob	endp
 
-if ERROR_CHECK
-
-COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-		InitFileLowerHasKey
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-
-SYNOPSIS:	EC only: check whether a lower INI file has a value for
-		the passed key.
-
-PASS:		ds:si - category
-		cx:dx - key
-
-RETURN:		carry set if a lower file has a value (not a marker)
-
-DESTROYED:	nothing
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
-InitFileLowerHasKey	proc	far
-	uses	bp, es
-	.enter
-
-	clr	bp
-	call	InitFileEnterLowerAndFindKey
-	cmc				; carry set if found
-	call	ExitInitfileGet		; preserves flags
-
-	.leave
-	ret
-InitFileLowerHasKey	endp
-
-endif	; ERROR_CHECK
 
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -1758,8 +1766,11 @@ writeOffset	local	word
 
 	mov	ax, ss:[factorySize]
 	add	ax, ss:[localSize]
+	LONG jc	allocFailed		; list larger than 64K
 	add	ax, 2
+	LONG jc	allocFailed
 DBCS <	shl	ax, 1							>
+DBCS <	LONG jc	allocFailed						>
 	mov	cx, ALLOC_DYNAMIC_LOCK
 	call	MemAllocFar
 	LONG	jc	allocFailed
@@ -1835,9 +1846,14 @@ noLocalFree:
 	jz	returnFactory
 	call	MemFree
 returnFactory:
+	;
+	; Report the failure. Returning the factory list unfiltered would
+	; show disabled entries as if they were active.
+	;
 	mov	bx, ss:[factoryHan]
-	mov	cx, ss:[factorySize]
-	clc
+	call	MemFree
+	clr	bx, cx
+	stc
 	jmp	done
 
 noFactory:
@@ -1986,18 +2002,19 @@ dupLoop:
 	call	GetStringSectionPtr
 	tst	ax
 	jz	notFound
-	cmp	ax, ss:[entryLen]
-	jne	nextDup
-	push	cx, si, di, ds, es
+	;
+	; Compare as token streams, like every other list operation, so
+	; spacing differences never make one entry appear twice.
+	;
+	push	cx, dx, si, di, ds, es
+	mov	cx, ax
 	mov	di, ss:[entryPtr]
 	mov	es, ss:[entrySeg]
-	mov	cx, ax
-SBCS <	repe	cmpsb							>
-DBCS <	repe	cmpsw							>
-	pop	cx, si, di, ds, es
-	stc
-	je	done
-nextDup:
+	mov	dx, ss:[entryLen]
+	call	InitFileLexCompareStringSectionEntries
+	pop	cx, dx, si, di, ds, es
+	cmc
+	jc	done
 	mov	si, di
 	jmp	dupLoop
 
@@ -2082,33 +2099,33 @@ InitFileBuildDisabledKey	endp
 
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-		InitFileBuildOrderKey
+		InitFileBuildListKey
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-SYNOPSIS:	Build category and key.order in caller storage.
+SYNOPSIS:	Build category and key.list in caller storage.
 
 PASS:		ds:si - category
 		cx:dx - key
 		es:di - destination category
-		bx:ax - destination order key
+		bx:ax - destination list key
 				(MAX_INITFILE_CATEGORY_LENGTH chars each)
 RETURN:		carry set if name is too long
 DESTROYED:	ax,bx,cx,dx,di,si,ds,es
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
-InitFileBuildOrderKey	proc	far
+InitFileBuildListKey	proc	far
 	push	bx, ax				; save key destination
 	call	InitFileBuildDisabledKey
 	pop	es, di
 	jc	done
 	;
-	; Replace the ".disabled" suffix with the shorter ".order".
+	; Replace the ".disabled" suffix with the shorter ".list".
 	;
 	clr	al
 	mov	cx, MAX_INITFILE_CATEGORY_LENGTH
 	repne	scasb				; di <- after the null
 	sub	di, INITFILE_DISABLED_SUFFIX_LENGTH + 1
 	segmov	ds, cs
-	mov	si, offset initFileOrderSuffix
+	mov	si, offset initFileListSuffix
 copySuffix:
 	lodsb
 	stosb
@@ -2117,59 +2134,81 @@ copySuffix:
 	clc
 done:
 	ret
-InitFileBuildOrderKey	endp
+InitFileBuildListKey	endp
 
-initFileOrderSuffix	char	".order", 0
-initFileOrderLocal	char	"local", 0
+initFileListSuffix	char	".list", 0
+initFileListMerged	char	"merged", 0
+initFileListLocalFirst	char	"local-first", 0
 
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-		InitFileListIsLocalFirst
+		InitFileKeyListClass
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-SYNOPSIS:	See whether a list key is ordered local-first.
+SYNOPSIS:	Read the list class of a key.
 
-		The order is a normal scalar key, key.order, in the
-		same category. The value "local" (any case) puts the
-		local entries of the primary file before the factory
-		entries. Like every scalar, the first INI file that has
-		the key decides, so a factory INI file can declare the
-		order of its lists.
+		The class is the scalar key.list in the same category.
+		Like every scalar, the first INI file that has it decides,
+		so a factory INI file declares its lists and the primary
+		file can override the class. Values (any case):
+			merged		merged list, factory entries first
+			local-first	merged list, local entries first
+		Any other value, or no key.list, leaves the key unmarked:
+		it behaves as before layered lists.
 
 PASS:		ds:si - category
 		cx:dx - key
-RETURN:		carry set if the list is local-first
+RETURN:		al - 0 unmarked, 1 merged, 2 local-first
 DESTROYED:	nothing
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
-InitFileListIsLocalFirst	proc	near
-	uses	ax, bx, cx, dx, si, di, bp, ds, es
-orderCategory	local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
-orderKey	local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
-orderValue	local	8 dup (TCHAR)
+InitFileKeyListClass	proc	far
+	uses	bx, cx, dx, si, di, bp, ds, es
+listCategory	local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
+listKey		local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
+listValue	local	16 dup (TCHAR)
 	.enter
 
 	segmov	es, ss
-	lea	di, ss:[orderCategory]
+	lea	di, ss:[listCategory]
 	mov	bx, es
-	lea	ax, ss:[orderKey]
-	call	InitFileBuildOrderKey
-	jc	notLocal
+	lea	ax, ss:[listKey]
+	call	InitFileBuildListKey
+	jc	unmarked
 
 	segmov	ds, ss
-	lea	si, ss:[orderCategory]
+	lea	si, ss:[listCategory]
 	mov	cx, ds
-	lea	dx, ss:[orderKey]
+	lea	dx, ss:[listKey]
 	segmov	es, ss
-	lea	di, ss:[orderValue]
+	lea	di, ss:[listValue]
 	push	bp
-	mov	bp, size orderValue
-	call	InitFileReadString
+	mov	bp, size listValue
+	call	InitFileReadStringRaw
 	pop	bp
-	jc	notLocal
+	jc	unmarked
 
+	mov	si, offset initFileListMerged
+	call	compareValue
+	mov	al, 1
+	jnc	done
+	mov	si, offset initFileListLocalFirst
+	call	compareValue
+	mov	al, 2
+	jnc	done
+unmarked:
+	clr	al
+done:
+	.leave
+	ret
+
+	;
+	; Compare ss:[listValue] with the ASCII string at cs:si, ignoring
+	; case. Return carry clear if equal.
+	;
+compareValue:
+	push	ax, si, di, ds
 	segmov	ds, cs
-	mov	si, offset initFileOrderLocal
-	lea	di, ss:[orderValue]
+	lea	di, ss:[listValue]
 compareLoop:
 	lodsb
 	mov	ah, ss:[di]
@@ -2177,17 +2216,75 @@ compareLoop:
 DBCS <	inc	di							>
 	tst	al
 	jz	atEnd
-	or	ah, 0x20			; ASCII letters: ignore case
+	cmp	ah, 'A'
+	jb	compareChar
+	cmp	ah, 'Z'
+	ja	compareChar
+	or	ah, 0x20			; ASCII upper to lower case
+compareChar:
 	cmp	ah, al
-	jne	notLocal
+	jne	notEqual
 	jmp	compareLoop
 atEnd:
 	tst	ah
-	jnz	notLocal
-	stc
-	jmp	done
-notLocal:
+	jnz	notEqual
 	clc
+	jmp	compareDone
+notEqual:
+	stc
+compareDone:
+	pop	ax, si, di, ds
+	retn
+InitFileKeyListClass	endp
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileIsMergedList
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	See whether list operations on a key merge INI layers:
+		the key is marked with key.list and a lower INI file exists.
+
+PASS:		ds:si - category
+		cx:dx - key
+RETURN:		carry set if the key is a merged list
+DESTROYED:	nothing
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileIsMergedList	proc	far
+	uses	ax
+	.enter
+	call	InitFileHaveLowerIniFile
+	jnc	done
+	call	InitFileKeyListClass
+	tst	al
+	clc
+	jz	done
+	stc
+done:
+	.leave
+	ret
+InitFileIsMergedList	endp
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileListIsLocalFirst
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	See whether a list key is marked local-first.
+
+PASS:		ds:si - category
+		cx:dx - key
+RETURN:		carry set if key.list = local-first
+DESTROYED:	nothing
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileListIsLocalFirst	proc	near
+	uses	ax
+	.enter
+	call	InitFileKeyListClass
+	cmp	al, 2
+	clc
+	jne	done
+	stc
 done:
 	.leave
 	ret
@@ -2492,80 +2589,28 @@ REVISION HISTORY:
 -------------------------------------------------------------------------------@
 
 InitFileWriteString	proc	far
-if ERROR_CHECK and INI_STRING_SECTION_TOMBSTONES
-	call	InitFileECCheckPlainListWrite
+if INI_STRING_SECTION_TOMBSTONES
+	;
+	; For a marked list the string is the new list: factory entries it
+	; contains stay factory entries, the others are recorded in
+	; key.disabled, other entries are stored locally. An empty string
+	; stores an explicitly empty list.
+	;
+	call	InitFileIsMergedList
+	jnc	plain
+	GOTO	InitFileReplaceStringSectionList
+plain:
 endif
 	call	InitFileWriteStringNoCheck
 	ret
 InitFileWriteString	endp
 
-if ERROR_CHECK and INI_STRING_SECTION_TOMBSTONES
-
-COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-		InitFileECCheckPlainListWrite
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-
-SYNOPSIS:	EC only: warn when a multi-line string is written with
-		InitFileWriteString to a key that also has a value in a
-		lower INI file. Merged readers treat such text as local
-		additions to the factory list, not as a replacement, and
-		plain readers stop seeing factory updates. Use
-		InitFileWriteStringSection, InitFileReplaceStringSectionList
-		or InitFileDeleteStringSectionByValue instead.
-
-PASS:		ds:si - category
-		cx:dx - key
-		es:di - string
-
-DESTROYED:	nothing
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
-InitFileECCheckPlainListWrite	proc	near
-	uses	ax, si, ds
-	.enter
-	pushf
-	;
-	; Single-line values are scalars; ignore them.
-	;
-	push	ds, si
-	segmov	ds, es
-	mov	si, di
-scanLoop:
-	LocalGetChar	ax, dssi
-	LocalIsNull	ax
-	jz	singleLine
-SBCS <	cmp	al, C_CR						>
-DBCS <	cmp	ax, C_CARRIAGE_RETURN					>
-	je	multiLine
-SBCS <	cmp	al, C_LF						>
-DBCS <	cmp	ax, C_LINE_FEED						>
-	je	multiLine
-	jmp	scanLoop
-
-singleLine:
-	pop	ds, si
-	jmp	done
-
-multiLine:
-	pop	ds, si
-	call	InitFileHaveLowerIniFile
-	jnc	done
-	call	InitFileLowerHasKey
-	jnc	done
-	WARNING	INIT_FILE_PLAIN_WRITE_TO_LAYERED_LIST
-done:
-	popf
-	.leave
-	ret
-InitFileECCheckPlainListWrite	endp
-
-endif	; ERROR_CHECK and INI_STRING_SECTION_TOMBSTONES
-
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 		InitFileWriteStringNoCheck
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-SYNOPSIS:	InitFileWriteString without the EC list check. The
-		kernel uses it to store list bodies and sidecars.
+SYNOPSIS:	InitFileWriteString without list handling. The kernel uses
+		it to store list bodies and sidecars.
 
 PASS, RETURN:	as InitFileWriteString
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
@@ -2737,8 +2782,19 @@ if INI_STRING_SECTION_TOMBSTONES
 		push	ds
 		call	LoadVarSegDS_PInitFile
 		pop	ds
+		call	InitFileIsMergedList
+		jc	mergedList
+	;
+	; Unmarked list: append to the first file's list. If only a lower
+	; file has the key, copy that list first, so the new entry does not
+	; hide the existing entries.
+	;
+		call	InitFileCopyListOnWrite
+		jmp	rawWrite
+mergedList:
 		call	InitFilePrepareStringSectionWrite
 		jc	publishExclusions
+rawWrite:
 endif
 		call	InitFileWriteStringSectionRaw
 if INI_STRING_SECTION_TOMBSTONES
@@ -2788,7 +2844,7 @@ InitFileWriteStringSectionRaw	proc	near
 	; Obtain the existing string from the LOCAL init file, if any
 	;
 	mov	bp, mask IFRF_FIRST_ONLY	; allocate for us, please
-	call	InitFileReadString		; memory handle => BX
+	call	InitFileReadStringRaw		; memory handle => BX
 	jc	noStringsNoMem
 	jcxz	noStrings
 	pop	ds, si				; string to add => DS:SI
@@ -3259,10 +3315,17 @@ checkLower:
 
 isLowerBlob:
 		LoadVarSeg	ds, ax
-
 		mov	si, offset dgroup:[rewriteCategory]
 		mov	cx, ds
 		mov	dx, offset dgroup:[rewriteKey]
+	;
+	; Unmarked lists keep the old rewrite: the written entries are the
+	; new primary list, nothing goes into key.disabled.
+	;
+		call	InitFileIsMergedList
+		jc	isMergedList
+		jmp	clearState
+isMergedList:
 	;
 	; A normal read stops at the primary marker. Read the lower files
 	; directly to save factory entries for the existing list rewrite.
@@ -3482,7 +3545,7 @@ entryIndex	local	word
 
 	push	bp
 	mov	bp, mask IFRF_FIRST_ONLY
-	call	InitFileReadString
+	call	InitFileReadStringRaw
 	pop	bp
 	LONG	jc	notRemoved
 	mov	ss:[blobHan], bx
@@ -3503,18 +3566,17 @@ scanLoop:
 	mov	ss:[entryStart], si
 	mov	ss:[entryLength], cx
 	mov	ss:[entryRemaining], ax
-	cmp	cx, ss:[entryLen]
-	jne	nextEntry
-
-	push	cx, si, di, ds, es
+	;
+	; Compare as token streams, like the list merge.
+	;
+	push	cx, dx, si, di, ds, es
 	mov	es, ss:[entrySeg]
 	mov	di, ss:[entryPtr]
-SBCS <	repe	cmpsb							>
-DBCS <	repe	cmpsw							>
-	pop	cx, si, di, ds, es
-	je	removeEntry
+	mov	dx, ss:[entryLen]
+	call	InitFileLexCompareStringSectionEntries
+	pop	cx, dx, si, di, ds, es
+	jnc	removeEntry
 
-nextEntry:
 	inc	ss:[entryIndex]
 	jmp	scanLoop
 
@@ -3643,7 +3705,7 @@ sidecarKey	local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
 	lea	dx, ss:[sidecarKey]
 	push	bp
 	mov	bp, mask IFRF_FIRST_ONLY
-	call	InitFileReadString
+	call	InitFileReadStringRaw
 	pop	bp
 	jc	noDisabled
 	mov	ss:[disabledHan], bx
@@ -3667,16 +3729,16 @@ scanLoop:
 	mov	ss:[entryStart], si
 	mov	ss:[entryLength], cx
 	mov	ss:[entryRemaining], ax
-	cmp	cx, ss:[entryLen]
-	jne	nextEntry
-
-	push	cx, si, di, ds, es
+	;
+	; Compare as token streams, like the list merge.
+	;
+	push	cx, dx, si, di, ds, es
 	mov	es, ss:[entrySeg]
 	mov	di, ss:[entryPtr]
-SBCS <	repe	cmpsb						>
-DBCS <	repe	cmpsw						>
-	pop	cx, si, di, ds, es
-	jne	nextEntry
+	mov	dx, ss:[entryLen]
+	call	InitFileLexCompareStringSectionEntries
+	pop	cx, dx, si, di, ds, es
+	jc	nextEntry
 
 	tst	ss:[disabledSeg]
 	jz	unlockFactory
@@ -3825,7 +3887,7 @@ RETURN:		carry clear if entries match lexically
 
 DESTROYED:	ax,bx,cx,dx,di,si,ds,es
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
-InitFileLexCompareStringSectionEntries	proc	near
+InitFileLexCompareStringSectionEntries	proc	far
 leftSeg		local	sptr	push	ds
 leftPtr		local	word	push	si
 leftLen		local	word	push	cx
@@ -4307,7 +4369,7 @@ if INI_STRING_SECTION_TOMBSTONES
 		pop	ds
 		call	InitFileFlushPendingRewrite
 		push	ax, ds, si, cx, dx
-		call	InitFileHaveLowerIniFile
+		call	InitFileIsMergedList
 		jnc	legacyDelete
 		segmov	es, ss
 		lea	di, ss:[sidecarCategory]
@@ -4316,7 +4378,7 @@ if INI_STRING_SECTION_TOMBSTONES
 		call	InitFileBuildDisabledKey
 		jc	legacyDelete
 		pop	ax, ds, si, cx, dx
-		call	InitFileDeleteMergedStringSection
+		call	InitFileDeleteListEntry
 		jmp	exit
 legacyDelete:
 		pop	ax, ds, si, cx, dx
@@ -4330,7 +4392,7 @@ endif
 	;
 		push	bp, cx				; save the stack frame and key segment
 		clr	bp				; allocate memory for us
-		call	InitFileReadString		; memory handle => BX
+		call	InitFileReadStringRaw		; memory handle => BX
 		mov	di, cx				; size of original string => DI
 		pop	bp, cx
 		jc	exit				; if error, we abort
@@ -4404,7 +4466,7 @@ endif
 		ret
 
 deleteEntry:
-		call	InitFileDeleteEntry
+		call	InitFileDeleteEntryInternal
 		jmp	free
 
 InitFileDeleteStringSection	endp
@@ -4424,11 +4486,10 @@ SYNOPSIS:	Delete the entries of a string-section list that match
 		If an older INI file holds a local copy of a factory
 		entry, that copy is removed as well.
 
-		Prefer this routine to InitFileDeleteStringSection: the
-		caller needs no index, so it cannot take an index from
-		one view of the list and delete in another.
+		InitFileDeleteStringSection uses it for merged lists, so
+		deleting by index never leaves an equivalent copy behind.
 
-CALLED BY:	GLOBAL
+CALLED BY:	INTERNAL (InitFileDeleteListEntry)
 
 PASS:		DS:SI	= Category ASCIIZ string
 		CX:DX	= Key ASCIIZ string
@@ -4479,7 +4540,7 @@ findLoop:
 if INI_STRING_SECTION_TOMBSTONES
 		call	InitFileReadMergedStringSection
 else
-		call	InitFileReadString
+		call	InitFileReadStringRaw
 endif
 		pop	bp
 		jc	finished			; no list left
@@ -4519,11 +4580,14 @@ match:
 		mov_tr	ax, dx				; entry index => AX
 		lds	si, ss:[catString]
 		movdw	cxdx, ss:[keyString]
+if INI_STRING_SECTION_TOMBSTONES
+		call	InitFileDeleteMergedStringSection
+else
 		call	InitFileDeleteStringSection
-		jc	finished
+endif
 		inc	ss:[deleted]
 		dec	ss:[tries]
-		jnz	findLoop
+		LONG jnz	findLoop
 
 finished:
 		tst	ss:[deleted]
@@ -4563,7 +4627,7 @@ SYNOPSIS:	Make the visible list of a string-section key equal to
 		entries; the order of the passed entries does not change
 		the position of factory entries.
 
-CALLED BY:	GLOBAL
+CALLED BY:	INTERNAL (InitFileWriteString for merged lists)
 
 PASS:		DS:SI	= Category ASCIIZ string
 		CX:DX	= Key ASCIIZ string
@@ -4611,6 +4675,7 @@ endif
 		mov	ax, cx
 		inc	ax				; count the null
 DBCS <		shl	ax, 1				; # chars -> # bytes>
+DBCS <		LONG jc	unlock				; larger than 64K>
 		mov	cx, ALLOC_DYNAMIC_LOCK
 		call	MemAllocFar			; bx <- handle, ax <- seg
 		LONG jc	unlock
@@ -4638,7 +4703,7 @@ DBCS <		shl	ax, 1				; # chars -> # bytes>
 	;
 		lds	si, ss:[catString]
 		movdw	cxdx, ss:[keyString]
-		call	InitFileDeleteEntry
+		call	InitFileDeleteEntryInternal
 		clr	ss:[index]
 writeLoop:
 		mov	ds, ss:[listSeg]
@@ -4762,6 +4827,140 @@ unlock:
 		ret
 InitFileReplaceStringSectionList	endp
 
+if INI_STRING_SECTION_TOMBSTONES
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileCopyListOnWrite
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Before appending to an unmarked list: if the primary file
+		has no value but a lower file has one, copy that list into
+		the primary file. Without the copy, the appended entry would
+		be the whole primary list and hide the lower list.
+
+PASS:		ds:si - category
+		cx:dx - key
+DESTROYED:	nothing
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileCopyListOnWrite	proc	near
+	uses	ax, bx, cx, dx, si, di, bp, ds, es
+catString	local	fptr.char	push	ds, si
+keyString	local	fptr.char	push	cx, dx
+	.enter
+
+	push	bp
+	mov	bp, mask IFRF_FIRST_ONLY	; primary value?
+	call	InitFileReadStringRaw
+	pop	bp
+	jc	noPrimary
+	call	MemFree				; primary has a list
+	jmp	done
+
+noPrimary:
+	lds	si, ss:[catString]
+	movdw	cxdx, ss:[keyString]
+	push	bp
+	clr	bp				; first file with the key
+	call	InitFileReadStringRaw
+	pop	bp
+	jc	done				; no list anywhere
+
+	push	bx
+	call	MemLock
+	mov	es, ax
+	clr	di
+	lds	si, ss:[catString]
+	movdw	cxdx, ss:[keyString]
+	call	InitFileWriteStringNoCheck
+	pop	bx
+	call	MemUnlock
+	call	MemFree
+done:
+	.leave
+	ret
+InitFileCopyListOnWrite	endp
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileDeleteListEntry
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Delete the entry at an index of a merged list, together
+		with every equivalent entry (same tokens): a factory entry
+		is recorded in key.disabled, local copies are removed.
+		Deleting only one occurrence would let an equivalent copy
+		reappear.
+
+PASS:		ds:si - category
+		cx:dx - key
+		ax - index in the visible list
+RETURN:		carry set if there is no such entry
+DESTROYED:	nothing
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileDeleteListEntry	proc	near
+	uses	ax, bx, cx, dx, si, di, bp, ds, es
+catString	local	fptr.char	push	ds, si
+keyString	local	fptr.char	push	cx, dx
+entryIndex	local	word	push	ax
+listHan		local	hptr
+copyHan		local	hptr
+	.enter
+
+	push	bp
+	clr	bp				; allocate a block
+	call	InitFileReadMergedStringSection
+	pop	bp
+	jc	done				; no list
+	mov	ss:[listHan], bx
+	call	MemLock
+	mov	ds, ax
+	clr	si
+	mov	dx, ss:[entryIndex]
+	call	GetStringSectionByIndex		; ds:si, cx <- entry
+	jc	noEntry
+	;
+	; Copy the entry: deleting changes the list block.
+	;
+	push	cx
+	mov	ax, cx
+	inc	ax
+DBCS <	shl	ax, 1							>
+	mov	cx, ALLOC_DYNAMIC_LOCK
+	call	MemAllocFar			; bx <- copy, ax <- seg
+	pop	cx
+	jc	noEntry
+	mov	ss:[copyHan], bx
+	mov	es, ax
+	clr	di
+	LocalCopyNString			; es:di <- entry
+SBCS <	mov	{byte} es:[di], 0					>
+DBCS <	mov	{word} es:[di], 0					>
+	mov	bx, ss:[listHan]
+	call	MemUnlock
+	call	MemFree
+
+	clr	di				; entry => ES:DI
+	lds	si, ss:[catString]
+	movdw	cxdx, ss:[keyString]
+	call	InitFileDeleteStringSectionByValue
+	pushf
+	mov	bx, ss:[copyHan]
+	call	MemFree
+	popf
+	jmp	done
+
+noEntry:
+	mov	bx, ss:[listHan]
+	call	MemUnlock
+	call	MemFree
+	stc
+done:
+	.leave
+	ret
+InitFileDeleteListEntry	endp
+
+endif	; INI_STRING_SECTION_TOMBSTONES
+
 initFileEmptyString	TCHAR	0
 
 
@@ -4777,7 +4976,7 @@ SYNOPSIS:	Return a string-section key to its factory list.
 		lower INI files, including later factory updates. With
 		no lower INI file, the key is missing afterwards.
 
-CALLED BY:	GLOBAL
+CALLED BY:	INTERNAL (InitFileDeleteEntry for merged lists)
 
 PASS:		DS:SI	= Category ASCIIZ string
 		CX:DX	= Key ASCIIZ string
@@ -4825,21 +5024,6 @@ if INI_STRING_SECTION_TOMBSTONES
 		mov	cx, ds
 		lea	dx, ss:[sidecarKey]
 		call	InitFileDeleteEntryRaw
-	;
-	; A local key.order also differs from the factory state.
-	;
-		lds	si, ss:[catString]
-		movdw	cxdx, ss:[keyString]
-		segmov	es, ss
-		lea	di, ss:[sidecarCategory]
-		mov	bx, es
-		lea	ax, ss:[sidecarKey]
-		call	InitFileBuildOrderKey
-		jc	done
-		segmov	ds, ss
-		lea	si, ss:[sidecarCategory]
-		mov	cx, ds
-		lea	dx, ss:[sidecarKey]
 		call	InitFileDeleteEntryRaw
 else
 		call	EnterInitfile
@@ -4895,6 +5079,32 @@ REVISION HISTORY:
 -------------------------------------------------------------------------------@
 
 InitFileDeleteEntry	proc	far
+if INI_STRING_SECTION_TOMBSTONES
+	;
+	; For a merged list, deleting the key returns it to its factory
+	; list: the local entries and key.disabled are removed. An
+	; explicitly empty list is written with InitFileWriteString("").
+	;
+	call	InitFileIsMergedList
+	jnc	notList
+	GOTO	InitFileResetStringSection
+notList:
+endif
+	GOTO	InitFileDeleteEntryInternal
+InitFileDeleteEntry	endp
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileDeleteEntryInternal
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Delete a key: remove it from the primary file, or write a
+		deletion marker if a lower file has a value. For a merged
+		list this also starts a list rewrite. Kernel routines use it
+		to start list replacements.
+
+PASS, RETURN:	as InitFileDeleteEntry
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileDeleteEntryInternal	proc	far
 	uses	ax, bx, cx, di, si, bp, ds, es
 	.enter
 
@@ -4939,9 +5149,8 @@ if INI_STRING_SECTION_TOMBSTONES
 endif
 
 	.leave
-
 	ret
-InitFileDeleteEntry	endp
+InitFileDeleteEntryInternal	endp
 
 if INI_STRING_SECTION_TOMBSTONES
 

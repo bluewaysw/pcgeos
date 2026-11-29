@@ -134,52 +134,6 @@ extern Boolean	    	/* true if error */ 	/*XXX*/
 
 /***/
 
-/*
- * Layered list access. A string-section ("list") key has one visible
- * list: the factory entries of all lower INI files, minus the entries
- * in the primary key.disabled sidecar, plus the local entries of the
- * primary file. Use these routines for list keys instead of
- * InitFileReadString/InitFileWriteString, which see only the raw
- * text of one file.
- */
-
-/* The visible list as one string, entries separated by CR/LF.
- * An explicitly empty list returns FALSE with *dataSize == 0. */
-extern Boolean		/* true if missing or buffer too small */
-    _pascal InitFileReadStringSectionListBuffer(const char *category,
-				    const char *key,
-				    char *buffer,
-				    InitFileReadFlags flags,
-				    word *dataSize);
-
-extern Boolean		/* true if missing */
-    _pascal InitFileReadStringSectionListBlock(const char *category,
-				    const char *key,
-				    MemHandle *block,
-				    InitFileReadFlags flags,
-				    word *dataSize);
-
-/* Delete the entries that match entry (as list entries match:
- * spacing differences are ignored). No index is needed. */
-extern Boolean		/* true if no entry matched */
-    _pascal InitFileDeleteStringSectionByValue(const char *category,
-				    const char *key,
-				    const char *entry);
-
-/* Make the visible list equal to list (entries separated by CR/LF).
- * An empty string stores an explicitly empty list. */
-extern Boolean		/* true if error */
-    _pascal InitFileReplaceStringSectionList(const char *category,
-				    const char *key,
-				    const char *list);
-
-/* Drop the local list and key.disabled: the factory list applies. */
-extern void
-    _pascal InitFileResetStringSection(const char *category,
-				    const char *key);
-
-/***/
-
 extern Boolean		/* true if error */	/*XXX*/
     _pascal InitFileReadInteger(const char *category, const char *key, word *i);
 
@@ -257,11 +211,6 @@ pragma Alias(InitFileReadStringBlock, "INITFILEREADSTRINGBLOCK");
 pragma Alias(InitFileReadStringSectionBuffer, "INITFILEREADSTRINGSECTIONBUFFER");
 pragma Alias(InitFileReadStringSectionBlock, "INITFILEREADSTRINGSECTIONBLOCK");
 pragma Alias(InitFileEnumStringSection, "INITFILEENUMSTRINGSECTION");
-pragma Alias(InitFileReadStringSectionListBuffer, "INITFILEREADSTRINGSECTIONLISTBUFFER");
-pragma Alias(InitFileReadStringSectionListBlock, "INITFILEREADSTRINGSECTIONLISTBLOCK");
-pragma Alias(InitFileDeleteStringSectionByValue, "INITFILEDELETESTRINGSECTIONBYVALUE");
-pragma Alias(InitFileReplaceStringSectionList, "INITFILEREPLACESTRINGSECTIONLIST");
-pragma Alias(InitFileResetStringSection, "INITFILERESETSTRINGSECTION");
 pragma Alias(InitFileReadInteger, "INITFILEREADINTEGER");
 pragma Alias(InitFileReadAllInteger, "INITFILEREADALLINTEGER");
 pragma Alias(InitFileReadBoolean, "INITFILEREADBOOLEAN");

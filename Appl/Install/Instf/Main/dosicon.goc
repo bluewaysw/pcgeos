@@ -47,9 +47,7 @@ Boolean DosIconReadDosFileList(void)
 
 // Init-String lesen
   MemLock(HandleOf(@FileManagerKategory));
-  /* filenameTokens is a list: read the visible list (factory and
-   * local entries), not the raw text of one INI file. */
-  err = InitFileReadStringSectionListBlock(LMemDeref(@FileManagerKategory),
+  err = InitFileReadStringBlock(LMemDeref(@FileManagerKategory),
 		LMemDeref(@FileManagerKey), &mh, 0, &size);
   MemUnlock(HandleOf(@FileManagerKategory));
 
@@ -237,8 +235,6 @@ void DosIconWriteDosFileList(void) {
 int count, n;
 word size;
 char text[70], *p;
-char *list;
-MemHandle listHan;
 DosFileEntry	*entryPtr;
 
   if ( !dosFileList ) return; // keine Liste nicht schreiben
@@ -249,17 +245,6 @@ DosFileEntry	*entryPtr;
 		  MemUnlock(dosFileList);
 		  return;		// nix da zum schreiben
 		  }
-
-  /* Collect all entries, then replace the list in one step. Factory
-   * entries that are kept stay factory entries; dropped ones are
-   * recorded as disabled. */
-  listHan = MemAlloc(count * (sizeof(text) + 2) + 1, HF_SWAPABLE,
-			HAF_ZERO_INIT | HAF_LOCK);
-  if ( !listHan ) {
-		  MemUnlock(dosFileList);
-		  return;
-		  }
-  list = MemDeref(listHan);
 
   MemLock(HandleOf(@FileManagerKategory));
   for ( n= 0; n < count ; n++ )
@@ -276,13 +261,11 @@ DosFileEntry	*entryPtr;
 		WriteTokenIDString(p,entryPtr->appToken);
 		}
 
-	strcat(list, text);
-	strcat(list, "\r\n");
+	if (n==0) InitFileWriteString(LMemDeref(@FileManagerKategory),
+			LMemDeref(@FileManagerKey),text);
+	else InitFileWriteStringSection(LMemDeref(@FileManagerKategory),
+			LMemDeref(@FileManagerKey),text);
 	}
-
-  InitFileReplaceStringSectionList(LMemDeref(@FileManagerKategory),
-			LMemDeref(@FileManagerKey), list);
-  MemFree(listHan);
 
   MemUnlock(dosFileList);
   MemUnlock(HandleOf(@FileManagerKategory));
