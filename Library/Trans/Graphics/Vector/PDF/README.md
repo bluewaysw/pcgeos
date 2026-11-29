@@ -176,10 +176,10 @@ most 32,760 bytes. Limits produce errors instead of overflowing 16-bit blocks.
   replacement and null clips, including replacement inside saved scopes.
   Clips are rebuilt at painting from the current native state, so there is
   no second persistent PDF clip stack. Captured coordinates are transformed
-  with native GEOS APIs before serialization: fills/clips use physical page
-  coordinates, and strokes use the final painting state's coordinates. This
-  preserves rotated/scaled page clips and affine stroke widths without
-  changing the PDF CTM during path construction. Boolean union fills and clips
+  with native GEOS APIs before serialization into physical page coordinates.
+  Object transforms change path geometry. Only the page transform scales
+  stroke widths and dash lengths, as in native GEOS drawing. Ordinary strokes
+  restore the object matrix after path construction. Boolean union fills and clips
   use native regions on the printer's 300 dpi grid, in translated page strips.
   Other paths retain vector curves.
 * Mono, indexed 4-/8-bit and RGB24 bitmaps, uncompacted or using native
