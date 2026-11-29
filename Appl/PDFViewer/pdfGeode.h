@@ -324,7 +324,6 @@ typedef struct GfxState
 
     struct GfxFont *font; /* font */
     gdouble fontSize; /* font size */
-    gdouble textMat[6]; /* text matrix */
     sdword charSpace; /* character spacing */
     gdouble wordSpace; /* word spacing */
     sdword horizScaling; /* horizontal scaling */
@@ -572,7 +571,6 @@ typedef struct FStream
     char *bufPtr;
     char *bufEnd;
     long bufPos;
-    long savePos;
     Obj dict;
 } FStream;
 

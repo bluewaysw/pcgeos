@@ -55,7 +55,8 @@
 #endif
 
 static void CopyNamedEncoding(GfxFont *this, Obj *pObj, GBool hasWidthsArray);
-static void GfxFontMakeWidths(GfxFont *this, Dict *fontDict, XRef *xref);
+static void GfxFontMakeWidths(GfxFont *this, Obj *widths, Dict *fontDict,
+    XRef *xref);
 static short GfxFontLookupStandardWidth(GfxFont *this, const char *name,
     word len);
 static optr GfxFontWidthTable(GfxFont *this);
@@ -383,10 +384,18 @@ static void GfxFontInit(GfxFont *this, char *tag1, Ref id1,
     /* Check /Widths first: no standard width lookups then */
     DictLookup(fontDict, "Widths", &obj1, xref);
     hasWidthsArray = isArray(&obj1);
-    ObjFree(&obj1);
 
     memset(this->widths, 0, sizeof(this->widths));
     memset(this->symChars, 0, sizeof(this->symChars));
+
+    /*
+     * /Widths now: use the object that is in obj1 already. The encoding
+     * steps below write widths only without a /Widths array.
+     */
+    if (hasWidthsArray)
+        GfxFontMakeWidths(this, &obj1, fontDict, xref);
+
+    ObjFree(&obj1);
 
     /* Standard or symbol char map */
     if (this->flags & fontSymbolic)
@@ -442,9 +451,6 @@ static void GfxFontInit(GfxFont *this, char *tag1, Ref id1,
 
     /* Apply /Encoding and /Differences */
     GfxFontMakeEncoding(this, fontDict, xref, hasWidthsArray);
-
-    /* /Widths */
-    GfxFontMakeWidths(this, fontDict, xref);
 
     /* /ToUnicode last: it wins over the encoding */
     toUniAppliedCount = 0;
@@ -607,31 +613,28 @@ static short GfxFontLookupStandardWidth(GfxFont *this, const char *name,
  * SYNOPSIS:      Read /FirstChar, /LastChar and /Widths.
  *
  * PARAMETERS:    *this                 Ptr to the font.
+ *                *widths               Ptr to the /Widths array object.
  *                *fontDict             Ptr to the font dictionary.
  *                *xref                 Ptr to the cross-reference table.
  *
  * RETURNS:       void
  *
- * STRATEGY:      Only codes 0-255 are used.
+ * STRATEGY:      Only codes 0-255 are used. The caller owns and frees
+ *                the /Widths object.
  *
  * REVISION HISTORY:
  *      Date      Name      Description
  *      ----      ----      -----------
  *      08/22/26  JK        Initial Revision
  *******************************************************************/
-static void GfxFontMakeWidths(GfxFont *this, Dict *fontDict, XRef *xref)
+static void GfxFontMakeWidths(GfxFont *this, Obj *widths, Dict *fontDict,
+    XRef *xref)
 {
-    Obj obj1, obj2;
+    Obj obj2;
     short firstChar, lastChar;
     short code;
 
-    DictLookup(fontDict, "Widths", &obj1, xref);
-
-    if (!isArray(&obj1))
-    {
-        ObjFree(&obj1);
-        return;
-    }
+    EC(ECCheckBounds(widths));
 
     DictLookup(fontDict, "FirstChar", &obj2, xref);
     firstChar = isInt(&obj2) ? getInt(&obj2) : 0;
@@ -650,15 +653,13 @@ static void GfxFontMakeWidths(GfxFont *this, Dict *fontDict, XRef *xref)
 
     for (code = firstChar; code <= lastChar; ++code)
     {
-        ObjArrayGet(&obj1, code - firstChar, &obj2, xref);
+        ObjArrayGet(widths, code - firstChar, &obj2, xref);
 
         if (isNum(&obj2))
             this->widths[code] = GdoubleToWord(getNum(&obj2));
 
         ObjFree(&obj2);
     }
-
-    ObjFree(&obj1);
 }
 
 /********************************************************************

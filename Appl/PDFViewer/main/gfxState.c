@@ -1059,12 +1059,6 @@ void GfxStateInit(GfxState *state, Handle gstring)
     state->gstring = gstring;
     state->font = NULL;
     state->fontSize = 0;
-    state->textMat[0] = 1;
-    state->textMat[1] = 0;
-    state->textMat[2] = 0;
-    state->textMat[3] = 1;
-    state->textMat[4] = 0;
-    state->textMat[5] = 0;
     state->charSpace = 0;
     state->wordSpace = 0;
     state->horizScaling = 1L << 16;

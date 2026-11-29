@@ -44,15 +44,15 @@
  */
 
 typedef enum TchkType {
-    tchkBool, /* boolean */
-        tchkInt, /* integer */
-        tchkNum, /* number(integer or real) */
-        tchkString, /* string */
-        tchkName, /* name */
-        tchkArray, /* array */
-        tchkProps, /* properties(dictionary or name) */
-        tchkSCN, /* scn/SCN args(number or name) */
-        tchkNone /* used to avoid empty initializer lists */
+    tchkBool,   /* boolean */
+    tchkInt,    /* integer */
+    tchkNum,    /* number(integer or real) */
+    tchkString, /* string */
+    tchkName,   /* name */
+    tchkArray,  /* array */
+    tchkProps,  /* properties(dictionary or name) */
+    tchkSCN,    /* scn/SCN args(number or name) */
+    tchkNone    /* used to avoid empty initializer lists */
 } TchkType;
 
 typedef void GfxOperatorFunc(Gfx *state, Obj args[], int numArgs);
