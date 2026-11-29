@@ -1,0 +1,608 @@
+
+/*
+ *
+ * Project:	Search/Spell Library
+ * File:	uiSpell.ui
+ *
+ * Author:	Andrew Wilson
+ *
+ *	This file contains the user Interface description for the 
+ * spell box.
+ *
+ *	$Id: uiSpell.ui,v 1.1 97/04/07 11:08:06 newdeal Exp $
+ *
+ */
+
+#ifdef GPC_SPELL
+start AppTCMonikerResource, data;
+#include "Art/mkrSpellTC.ui"
+end AppTCMonikerResource;
+#else
+#include "Art/mkrSpell.ui"
+#endif
+
+class SuggestList = GenDynamicList {
+	static hptrComp : null;
+}
+start SpellControlUI, notDetachable;
+
+/*
+ * grouping
+ */
+#ifdef GPC_SPELL
+SpellTopGroup = GenInteraction {
+	genStates = default -usable;
+	children =
+		SpellContextGroup,
+		SpellUserDictGroup;
+	hints = {
+		HINT_EXPAND_WIDTH_TO_FIT_PARENT,
+		HINT_ORIENT_CHILDREN_HORIZONTALLY,
+		HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY
+	}
+}
+SpellContextGroup = GenInteraction {
+	children =
+		SpellStatusText,
+		SpellContext;
+	hints = {
+		HINT_EXPAND_WIDTH_TO_FIT_PARENT
+	}
+}
+SpellBottomGroup = GenInteraction {
+	genStates = default -usable;
+	children =
+		SpellReplaceText,
+		SpellSuggestList;
+	hints = {
+		HINT_ORIENT_CHILDREN_HORIZONTALLY,
+		HINT_EXPAND_WIDTH_TO_FIT_PARENT
+	}
+}
+SpellTriggerGroup = GenInteraction {
+	genStates = default -usable;
+	children =
+		SpellReplaceTrigger,
+		SpellReplaceAllTrigger,
+		SpellSkipTrigger,
+		SpellSkipAllTrigger;
+	hints = {
+		HINT_ORIENT_CHILDREN_HORIZONTALLY,
+		HINT_EXPAND_WIDTH_TO_FIT_PARENT,
+		HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY,
+		HINT_INCLUDE_ENDS_IN_CHILD_SPACING
+	}
+}
+#endif
+
+#ifndef GPC_SPELL
+SpellMiscGroup = GenInteraction {
+	genStates = default -usable;
+	children = SpellUnknownText, SpellReplaceText;
+}
+#endif
+SpellContext = GenText {
+#ifndef GPC_SPELL
+	genStates = default -usable;
+#endif
+	genAttributes = readOnly;
+	hints = {
+#ifdef GPC_SPELL
+		HINT_EXPAND_WIDTH_TO_FIT_PARENT,
+		HINT_MINIMUM_SIZE {
+		        SpecWidth <SST_AVG_CHAR_WIDTHS, 45>
+			SpecHeight <SST_LINES_OF_TEXT,2>
+		},
+#else
+#if DO_DBCS
+		HINT_FIXED_SIZE {
+			SpecWidth <SST_AVG_CHAR_WIDTHS, 60>
+			SpecHeight <SST_LINES_OF_TEXT,5>
+		},
+#else
+		HINT_FIXED_SIZE {
+			SpecWidth <SST_AVG_CHAR_WIDTHS, 60>
+			SpecHeight <SST_LINES_OF_TEXT,3>
+		},
+#endif
+#endif
+		ATTR_GEN_TEXT_NEVER_MAKE_SCROLLABLE
+	}
+}
+
+SpellStatusText = GenText {
+#ifndef GPC_SPELL
+	genStates = default -usable;
+#endif
+	genAttributes = readOnly;
+#ifndef GPC_SPELL
+	moniker = "Status:";
+#endif
+	text = "Rechtschreibpr\\x9ffung ist nicht aktiv";
+	textDisplayAttributes = default +singleLineText;
+	hints = {
+		  HINT_PLACE_MONIKER_TO_LEFT,
+#ifdef GPC_SPELL
+		  HINT_EXPAND_WIDTH_TO_FIT_PARENT
+#else
+		  HINT_FIXED_SIZE {
+			SpecWidth <SST_AVG_CHAR_WIDTHS, 60>
+			SpecHeight <>
+		  }
+#endif
+	}
+}
+#ifndef GPC_SPELL
+SpellTriggerGroup = GenInteraction {
+	genStates = default -usable;
+	children =
+		SpellSkipReplaceSuggestGroup,
+		SpellAllGroup,
+		SpellUserDictGroup;	  
+	hints = {
+		HINT_ORIENT_CHILDREN_HORIZONTALLY,
+		HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY,
+		HINT_EXPAND_WIDTH_TO_FIT_PARENT
+	}
+}
+SpellSkipReplaceSuggestGroup = GenInteraction {
+	children =
+		SpellSkipGroup,
+		SpellReplaceGroup,
+		SpellSuggestGroup,
+		SpellSuggestList;
+	hints = {
+		HINT_ORIENT_CHILDREN_VERTICALLY,
+		HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY
+	}
+}
+SpellAllGroup = GenInteraction {
+	children = SpellSkipAllTrigger, SpellReplaceAllTrigger;      
+	hints = {
+		HINT_ORIENT_CHILDREN_VERTICALLY      
+	}
+}
+#endif
+SpellUserDictGroup = GenInteraction {
+#ifndef GPC_SPELL
+	genStates = default -usable;
+#endif
+	children = 
+#ifdef GPC_SPELL
+		SpellAddToUserDictTrigger,
+		SpellEditUserDictTrigger,
+		SpellEditUserDictionaryControl;
+#else
+		SpellAddToUserDictTrigger,
+		SpellEditUserDictionaryControl;
+#endif
+	hints = {
+#ifdef GPC_SPELL
+		HINT_EXPAND_WIDTH_TO_FIT_PARENT,
+#endif
+		HINT_ORIENT_CHILDREN_VERTICALLY      
+	}
+}
+SpellSuggestBox = GenInteraction {
+	moniker = 'V', "Vorschl\\x8age";
+	visibility = dialog;
+	attributes = default +modal;
+	type = properties;
+	children = SpellSeparateSuggestList, SpellSuggestTrigger;
+	hints = {
+		HINT_ENSURE_TEMPORARY_DEFAULT,
+		ATTR_GEN_HELP_CONTEXT { char "dbSpSug", 0 }
+	}
+}
+SpellReplyBar = GenInteraction {
+	genStates = default -usable;
+	hints = {
+			HINT_MAKE_REPLY_BAR,
+			HINT_ALLOW_CHILDREN_TO_WRAP,
+			HINT_WRAP_AFTER_CHILD_COUNT_IF_VERTICAL_SCREEN {
+				word	2
+			}
+	
+	}      
+}
+SpellSuggestTrigger = GenTrigger {
+	moniker = "Vorschlag \\x9fbernehmen";
+	genAttributes = signalInteractionComplete;
+	hints = {
+		HINT_SEEK_REPLY_BAR,
+		HINT_DEFAULT_DEFAULT_ACTION,
+		ATTR_GEN_TRIGGER_INTERACTION_COMMAND {word IC_APPLY}
+		}
+}
+SpellSeparateSuggestList = SuggestList {
+	moniker = "Vorschl\\x8age:";
+	hints = {
+		HINT_PLACE_MONIKER_ABOVE,
+		HINT_ITEM_GROUP_SCROLLABLE,
+ 		HINT_FIXED_SIZE {
+			SpecWidth	<SST_AVG_CHAR_WIDTHS, 32>
+			SpecHeight	<SST_LINES_OF_TEXT, 5>
+			word	5
+		},
+		ATTR_GEN_ITEM_GROUP_SET_MODIFIED_ON_REDUNDANT_SELECTION,
+		ATTR_GEN_SEND_APPLY_MSG_ON_APPLY_EVEN_IF_NOT_MODIFIED
+	}
+	queryMsg = MSG_SUGGEST_LIST_GET_SUGGESTION;
+	applyMsg = MSG_SUGGEST_LIST_SELECT_ENTRY;
+}
+
+SpellSuggestList = SuggestList {
+	moniker = 'V', "Vorschl\\x8age";
+	hints = {
+		HINT_ENSURE_TEMPORARY_DEFAULT,
+/*
+		ATTR_GEN_ITEM_GROUP_STATUS_MSG {
+			word	MSG_SUGGEST_LIST_SELECT_ENTRY
+		},
+*/
+		ATTR_GEN_SEND_APPLY_MSG_ON_APPLY_EVEN_IF_NOT_MODIFIED,
+		ATTR_GEN_ITEM_GROUP_SET_MODIFIED_ON_REDUNDANT_SELECTION,
+		HINT_ITEM_GROUP_MINIMIZE_SIZE
+	}
+	queryMsg = MSG_SUGGEST_LIST_GET_SUGGESTION;
+	applyMsg = MSG_SUGGEST_LIST_SELECT_ENTRY;
+	genStates = default -enabled;
+}
+
+SpellUnknownText = GenText {
+       genAttributes = readOnly;
+       genStates = default -usable;
+       moniker = "Unbekanntes Wort:";
+       textDisplayAttributes = default +singleLineText;
+       hints = {
+		  HINT_FIXED_SIZE {
+			SpecWidth <SST_AVG_CHAR_WIDTHS, 32>
+			SpecHeight <>
+		  }
+       	       }
+}
+SpellReplaceText = GenText {
+#ifdef GPC_SPELL
+	moniker = 'n', "\\x80ndern in:";
+#else
+	moniker = 'n', "\\x80ndern in:";
+#endif
+	textDisplayAttributes = default +singleLineText;
+	maxLength = "SPELL_MAX_WORD_LENGTH-1";
+	genStates = default -enabled;
+	destination = "TO_OBJ_BLOCK_OUTPUT";
+	hints = {
+		  HINT_DEFAULT_FOCUS,
+#ifdef GPC_SPELL
+		  HINT_EXPAND_WIDTH_TO_FIT_PARENT
+#else
+		  HINT_FIXED_SIZE {
+			SpecWidth <SST_AVG_CHAR_WIDTHS, 32>
+			SpecHeight <>
+		  }
+#endif
+	}
+}
+
+SpellCheckAllTrigger = GenTrigger {
+	moniker = 'A', "Alles pr\\x9ffen";
+ 	genStates = default -usable;
+	genAttributes = default +initiatesInputIgnore;
+	action = MSG_SC_CHECK_ENTIRE_DOCUMENT, "TO_OBJ_BLOCK_OUTPUT";
+	hints = {
+		HINT_DEFAULT_DEFAULT_ACTION,
+		HINT_SEEK_REPLY_BAR
+		}
+}
+SpellCheckToEndTrigger = GenTrigger {
+#ifdef GPC_SPELL
+	moniker = 'W', "Weiter pr\\x9ffen";
+#else
+	moniker = 'B', "Bis zum Ende pr\\x9ffen";
+#endif
+ 	genStates = default -usable;
+	genAttributes = default +initiatesInputIgnore;
+	action = MSG_SC_CHECK_TO_END, "TO_OBJ_BLOCK_OUTPUT";
+	hints = {HINT_SEEK_REPLY_BAR}
+}
+
+SpellCheckSelectionTrigger = GenTrigger {
+	moniker = 'u', "Auswahl pr\\x9ffen";
+ 	genStates = default -usable;
+	genAttributes = default +initiatesInputIgnore;
+	action = MSG_SC_CHECK_SELECTION, "TO_OBJ_BLOCK_OUTPUT";
+	hints = {HINT_SEEK_REPLY_BAR}
+}
+/*
+SpellStopSpellCheckTrigger = GenTrigger {
+	moniker = 'B', "Pr\\x9ffung beenden";
+	genStates = default -usable;
+	genAttributes = default +signalInteractionComplete;
+	action = MSG_ABORT_ACTIVE_SPELL, "TO_OBJ_BLOCK_OUTPUT";
+	hints = {HINT_SEEK_REPLY_BAR}
+}
+*/
+SpellCloseTrigger = GenTrigger {
+	genStates = default -usable;
+	hints = {
+		HINT_SEEK_REPLY_BAR,
+		ATTR_GEN_TRIGGER_INTERACTION_COMMAND {
+			word	IC_DISMISS
+		}
+	}
+}
+SpellReplaceTrigger = GenTrigger {
+#ifdef GPC_SPELL
+	moniker = 'E', "Ersetzen";
+#else
+	moniker = 'E', "Ersetzen";
+#endif
+	genAttributes = default +initiatesInputIgnore;
+	action = MSG_SC_REPLACE_WORD, "TO_OBJ_BLOCK_OUTPUT";
+	hints = {
+		HINT_ENSURE_TEMPORARY_DEFAULT
+	}
+}
+SpellReplaceAllTrigger = GenTrigger {
+	genStates = default -enabled;
+#ifdef GPC_SPELL
+	moniker = 'e', "Alles ersetzen";
+#else
+	moniker = 'e', "Alles ersetzen";
+#endif
+	genAttributes = default +initiatesInputIgnore;
+	action = MSG_SC_REPLACE_ALL, "TO_OBJ_BLOCK_OUTPUT";
+	hints = {
+		HINT_ENSURE_TEMPORARY_DEFAULT
+	}
+}
+SpellSkipAllTrigger = GenTrigger {
+	genStates = default -enabled;
+	genAttributes = default +initiatesInputIgnore;
+	moniker = 'm', "Immer ignorieren";
+	action = MSG_SC_IGNORE_WORD, "TO_OBJ_BLOCK_OUTPUT";
+	hints = {
+		HINT_ENSURE_TEMPORARY_DEFAULT
+	}
+}
+
+#ifndef GPC_SPELL
+SpellSkipGroup = GenInteraction {
+	children = SpellSkipTrigger, SpellSkipExplain;
+	genStates = default -enabled;
+	hints = {
+		HINT_ORIENT_CHILDREN_HORIZONTALLY,
+		HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY,
+		HINT_CENTER_CHILDREN_VERTICALLY
+	}
+}
+
+SpellReplaceGroup = GenInteraction {
+	children = SpellReplaceTrigger, SpellReplaceExplain;	  
+	genStates = default -enabled;
+	hints = {
+		HINT_ORIENT_CHILDREN_HORIZONTALLY,
+/*		HINT_EXPAND_WIDTH_TO_FIT_PARENT, */
+		HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY,
+		HINT_CENTER_CHILDREN_VERTICALLY
+	}
+}
+#endif
+
+SpellSuggestGroup = GenInteraction {
+	children = SpellSuggestBox, SpellSuggestExplain;
+	genStates = default -enabled;
+	hints = {
+		HINT_ORIENT_CHILDREN_HORIZONTALLY,
+/*		HINT_EXPAND_WIDTH_TO_FIT_PARENT, */
+		HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY,
+		HINT_CENTER_CHILDREN_VERTICALLY
+	}
+}
+
+SpellReplaceExplain = GenText {
+#ifdef GPC_SPELL
+	genStates = default -usable;
+#endif
+	genAttributes = readOnly;
+	text = "Das falsche Wort durch den neuen Text ersetzen";
+	hints = {
+		  HINT_FIXED_SIZE {
+			SpecWidth <SST_AVG_CHAR_WIDTHS, 40>
+			SpecHeight <>
+		  }
+		}
+}
+SpellSkipExplain = GenText {
+#ifdef GPC_SPELL
+	genStates = default -usable;
+#endif
+	genAttributes = readOnly;
+	text = "Dieses Wort unver\\x8andert lassen";
+	hints = {
+		  HINT_FIXED_SIZE {
+			SpecWidth <SST_AVG_CHAR_WIDTHS, 40>
+			SpecHeight <>
+		  }
+		}
+}
+SpellSuggestExplain = GenText {
+	genAttributes = readOnly;
+	text = "Vorschl\\x8age f\\x9fr die richtige Schreibweise anzeigen";
+	hints = {
+		  HINT_FIXED_SIZE {
+			SpecWidth <SST_AVG_CHAR_WIDTHS, 40>
+			SpecHeight <>
+		  }
+		}
+}
+SpellSkipTrigger = GenTrigger {
+	genAttributes = default +initiatesInputIgnore;
+	moniker = 'I', "Ignorieren";
+	action = MSG_SC_SKIP_WORD, "TO_OBJ_BLOCK_OUTPUT";
+	hints = {
+		HINT_ENSURE_TEMPORARY_DEFAULT
+	}
+}
+
+SpellAddToUserDictTrigger = GenTrigger {
+	genStates = default -enabled;
+#ifdef GPC_SPELL
+	moniker = 't', "Ins W\\x9arterbuch eintragen";
+#else
+	moniker = 't', "Ins Benutzerw\\x9arterbuch eintragen";
+#endif
+	genAttributes = default +initiatesInputIgnore;
+	action = MSG_SC_ADD_UNKNOWN_WORD_TO_USER_DICTIONARY, "TO_OBJ_BLOCK_OUTPUT";
+	hints = {
+#ifdef GPC_SPELL
+		HINT_EXPAND_WIDTH_TO_FIT_PARENT,
+		HINT_CENTER_MONIKER,
+#endif
+		HINT_ENSURE_TEMPORARY_DEFAULT
+	}
+}
+#ifdef GPC_SPELL
+SpellEditUserDictTrigger= GenTrigger {
+	moniker = 'b', "W\\x9arterbuch bearbeiten";
+	genAttributes = default +initiatesInputIgnore;
+	action = MSG_GEN_INTERACTION_INITIATE, SpellEditUserDictionaryControl;
+	hints = {
+		HINT_EXPAND_WIDTH_TO_FIT_PARENT,
+		HINT_CENTER_MONIKER,
+		HINT_ENSURE_TEMPORARY_DEFAULT,
+		HINT_TRIGGER_BRINGS_UP_WINDOW
+	}
+}
+#endif
+SpellEditUserDictionaryControl = EditUserDictionaryControl {
+#ifdef GPC_SPELL
+	moniker = 'b', "W\\x9arterbuch bearbeiten";
+	attributes = default +notUserInitiatable;
+#else
+	moniker = 'b', "Benutzerw\\x9arterbuch bearbeiten";
+#endif
+	output = "TO_OBJ_BLOCK_OUTPUT";
+	genStates = default +enabled;
+	visibility = dialog;
+	hints = {
+		HINT_ENSURE_TEMPORARY_DEFAULT
+	}
+}
+end	SpellControlUI;
+
+start SpellControlToolboxUI, notDetachable;
+SpellToolTrigger = GenTrigger {
+#ifdef GPC_SPELL
+	moniker = list { SpellTCMoniker }
+#else
+	TOOL_MONIKER_LIST(Spell)
+#endif
+	genStates = default -usable;
+	genAttributes = default +initiatesBusyState;
+	action = MSG_GEN_INTERACTION_INITIATE, "TO_OBJ_BLOCK_OUTPUT";
+	hints = { ATTR_GEN_FOCUS_HELP { optr SCHelp } }
+}
+end SpellControlToolboxUI;
+
+start ControlStrings, data;
+chunk SCName = "Rechtschreibpr\\x9ffung";
+chunk SCHelp = "Schreibweise im aktuellen Dokument pr\\x9ffen";
+chunk SpellName = "Schreibweise pr\\x9ffen";
+chunk EditUserDictionaryName = "Benutzerw\\x9arterbuch bearbeiten";
+chunk StatusName = "Statuszeile der Rechtschreibpr\\x9ffung";
+chunk AddToUserDictionaryName = "Wort ins Benutzerw\\x9arterbuch eintragen";
+chunk ReplaceAllName = "Alles ersetzen";
+chunk ReplaceCurrentName = "Ersetzen";
+chunk SkipAllName = "Immer ignorieren";
+chunk SkipCurrentName = "Ignorieren";
+chunk CheckSelectionName = "Auswahl pr\\x9ffen";
+#ifdef GPC_SPELL
+chunk CheckToEndName = "Pr\\x9ffung bis zum Textende fortsetzen";
+#else
+chunk CheckToEndName = "Bis zum Textende pr\\x9ffen";
+#endif
+chunk CheckAllName = "Ganzen Text pr\\x9ffen";
+chunk PopupSuggestName = "Kleine Vorschlagsliste";
+chunk SimpleBoxName = "Einfache Pr\\x9ffungsdialogbox";
+chunk SpellContextName = "Dokumentausschnitt anzeigen";
+chunk SpellCloseName = "Pr\\x9ffungsdialogbox schlie\\xa7en";
+end ControlStrings;
+
+start Strings, data;
+
+chunk SpellInitGenericErrString = {Kein Zugriff auf das Hauptw\x9arterbuch. Die Datei k\x9annte fehlen. Eventuell m\x9fssen Sie die Software neu installieren.\r\rFehlercode: SP-04}
+
+chunk SpellInitOpenErrString = {Das Hauptw\x9arterbuch konnte nicht ge\x9affnet werden. Die Datei k\x9annte fehlen oder ein unbekanntes Format haben.\r\rFehlercode: SP-05}
+
+chunk SpellInitNoMemString = {Nicht genug Speicher zum Laden des W\x9arterbuchs. Bitte schlie\xa7en Sie einige andere Programme.\r\rFehlercode: SP-06}
+
+chunk SpellInitNoUserDictString = {Das Benutzerw\x9arterbuch konnte nicht in den Speicher geladen werden. Bitte schlie\xa7en Sie einige andere Programme.\r\rFehlercode: SP-07}
+
+chunk SpellInitBadLangString = {Das Hauptw\x9arterbuch enth\x8alt die gew\x9fnschte Sprache nicht. \x86berpr\x9ffen Sie die Text-Voreinstellungen.\r\rFehlercode: SP-08}
+
+#ifdef GPC_SPELL
+chunk SpellQueryString = {\1 hat die Auswahl gepr\x9fft. Soll die Pr\x9ffung im restlichen Dokument fortgesetzt werden?}
+chunk SpellEntireDocumentCompletedString = {Die Rechtschreibpr\x9ffung ist abgeschlossen.}
+#else
+chunk SpellEntireDocumentCompletedString = {Dokumentende erreicht.\rDie Rechtschreibpr\x9ffung ist abgeschlossen.}
+#endif
+chunk SpellSelectionCompletedString = {Die Pr\x9ffung der Auswahl ist abgeschlossen.}
+chunk SpellWordCompletedString = {Dieses Wort ist richtig geschrieben.}
+
+chunk SpellNoSuggestionsString = {Keine Vorschl\x8age gefunden}
+chunk SpellExplicitNoSuggestionsString = {Es konnten keine Rechtschreibvorschl\x8age gefunden werden.}
+
+chunk SpellUserDictFullString = {Das Benutzerw\x9arterbuch ist voll. L\x9aschen Sie W\x9arter, bevor Sie neue hinzuf\x9fgen.\r\rFehlercode: SP-09}
+
+chunk SpellUserDictAddGenericString = {Das Wort konnte nicht ins Benutzerw\x9arterbuch eingetragen werden.\rDie Datei k\x9annte besch\x8adigt sein.\r\rFehlercode: SP-10}
+
+chunk SpellUserDictAddWildcardString = {Das Wort konnte nicht ins Benutzerw\x9arterbuch eingetragen werden.\rDie Zeichen '?' und '*' sind nicht erlaubt.\r\rFehlercode: SP-15}
+
+#if FLOPPY_BASED_USER_DICT
+chunk SpellFloppyUserDictString = {Legen Sie gegebenenfalls die Diskette mit dem Benutzerw\x9arterbuch ein.}
+chunk SpellFloppySaveUserDictString = {Legen Sie die Diskette ein, auf der das Benutzerw\x9arterbuch gespeichert werden soll.}
+#endif
+
+/*
+ *	Spell Check Status Strings
+ */
+#ifdef GPC_SPELL
+chunk SpellNotFoundString = {Wort nicht im W\x9arterbuch:}
+#else
+chunk SpellNotFoundString = {Fehlerhaftes oder unbekanntes Wort}
+#endif
+chunk SpellNotFreeString = {Dieses Wort kann nicht allein stehen}
+chunk SpellAccentMisplacedString = {Falsch gesetzter Akzent}
+chunk SpellInvalidTrailingHyphenString = {Ung\x9fltiger Bindestrich am Wortende}
+chunk SpellInvalidLeadingHyphenString = {Ung\x9fltiger Bindestrich am Wortanfang}
+chunk SpellCompoundErrorString = {Falsche Zusammensetzung}
+chunk SpellCapErrorString = {M\x9aglicherweise falsche Gro\xa7- oder Kleinschreibung}
+chunk SpellAErrorString = {Falscher Gebrauch des englischen \"a\"}
+chunk SpellAnErrorString = {Falscher Gebrauch des englischen \"an\"}
+chunk SpellDblWordString = {Doppeltes Wort}
+chunk SpellNoCheckString = {Rechtschreibpr\x9ffung ist nicht aktiv}
+
+/*
+ *	Various error strings
+ */
+#if FLOPPY_BASED_USER_DICT
+chunk	no_save_user_error = {Das Benutzerw\x9arterbuch konnte nicht gespeichert werden,}
+chunk	no_save_user_error2 = {m\x9aglicherweise ist die Diskette voll. (SP-11)}
+#else
+chunk	no_save_user_error = {Das Benutzerw\x9arterbuch konnte nicht gespeichert werden.}
+chunk	no_save_user_error2 = {Die zuletzt gespeicherte Fassung wird wiederhergestellt. (SP-11)}
+#endif
+
+chunk	no_load_user_error = {Das Benutzerw\x9arterbuch konnte nicht geladen werden.}
+chunk	no_load_user_error2 = {Das Benutzerw\x9arterbuch k\x9annte besch\x8adigt sein. (SP-12)}
+
+chunk	load_user_proto_error = {Diese Version des Benutzerw\x9arterbuchs}
+chunk	load_user_proto_error2 = {ist mit dieser Software nicht kompatibel. (SP-13)}
+
+chunk	load_user_mem_error = {Nicht genug Speicher zum Laden des}
+chunk	load_user_mem_error2 = {Benutzerw\x9arterbuchs. Schlie\xa7en Sie andere Programme. (SP-14)}
+
+end Strings;
+
+
