@@ -238,7 +238,9 @@ systems with a single INI file, have no factory entries; their visible list is
 the primary list.
 
 The kernel reads the driver lists `[system] fs`, `font` and `memory` as
-visible lists. The Spooler counts installed printers from the visible
+visible lists. In the GFS layout, GFS.INI (written by gsetup) lists MegaFile, and NET.INI
+lists the BASEBOX host file system driver; the merged list loads MegaFile
+first. The Spooler counts installed printers from the visible
 `[printer] printers` list; the `count` keys are kept for the local-only query.
 
 #### Recovering factory access points
