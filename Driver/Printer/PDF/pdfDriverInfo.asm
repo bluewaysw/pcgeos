@@ -22,7 +22,7 @@ DESCRIPTION:
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
 
 DriverInfo segment lmem LMEM_TYPE_GENERAL
-DefPrinter PD_NATIVE_PDF, "PDF 1.1 (Native, Print to File)", pdfDeviceInfo
+DefPrinter PD_NATIVE_PDF, "PDF (Native, Print to File)", pdfDeviceInfo
 DriverExtendedInfoTable <{}, PrintDevice/2, offset deviceStrings, offset deviceInfoTab>
 PrintDriverInfo <90, PR_DONT_RESEND, isoSubstitutions, asciiTranslations, PDT_PRINTER, FALSE>
 isoSubstitutions chunk.word 0ffffh
