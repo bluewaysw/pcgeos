@@ -85,15 +85,6 @@ static void FStreamFree(Stream *this);
 static void FStreamReset(Stream *str);
 static void FStreamSetPos(Stream *str, long pos1);
 static short FStreamLookChar(Stream *str);
-static long FStreamGetLength(Stream *str);
-static FileHandle FStreamGetFile(Stream *str);
-static Dict *FStreamGetDict(Stream *str);
-static void SubStreamFree(Stream *str);
-static void SubStreamReset(Stream *str);
-static void EOFStreamFree(Stream *str);
-static void EOFStreamReset(Stream *str);
-static short EOFStreamGetChar(Stream *str);
-static short EOFStreamLookChar(Stream *str);
 static void LZWStreamInit(Stream *str, Stream *str2, short early1);
 static void LZWStreamFree(Stream *str);
 static void LZWStreamReset(Stream *str);
@@ -154,7 +145,6 @@ static short CCITTFaxStreamGetWhiteCode(Stream *str);
 static short CCITTFaxStreamGetBlackCode(Stream *str);
 static short CCITTFaxStreamLook13Bits(Stream *str);
 
-static Dict *SubStreamGetDict(Stream *str);
 
 /********************************************************************
  *                      StreamInit
@@ -218,7 +208,7 @@ void StreamFree(Stream *str)
             return;
             /* Substreams do not own their base stream */
         case strSubStream:
-            SubStreamFree(str);
+            ObjFree(&str->dict);
             return;
 
             /* All other streams free the stream they wrap */
@@ -251,7 +241,7 @@ void StreamFree(Stream *str)
             break;
 
         case strEOF:
-            EOFStreamFree(str);
+            /* An EOF stream has no own data */
             break;
 
         case strRC4:
@@ -288,7 +278,7 @@ FileHandle StreamGetFile(Stream *str)
 
     if (str->kind == strFile)
     {
-        return FStreamGetFile(str);
+        return str->u.fs->f;
     }
 
     return StreamGetFile(str->str);
@@ -344,7 +334,7 @@ short StreamGetChar(Stream *str)
             return CCITTFaxStreamGetChar(str);
 
         case strEOF:
-            return EOFStreamGetChar(str);
+            return EOF;
 
         case strRC4:
             return RC4StreamGetChar(str);
@@ -610,7 +600,7 @@ short StreamLookChar(Stream *str)
             return CCITTFaxStreamLookChar(str);
 
         case strEOF:
-            return EOFStreamLookChar(str);
+            return EOF;
 
         case strRC4:
             return RC4StreamLookChar(str);
@@ -728,10 +718,10 @@ Dict *StreamGetDict(Stream *str)
     switch (str->kind)
     {
         case strFile:
-            return FStreamGetDict(str);
+            return getDict(&str->u.fs->dict);
 
         case strSubStream:
-            return SubStreamGetDict(str);
+            return getDict(&str->dict);
     }
 
     return StreamGetDict(str->str);
@@ -767,7 +757,7 @@ void StreamReset(Stream *str)
             break;
 
         case strSubStream:
-            SubStreamReset(str);
+            str->eof = gFalse;
             break;
 
         case strLZW:
@@ -799,7 +789,6 @@ void StreamReset(Stream *str)
             break;
 
         case strEOF:
-            EOFStreamReset(str);
             break;
 
         case strRC4:
@@ -837,7 +826,7 @@ long StreamGetLength(Stream *str)
 
     if (str->kind == strFile)
     {
-        return FStreamGetLength(str);
+        return str->u.fs->length;
     }
 
     return StreamGetLength(str->str);
@@ -2347,11 +2336,6 @@ static short FStreamLookChar(Stream *str)
         !FStreamFillBuf(str)) ? EOF : (*this->bufPtr & 0xff);
 }
 
-static long FStreamGetLength(Stream *str)
-{
-    return str->u.fs->length;
-}
-
 /********************************************************************
  *                      FStreamGetPos
  ********************************************************************
@@ -2373,16 +2357,6 @@ long FStreamGetPos(Stream *str)
     FStream *this = str->u.fs;
 
     return this->bufPos + (this->bufPtr - this->buf);
-}
-
-static FileHandle FStreamGetFile(Stream *str)
-{
-    return str->u.fs->f;
-}
-
-static Dict *FStreamGetDict(Stream *str)
-{
-    return getDict(&str->u.fs->dict);
 }
 
 /********************************************************************
@@ -2414,21 +2388,6 @@ void SubStreamInit(Stream *str, Stream *str1, Obj *dict1)
     str->eof = gFalse;
 }
 
-static void SubStreamFree(Stream *str)
-{
-    ObjFree(&str->dict);
-}
-
-static void SubStreamReset(Stream *str)
-{
-    str->eof = gFalse;
-}
-
-static Dict *SubStreamGetDict(Stream *str)
-{
-    return getDict(&str->dict);
-}
-
 /********************************************************************
  *                      EOFStreamInit
  ********************************************************************
@@ -2452,28 +2411,6 @@ void EOFStreamInit(Stream *str, Stream *str2)
     StreamInit(str);
     str->str = str2;
     str->kind = strEOF;
-}
-
-static void EOFStreamFree(Stream *str)
-{
-    (void)str;
-}
-
-static void EOFStreamReset(Stream *str)
-{
-    (void)str;
-}
-
-static short EOFStreamGetChar(Stream *str)
-{
-    (void)str;
-    return EOF;
-}
-
-static short EOFStreamLookChar(Stream *str)
-{
-    (void)str;
-    return EOF;
 }
 
 #ifdef __BORLANDC__
