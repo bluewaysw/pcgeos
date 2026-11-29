@@ -1248,9 +1248,9 @@ sidecarKey	local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
 		andnf	bp, not (mask IFRF_SIZE)
 		call	InitFileReadLowerString
 		pop	bp
-		jc	readOne
+		LONG jc	readOne
 		tst	bx
-		jz	readOne
+		LONG jz	readOne
 
 		inc	cx			; count the terminating null
 		mov	ss:[factoryHan], bx
@@ -1285,6 +1285,43 @@ noDisabled:
 		mov	ss:[localHan], bx
 		mov	ss:[localSize], cx
 noLocal:
+	;
+	; An ordered list (key.order = local) shows its local entries
+	; before the factory entries, so a local entry can override a
+	; factory entry in lists where the first match wins.
+	;
+		lds	si, ss:[catString]
+		movdw	cxdx, ss:[keyString]
+		call	InitFileListIsLocalFirst
+		jnc	factoryFirst
+		tst	ss:[localHan]
+		jz	factoryFirst
+	;
+	; Filter the factory entries first, then append them to the
+	; local entries. Duplicates of local entries are dropped.
+	;
+		mov	bx, ss:[factoryHan]
+		mov	cx, ss:[factorySize]
+		clr	ax, dx
+		mov	si, ss:[disabledHan]
+		mov	di, ss:[disabledSize]
+		call	InitFileBuildMergedStringBlock	; bx, cx <- factory view
+		jc	freeLocalReadOne
+		mov	ax, bx
+		mov	dx, cx
+		mov	bx, ss:[localHan]
+		mov	cx, ss:[localSize]
+		clr	si, di
+		call	InitFileBuildMergedStringBlock
+		jc	readOne
+		jmp	merged
+
+freeLocalReadOne:
+		mov	bx, ss:[localHan]
+		call	MemFree
+		jmp	readOne
+
+factoryFirst:
 		mov	bx, ss:[factoryHan]
 		mov	cx, ss:[factorySize]
 		mov	ax, ss:[localHan]
@@ -1293,7 +1330,7 @@ noLocal:
 		mov	di, ss:[disabledSize]
 		call	InitFileBuildMergedStringBlock
 		jc	readOne
-
+merged:
 		dec	cx			; match InitFileReadString return value
 		clc
 done:
@@ -2042,6 +2079,119 @@ done:
 	.leave
 	ret
 InitFileBuildDisabledKey	endp
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileBuildOrderKey
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Build category and key.order in caller storage.
+
+PASS:		ds:si - category
+		cx:dx - key
+		es:di - destination category
+		bx:ax - destination order key
+				(MAX_INITFILE_CATEGORY_LENGTH chars each)
+RETURN:		carry set if name is too long
+DESTROYED:	ax,bx,cx,dx,di,si,ds,es
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileBuildOrderKey	proc	far
+	push	bx, ax				; save key destination
+	call	InitFileBuildDisabledKey
+	pop	es, di
+	jc	done
+	;
+	; Replace the ".disabled" suffix with the shorter ".order".
+	;
+	clr	al
+	mov	cx, MAX_INITFILE_CATEGORY_LENGTH
+	repne	scasb				; di <- after the null
+	sub	di, INITFILE_DISABLED_SUFFIX_LENGTH + 1
+	segmov	ds, cs
+	mov	si, offset initFileOrderSuffix
+copySuffix:
+	lodsb
+	stosb
+	tst	al
+	jnz	copySuffix
+	clc
+done:
+	ret
+InitFileBuildOrderKey	endp
+
+initFileOrderSuffix	char	".order", 0
+initFileOrderLocal	char	"local", 0
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileListIsLocalFirst
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	See whether a list key is ordered local-first.
+
+		The order is a normal scalar key, key.order, in the
+		same category. The value "local" (any case) puts the
+		local entries of the primary file before the factory
+		entries. Like every scalar, the first INI file that has
+		the key decides, so a factory INI file can declare the
+		order of its lists.
+
+PASS:		ds:si - category
+		cx:dx - key
+RETURN:		carry set if the list is local-first
+DESTROYED:	nothing
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileListIsLocalFirst	proc	near
+	uses	ax, bx, cx, dx, si, di, bp, ds, es
+orderCategory	local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
+orderKey	local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
+orderValue	local	8 dup (TCHAR)
+	.enter
+
+	segmov	es, ss
+	lea	di, ss:[orderCategory]
+	mov	bx, es
+	lea	ax, ss:[orderKey]
+	call	InitFileBuildOrderKey
+	jc	notLocal
+
+	segmov	ds, ss
+	lea	si, ss:[orderCategory]
+	mov	cx, ds
+	lea	dx, ss:[orderKey]
+	segmov	es, ss
+	lea	di, ss:[orderValue]
+	push	bp
+	mov	bp, size orderValue
+	call	InitFileReadString
+	pop	bp
+	jc	notLocal
+
+	segmov	ds, cs
+	mov	si, offset initFileOrderLocal
+	lea	di, ss:[orderValue]
+compareLoop:
+	lodsb
+	mov	ah, ss:[di]
+	inc	di
+DBCS <	inc	di							>
+	tst	al
+	jz	atEnd
+	or	ah, 0x20			; ASCII letters: ignore case
+	cmp	ah, al
+	jne	notLocal
+	jmp	compareLoop
+atEnd:
+	tst	ah
+	jnz	notLocal
+	stc
+	jmp	done
+notLocal:
+	clc
+done:
+	.leave
+	ret
+InitFileListIsLocalFirst	endp
 
 endif	; INI_STRING_SECTION_TOMBSTONES
 
@@ -4669,6 +4819,22 @@ if INI_STRING_SECTION_TOMBSTONES
 		mov	bx, es
 		lea	ax, ss:[sidecarKey]
 		call	InitFileBuildDisabledKey
+		jc	done
+		segmov	ds, ss
+		lea	si, ss:[sidecarCategory]
+		mov	cx, ds
+		lea	dx, ss:[sidecarKey]
+		call	InitFileDeleteEntryRaw
+	;
+	; A local key.order also differs from the factory state.
+	;
+		lds	si, ss:[catString]
+		movdw	cxdx, ss:[keyString]
+		segmov	es, ss
+		lea	di, ss:[sidecarCategory]
+		mov	bx, es
+		lea	ax, ss:[sidecarKey]
+		call	InitFileBuildOrderKey
 		jc	done
 		segmov	ds, ss
 		lea	si, ss:[sidecarCategory]

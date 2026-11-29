@@ -145,6 +145,10 @@ sub ReadList {
     my @factory = grep {!$disabled{$_}}
                   map {split /,/} ReadValues(\@lower, $key, 0, 1);
     my @local = map {split /,/} ReadValues($layers, $key, 1, 0);
+    # key.order is a scalar: the first file with a value decides.
+    my ($order) = ReadValues($layers, "$key.order", 0, 0);
+    return grep {!$seen{$_}++} (@local, @factory)
+        if defined $order && lc($order) eq 'local' && @local;
     return grep {!$seen{$_}++} (@factory, @local);
 }
 
@@ -411,6 +415,7 @@ sub ResetList {
     FinishRewrite($state);
     delete $state->{layers}[0]{$key};
     delete $state->{layers}[0]{"$key.disabled"};
+    delete $state->{layers}[0]{"$key.order"};
 }
 
 # All lower layers form one factory view.
@@ -470,5 +475,21 @@ Check(join(',', ReadList($state->{layers})) eq 'A,B', 'reset restores the factor
 $state = {layers => [{items => '@deleted'}, {items => 'A'}]};
 ResetList($state, 'items');
 Check(join(',', ReadList($state->{layers})) eq 'A', 'reset removes a whole-key marker');
+
+# Ordered lists: key.order = local puts local entries first.
+$state = {layers => [{items => 'X'}, {items => 'A,*', 'items.order' => 'local'}]};
+Check(join(',', ReadList($state->{layers})) eq 'X,A,*', 'factory-declared order: local entry before catch-all');
+$state->{layers}[0]{'items.order'} = 'factory';
+Check(join(',', ReadList($state->{layers})) eq 'A,*,X', 'primary order overrides factory order');
+$state = {layers => [{items => 'A,X', 'items.disabled' => '*', 'items.order' => 'LOCAL'}, {items => 'A,*'}]};
+Check(join(',', ReadList($state->{layers})) eq 'A,X', 'local-first keeps exclusions and drops duplicates');
+$state = {layers => [{}, {items => 'A,B', 'items.order' => 'local'}]};
+Check(join(',', ReadList($state->{layers})) eq 'A,B', 'local-first without local entries is the factory list');
+$state = {layers => [{items => 'X'}, {items => 'A,B', 'items.order' => 'local'}]};
+DeleteSection($state, 'items', 1);
+Check(join(',', ReadList($state->{layers})) eq 'X,B', 'index follows the local-first order');
+$state = {layers => [{items => 'X', 'items.order' => 'local'}, {items => 'A'}]};
+ResetList($state, 'items');
+Check(join(',', ReadList($state->{layers})) eq 'A', 'reset removes the local order key');
 
 print "PASS: $checks host-side contract checks (GEOS assembly not executed)\n";
