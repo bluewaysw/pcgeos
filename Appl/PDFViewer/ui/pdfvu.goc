@@ -1,30 +1,30 @@
-/*%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-
-	Copyright (c) GlobalPC 1999.  All rights reserved.
-	GLOBALPC CONFIDENTIAL
-
-PROJECT:	GEOS
-MODULE:		PDF Viewer
-FILE:		pdfvu.goc
-
-AUTHOR:		John Mevissen, Mar 26, 1999
-
-ROUTINES:
-	Name			Description
-	----			-----------
-
-REVISION HISTORY:
-	Name		Date		Description
-	----		----		-----------
-	mevissen	3/26/99   	Initial version.
-
-DESCRIPTION:
-
-	
-
-	$Id$
-
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%*/
+/***********************************************************************
+ *
+ *                      Copyright FreeGEOS-Project
+ *              Portions Copyright (c) GlobalPC 1999
+ *
+ *      Licensed under the Apache License, Version 2.0 (the "License");
+ *      you may not use this file except in compliance with the License.
+ *      You may obtain a copy of the License at
+ *
+ *          http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * PROJECT:       FreeGEOS
+ * MODULE:        PDF Viewer
+ * FILE:          pdfvu.goc
+ *
+ * AUTHOR:        Jirka Kunze: 18.08.2026
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      3/31/99   mevissen  Initial version (GlobalPC).
+ *      18.08.26  JK        Relicensed under Apache 2.0, cleanup.
+ *
+ * DESCRIPTION:
+ *     This file contains the resources and code for the PDF Viewer 
+ *     application.
+ ***********************************************************************/
 
 /*
  ***************************************************************************
@@ -32,15 +32,13 @@ DESCRIPTION:
  ***************************************************************************
  */
 
-@include "pdfvu.goh"
-@include "obj.goh"
-@include "catalog.goh"
-@include "xref.goh"
-@include "page.goh"
-@include "gfx.goh"
+@include <stdapp.goh>
+#include "pdfEngine.h"
 #include "graphics.h"
 @include "spool.goh"
 #include "initfile.h"
+#include <Ansi/string.h>
+#include <localize.h>
 
 @include <Objects/gViewCC.goh>
 @include <Objects/gPageCC.goh>
@@ -51,9 +49,22 @@ DESCRIPTION:
 */
 
 void PDFUpdatePageControl (word totalPages, word curPage);
-void PDFSetupGState(optr oself, GStateHandle gstate, Catalog *catalog,
-    word pagenum, Boolean printing);
-VMBlockHandle PDFGetPageGString (optr thisDoc, word pagenum);
+
+/*
+ * The callback registered with the engine via PdfSetProgressCallback
+ * in MSG_GEN_DOCUMENT_PHYSICAL_OPEN; defined near MSG_VIS_DRAW.
+ */
+void PDFDocProgressCallback(dword kind, dword current, dword total, void *userData);
+void PDFDismissProgress(void);
+void PDFShowError(optr msg);
+void PDFUpdateSaveDirText(void);
+
+/*
+ * PDFSetupGState and PDFGetPageGString used to be declared here and
+ * defined further down in this file. Both moved into the PDF engine
+ * (main/pdfEngine.goc, as PdfDrawPage's internals and PdfDecodePage
+ * respectively) -- see pdfEngine.h.
+ */
 
 /*
  ***************************************************************************
@@ -67,8 +78,6 @@ VMBlockHandle PDFGetPageGString (optr thisDoc, word pagenum);
 #define DOCUMENT_WIDTH		(8.5*72)
 #define DOCUMENT_HEIGHT		(11*72)
 
-#define VIEW_BACKGROUND_COLOR	C_WHITE
-
 #define INIT_FILE_CATEGORY		"pdfvu"
 #define INIT_FILE_KEY_VIEW_COLOR	"viewColor"
 
@@ -78,7 +87,19 @@ VMBlockHandle PDFGetPageGString (optr thisDoc, word pagenum);
  ***************************************************************************
  */
 
-GBool stopLoadingImage;		/* set by cancel button to stop image loading */
+/*
+ * Set for the duration of a PdfDecodePage call so
+ * PDFImageInteractionClass's cancel button
+ * (MSG_GEN_GUP_INTERACTION_COMMAND) knows which document's decode to
+ * cancel. PDFImageProgressDialog/PDFImageInteractionClass are
+ * singleton UI objects with no direct link back to whichever
+ * PDFDocumentClass instance is currently decoding, so this tracks it
+ * explicitly -- same single-active-decode assumption the old global
+ * stopLoadingImage flag already made (only one decode happens at a
+ * time), just routed through the engine's per-document cancel flag
+ * instead of a raw bool.
+ */
+PdfDocHandle currentlyDecodingDoc = PDF_NULL_DOC;
 
 Boolean onTV, g_showTools;
 
@@ -89,7 +110,9 @@ Boolean onTV, g_showTools;
  */
 
 @class	PDFProcessClass, GenProcessClass ;
-	@message void MSG_PDF_TOGGLE_OPTIONS();
+    @message void MSG_PDF_TOGGLE_OPTIONS();
+    /* Save Copy As file selector changed folder */
+    @message (GEN_FILE_SELECTOR_NOTIFICATION_MSG) MSG_PDF_SAVE_DIR_SELECTED;
 @endc   /* end of class definition */
 
 
@@ -117,40 +140,66 @@ Boolean onTV, g_showTools;
  * Sent to app model when the Save dialog is acknowledged.
  */
 
+@message void MSG_PDF_DOCUMENT_REPORT_ERROR(word err);
+/*
+ * Queued to ourselves when decoding/drawing a page failed; shows the
+ * error dialog outside of MSG_VIS_DRAW/printing.
+ */
+
+@message void MSG_PDF_DOCUMENT_SHOW_INFO();
+/*
+ * Sent to app model by File > Document Info: fills and opens PDFInfoDB.
+ */
+
+@message void MSG_PDF_DOCUMENT_GOTO_DEST(word page, sdword docY);
+/*
+ * Go to a link target: page (1-based) and y in document coordinates of
+ * that page, -1 = top of the page (F4).
+ */
 
 /* data from the 'pdf doc' object in xpdf */
 
+/*
+ * All PDF-internal state (XRef, Catalog, decoded-page cache, scratch
+ * VM file) now lives behind this one opaque handle in the PDF engine
+ * (see pdfEngine.h). PDFDoc_xref/PDFDoc_catalog/PDFDoc_gstringFile/
+ * PDFDoc_pageData/PDFDoc_ok used to be separate instance vars here;
+ * they're gone, PDFDoc_engine replaces them.
+ */
+@instance  PdfDocHandle	PDFDoc_engine = PDF_NULL_DOC;
 
-@instance  XRef 	PDFDoc_xref = {0, 0, 0, 0, 0, 0, 0, {0, {0}}};	/* needed to find "objects" in pdf file */
-
-@instance  Catalog	PDFDoc_catalog = {0, 0, 0, 0, {0, {0}}, {0, {0}}, 0}; /* catalog of page descriptions */
-
-@instance  char		PDFDoc_gstringFileName[PATH_LENGTH_ZT];
-					/* VM scratch file name */
-
-@instance  VMFileHandle	PDFDoc_gstringFile = 0; /* handle to VM scratch file */
-
-@instance  MemHandle	PDFDoc_pageData = 0; /* array of gstring handles */
+/*
+ * The file the engine was opened from. Ownership of this FileHandle
+ * stays with the UI (see PdfOpen's contract in pdfEngine.h) -- we
+ * used to reach into PDFDoc_xref.fHan for this (MSG_PDF_DOCUMENT_
+ * SAVE_FILE_NOW), which isn't possible any more now that XRef is an
+ * engine-internal detail.
+ */
+@instance  FileHandle	PDFDoc_sourceFile = 0;
 
 @instance  word		PDFDoc_pageNum = 1;  /* current page num on display */
 
-@instance  GBool 	PDFDoc_ok;	/* true if pdf doc is okay */
-
 @instance  Point    PDFDoc_bounds = {0, 0};  /* view bounds of current page */
 
-@instance  int      PDFDoc_pageCount = 0;   /* current number of pages in the gstring file */
+/* Page whose decode error was already reported (0 = none), so every
+ * redraw of a broken page doesn't pop up the dialog again. */
+@instance  word		PDFDoc_errorPage = 0;
 
-/* User can 'save' this document to SP_DOCUMENT if this value is TRUE. */
-@instance  Boolean	PDFDoc_saveable = FALSE;
+/* Page whose decode the user stopped (0 = none). MSG_VIS_DRAW leaves it
+ * blank instead of decoding again -- closing the progress dialog causes
+ * a redraw, which would otherwise restart the decode right away.
+ * Cleared when the user navigates (also to the same page again). */
+@instance  word		PDFDoc_cancelledPage = 0;
 
 @endc
 
-#define PDFDOC_PAGE_COUNT_LIMIT 30
-
+/* PDFDOC_PAGE_COUNT_LIMIT used to be defined here (30); the page-cache
+ * eviction it controlled now lives entirely in the engine as
+ * PDF_MAX_CACHED_PAGES (main/pdfEngine.goc) -- the UI doesn't manage
+ * the cache any more. */
 
 @class  PDFDocumentControlClass, GenDocumentControlClass ;
 @endc
-
 
 @class PDFImageInteractionClass, GenInteractionClass ;
 @endc
@@ -160,6 +209,20 @@ Boolean onTV, g_showTools;
 @class PDFPageControlClass, GenPageControlClass;
 @endc
 
+/*
+ * Password entry field: GEOS text objects have no hidden mode (the
+ * VTES_HIDDEN text style is not implemented by the text library), so the
+ * typed characters are kept in instance data and only '*' are shown.
+ * Editing is limited to typing and Backspace; clipboard and quick
+ * copy are blocked.
+ */
+@class PDFPasswordTextClass, GenTextClass;
+    /* copy the password (without '*') into buf, returns its length */
+    @message word MSG_PDF_PASSWORD_TEXT_GET(char *buf);
+    @instance char PDFPTI_password[PDF_PASSWORD_BUF_SIZE] = "";
+    @instance word PDFPTI_length = 0;
+@endc
+
 @classdecl	PDFDocumentControlClass ;
 @classdecl	PDFImageInteractionClass ;
 
@@ -167,6 +230,7 @@ Boolean onTV, g_showTools;
 @classdecl	PDFDocumentClass ;
 
 @classdecl  PDFPageControlClass;
+@classdecl  PDFPasswordTextClass;
 
 /*
  ***************************************************************************
@@ -204,11 +268,11 @@ Boolean onTV, g_showTools;
      * (so the GenDisplayControl would otherwise never have been built).
      */
     gcnList(MANUFACTURER_ID_GEOWORKS,MGCNLT_ACTIVE_LIST) = 
-    	@PDFDocumentControlObj,
-	@PDFDisplayControl, 
-	@PDFViewControl,
-	@PDFPrintControl,
-	@PDFPageControl;
+        @PDFDocumentControlObj,
+        @PDFDisplayControl, 
+        @PDFViewControl,
+        @PDFPrintControl,
+        @PDFPageControl;
     /*
      * The GenDocumentControl object must also be on the "application startup"
      * list so the application can manipulate documents when started as a
@@ -222,24 +286,24 @@ Boolean onTV, g_showTools;
      * save them.
      */
     gcnList(MANUFACTURER_ID_GEOWORKS,GAGCNLT_SELF_LOAD_OPTIONS) =
-	@PDFDocumentControlObj,
-	@PDFDisplayControl,
+        @PDFDocumentControlObj,
+        @PDFDisplayControl,
         @PDFViewControl,
-	@PDFPrintControl,
+        @PDFPrintControl,
 @ifdef COPY_PAGE
-	@PDFEditControl,
+        @PDFEditControl,
 @endif
         @PDFPageControl;
 
     gcnList(MANUFACTURER_ID_GEOWORKS,GAGCNLT_STARTUP_LOAD_OPTIONS) = 
-	@PageTools;
+        @PageTools;
 
     /*
      * Specify the INI file category [Con 6.3] under which to save all options
      * for this application.
      */
     ATTR_GEN_INIT_FILE_CATEGORY = "PDFViewer";
-	 ATTR_GEN_HELP_FILE = "PDFView";
+    ATTR_GEN_HELP_FILE = "PDFView";
     ATTR_GEN_APPLICATION_PRINT_CONTROL = @PDFPrintControl;
 }
 
@@ -256,24 +320,25 @@ Boolean onTV, g_showTools;
 @object GenPrimaryClass PDFPrimary  = {
     GI_comp = @PDFFileMenu, 
 @ifdef COPY_PAGE
-		@PDFEditControl,
+        @PDFEditControl,
 @endif
-    		@PDFViewMenu, 
-		@PDFSaveDB,
-		@PDFOptionsMenu,
-		@PDFWindowMenu,
-		@Toolbar,
-		@PDFDisplayGroup,
-		@PDFPageProgressDialog,
-    		@PDFImageProgressDialog;
-	 HINT_PRIMARY_NO_FILE_MENU;
-//    HINT_PRIMARY_FULL_SCREEN;
+        @PDFViewMenu, 
+        @PDFSaveDB,
+        @PDFPasswordDB,
+        @PDFInfoDB,
+        @PDFOptionsMenu,
+        @PDFWindowMenu,
+        @Toolbar,
+        @PDFDisplayGroup,
+        @PDFPageProgressDialog,
+        @PDFImageProgressDialog;
+    HINT_PRIMARY_NO_FILE_MENU;
     ATTR_GEN_HELP_CONTEXT = "TOC";
 }
 
 @object GenInteractionClass PDFFileMenu = {
-	 GI_visMoniker = 'F', "File" ;   /* need moniker now - jfh */
-	 /*
+    GI_visMoniker = 'F', "File" ;   /* need moniker now - jfh */
+    /*
      * Turn this thing into the File menu for the application. In an ideal
      * world, we could just turn the GenDocumentControl object into the
      * File menu and be done with it (it is a subclass of GenInteraction,
@@ -281,50 +346,45 @@ Boolean onTV, g_showTools;
      * can only be a GIV_ORGANIZATIONAL interaction, so we have a separate
      * GIV_POPUP interaction to contain it.
      */
-	 GI_comp =
-	 @PDFDocumentOpenTrigger,
-    @PDFDocumentControlObj,
-		@PDFDocumentSave,
-		@PDFPrintControl,
+    GI_comp =
+        @PDFDocumentOpenTrigger,
+        @PDFDocumentControlObj,
+        @PDFDocumentSave,
+        @PDFDocumentInfo,
+        @PDFPrintControl,
 
-	 @PDFExitAppTrigger;
+        @PDFExitAppTrigger;
 
-	 GII_visibility = GIV_POPUP;
+    GII_visibility = GIV_POPUP;
 
-
-	 /* to get the open menu item (so that we can open more than one doc -
-	  * setting to viewer removes that open menu) we'll provide it ourselves
-	  * which also means we'll need to add our own close item...
-	  * and if the user has the Open menu item turned on (in
-	  * configureUI we turn off our custom item in OPEN_APP) - jfh */
-//    ATTR_GEN_INTERACTION_GROUP_TYPE = (GIGT_FILE_MENU);
+    /* to get the open menu item (so that we can open more than one doc -
+     * setting to viewer removes that open menu) we'll provide it ourselves
+     * which also means we'll need to add our own close item...
+     * and if the user has the Open menu item turned on (in
+     * configureUI we turn off our custom item in OPEN_APP) - jfh */
 }
 
 @object GenTriggerClass PDFDocumentOpenTrigger = {
-	 GI_visMoniker = 'O', "Open";
-	 GTI_destination = @PDFDocumentControlObj;
-	 GTI_actionMsg = MSG_GEN_DOCUMENT_CONTROL_INITIATE_OPEN_DOC;
-	 HINT_TRIGGER_BRINGS_UP_WINDOW;
+    GI_visMoniker = 'O', "Open";
+    GTI_destination = @PDFDocumentControlObj;
+    GTI_actionMsg = MSG_GEN_DOCUMENT_CONTROL_INITIATE_OPEN_DOC;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
 }
 
 @object GenTriggerClass PDFExitAppTrigger = {
-	 GI_visMoniker = 'x', "Exit PDF Viewer";
-	 GI_kbdAccelerator = @specificUI F3;
-	 GTI_destination = @PDFApp;
-	 GTI_actionMsg = MSG_META_QUIT;
+    GI_visMoniker = 'x', "Exit PDF Viewer";
+    GI_kbdAccelerator = @specificUI F3;
+    GTI_destination = @PDFApp;
+    GTI_actionMsg = MSG_META_QUIT;
 }
 
 @object GenInteractionClass PDFViewMenu = {
-	GI_comp = @PDFViewControl,
-		  @PDFPageControl;
+    GI_comp = @PDFViewControl,
+        @PDFPageControl;
 
-	GII_visibility = GIV_POPUP;
-	ATTR_GEN_INTERACTION_GROUP_TYPE = (GIGT_VIEW_MENU);
+    GII_visibility = GIV_POPUP;
+    ATTR_GEN_INTERACTION_GROUP_TYPE = (GIGT_VIEW_MENU);
 }
-
-//@object GenInteractionClass PDFViewControlGroup = {
-//	GI_comp = @PDFViewControl;
-//}
 
 @object GenViewControlClass PDFViewControl = {
 
@@ -339,43 +399,40 @@ Boolean onTV, g_showTools;
             UIIL_BEGINNING,
             GVCF_ZOOM_IN | GVCF_ZOOM_OUT | GVCF_MAIN_100
             | GVCF_CUSTOM_SCALE | GVCF_REDUCE | GVCF_100 | GVCF_ENLARGE
-            | GVCF_BIG_ENLARGE
+            | GVCF_BIG_ENLARGE | GVCF_MAIN_SCALE_TO_FIT | GVCF_SCALE_TO_FIT
         }
     };
 
 }
 
 @object PDFPageControlClass PDFPageControl = {
-//	 GCI_output = (TO_APP_TARGET);
-	 ATTR_GEN_DESTINATION_CLASS = &PDFDocumentClass;
+    ATTR_GEN_DESTINATION_CLASS = &PDFDocumentClass;
     ATTR_GEN_CONTROL_REQUIRE_UI = GPCF_FIRST_PAGE | GPCF_LAST_PAGE;
     ATTR_GEN_CONTROL_REQUIRE_TOOLBOX_UI = GPCTF_FIRST_PAGE | GPCTF_LAST_PAGE;
-/*
-    HINT_GEN_CONTROL_SCALABLE_UI_DATA [1] = 
-    { 
-	{GCSUIC_SET_TOOLBOX_FEATURES_IF_APP_FEATURE_OFF,
-	 0,
-	 GPCTF_PREVIOUS_PAGE | GPCTF_GOTO_PAGE |
-	 GPCTF_NEXT_PAGE
-	}
-    };
-*/
+    /*
+        HINT_GEN_CONTROL_SCALABLE_UI_DATA [1] = 
+        { 
+            {GCSUIC_SET_TOOLBOX_FEATURES_IF_APP_FEATURE_OFF,
+             0,
+             GPCTF_PREVIOUS_PAGE | GPCTF_GOTO_PAGE |
+             GPCTF_NEXT_PAGE
+            }
+        };
+     */
 }
 
 @object GenInteractionClass PDFOptionsMenu = {
-	GI_visMoniker = 'O', "Options";
-	GI_comp = @PDFToolsToggle;
-	GII_visibility = GIV_POPUP;
+    GI_visMoniker = 'O', "Options";
+    GI_comp = @PDFToolsToggle;
+    GII_visibility = GIV_POPUP;
 }
 
 @visMoniker PDFHideToolsMoniker = "Hide Tool Bar";
 @visMoniker PDFShowToolsMoniker = "Show Tool Bar";
 @object GenTriggerClass PDFToolsToggle = {
-	GTI_destination = process;
-	GTI_actionMsg = MSG_PDF_TOGGLE_OPTIONS;
+    GTI_destination = process;
+    GTI_actionMsg = MSG_PDF_TOGGLE_OPTIONS;
 }
-
-
 
 @object GenInteractionClass PDFWindowMenu = {
     /*
@@ -419,24 +476,23 @@ Boolean onTV, g_showTools;
      * Special attributes for working with DOS files. By default, the document
      * control is set to manipulate VM files with full support. In our case,
      * we need to not only turn off GDCA_VM_FILE, but also set GDCA_NATIVE, to
-	  * indicate we are dealing with files in the native format of the
-	  * filesystem, rather than the virtual filesystem (with 32-character names,
-	  * etc.) that GEOS provides.
+     * indicate we are dealing with files in the native format of the
+     * filesystem, rather than the virtual filesystem (with 32-character names,
+     * etc.) that GEOS provides.
      *
      * Turn off various features we don't feel like supporting (user-settable
      * empty document) or that we figure the filesystem can't support (templates
      * and shared documents, which rely on extended attributes and the VM
      * system, respectively).
      */
-	 GDCI_attrs = ((GDCM_VIEWER << GDCA_MODE_OFFSET) |
-			 GDCA_DOS_FILE_DENY_WRITE |
-          GDCA_DO_NOT_SAVE_FILES |
-			 GDCA_NATIVE |
-		  	 GDCA_MULTIPLE_OPEN_FILES |
-			 (GDCT_OPEN << GDCA_CURRENT_TASK_OFFSET));
+    GDCI_attrs = ((GDCM_VIEWER << GDCA_MODE_OFFSET) |
+        GDCA_DOS_FILE_DENY_WRITE |
+        GDCA_DO_NOT_SAVE_FILES |
+        GDCA_NATIVE |
+        GDCA_MULTIPLE_OPEN_FILES |
+        (GDCT_OPEN << GDCA_CURRENT_TASK_OFFSET));
 
-
-	 GDCI_features = 0;
+    GDCI_features = 0;
 
     /*
      * Text to display in the header area of the primary when no
@@ -452,15 +508,15 @@ Boolean onTV, g_showTools;
 
     /* only offer to open non-GEOS files (which a pdf file must be) */
 
-	 GDCI_selectorType = GFST_NON_GEOS_FILES;
+    GDCI_selectorType = GFST_NON_GEOS_FILES;
 
 }
 
 @object GenInteractionClass Toolbar = {
     GI_comp = 	@PrintTools,
-		@EditTools,
-		@PageTools,
-		@ViewTools;
+        @EditTools,
+        @PageTools,
+        @ViewTools;
 
     HINT_TOOLBOX;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
@@ -479,16 +535,16 @@ Boolean onTV, g_showTools;
     HINT_MINIMIZE_CHILD_SPACING;
 }
 @object GenToolGroupClass EditTools = {
-	 GTGI_controller = @PDFEditControl;
+    GTGI_controller = @PDFEditControl;
 
-	 HINT_SAME_ORIENTATION_AS_PARENT;
-	 HINT_MINIMIZE_CHILD_SPACING;
+    HINT_SAME_ORIENTATION_AS_PARENT;
+    HINT_MINIMIZE_CHILD_SPACING;
 }
 @object GenToolGroupClass PageTools = {
-	 GTGI_controller = @PDFPageControl;
+    GTGI_controller = @PDFPageControl;
 
-	 HINT_SAME_ORIENTATION_AS_PARENT;
-	 HINT_MINIMIZE_CHILD_SPACING;
+    HINT_SAME_ORIENTATION_AS_PARENT;
+    HINT_MINIMIZE_CHILD_SPACING;
 }
 @object GenToolGroupClass ViewTools = {
     GTGI_controller = @PDFViewControl;
@@ -500,16 +556,16 @@ Boolean onTV, g_showTools;
 @object PrintControlClass PDFPrintControl = {
     GI_states = @default | GS_ENABLED;
     PCI_attrs = (@default & ~(PCA_SEE_IF_DOC_WILL_FIT | PCA_TEXT_MODE))
-    	| PCA_MARK_APP_BUSY
+        | PCA_MARK_APP_BUSY
         | PCA_SHOW_PROGRESS
-	| PCA_PROGRESS_PAGE;
+        | PCA_PROGRESS_PAGE;
 
     PCI_output = (TO_APP_MODEL);
     PCI_docNameOutput = (TO_APP_MODEL);
 
     PCI_docSizeInfo = { ( 8.5 * 72 ), ( 11 * 72 ), PT_PAPER,
-			{ ( 0 ), ( 0 ),
-			  ( 0 ), ( 0 ) } };
+        { ( 0 ), ( 0 ),
+          ( 0 ), ( 0 ) } };
 }
 
 @object GenInteractionClass PDFPageProgressDialog = {
@@ -589,94 +645,243 @@ Boolean onTV, g_showTools;
 @object GenEditControlClass PDFEditControl = {
     GII_visibility = GIV_POPUP;
     ATTR_GEN_INTERACTION_GROUP_TYPE = GIGT_EDIT_MENU;
-	 ATTR_GEN_CONTROL_PROHIBIT_UI = GECF_UNDO | GECF_CUT | GECF_PASTE |
-											  GECF_SELECT_ALL | GECF_DELETE;
-	 ATTR_GEN_CONTROL_PROHIBIT_TOOLBOX_UI = GECTF_UNDO | GECTF_CUT | GECTF_PASTE |
-	                                        GECTF_SELECT_ALL | GECF_DELETE;
-//    GCI_output = (TO_APP_TARGET);
+    ATTR_GEN_CONTROL_PROHIBIT_UI = GECF_UNDO | GECF_CUT | GECF_PASTE |
+        GECF_SELECT_ALL | GECF_DELETE;
+    ATTR_GEN_CONTROL_PROHIBIT_TOOLBOX_UI = GECTF_UNDO | GECTF_CUT | GECTF_PASTE |
+        GECTF_SELECT_ALL | GECF_DELETE;
 }
 
 @endif
 
-
 @object GenTriggerClass PDFDocumentSave = {
-	 GI_visMoniker = 'S', "Save";
-	 GI_attrs = @default & ~(GS_USABLE);
-	 GTI_destination = (TO_APP_MODEL);
-	 GTI_actionMsg = MSG_PDF_DOCUMENT_SAVE;
-	 ATTR_GEN_DESTINATION_CLASS = &PDFDocumentClass;
-	 HINT_TRIGGER_BRINGS_UP_WINDOW;
+    GI_visMoniker = 'C', "Save Copy As...";
+    GI_states = @default & ~GS_ENABLED;
+    GTI_destination = (TO_APP_MODEL);
+    GTI_actionMsg = MSG_PDF_DOCUMENT_SAVE;
+    ATTR_GEN_DESTINATION_CLASS = &PDFDocumentClass;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
 }
 
+@object GenTriggerClass PDFDocumentInfo = {
+    GI_visMoniker = 'I', "Document Info...";
+    GI_states = @default & ~GS_ENABLED;
+    GTI_destination = (TO_APP_MODEL);
+    GTI_actionMsg = MSG_PDF_DOCUMENT_SHOW_INFO;
+    ATTR_GEN_DESTINATION_CLASS = &PDFDocumentClass;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
+}
 
 /*
- * Save Dialog Box
+ * Document Info dialog: entries of the /Info dictionary (filled by
+ * MSG_PDF_DOCUMENT_SHOW_INFO).
+ */
+@object GenInteractionClass PDFInfoDB = {
+    GI_visMoniker = "Document Info";
+    GI_comp = @PDFInfoTitle,
+        @PDFInfoAuthor,
+        @PDFInfoSubject,
+        @PDFInfoKeywords,
+        @PDFInfoCreator,
+        @PDFInfoProducer,
+        @PDFInfoCreated,
+        @PDFInfoModified,
+        @PDFInfoPages;
+    GII_type = GIT_NOTIFICATION;
+    GII_visibility = GIV_DIALOG;
+    GII_attrs = @default | GIA_NOT_USER_INITIATABLE;
+    HINT_CENTER_CHILDREN_ON_MONIKERS;
+}
+
+@object GenTextClass PDFInfoTitle = {
+    GI_visMoniker = "Title:";
+    GI_attrs = @default | GA_READ_ONLY;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = {SST_AVG_CHAR_WIDTHS | 40, 0, 0};
+}
+
+@object GenTextClass PDFInfoAuthor = {
+    GI_visMoniker = "Author:";
+    GI_attrs = @default | GA_READ_ONLY;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = {SST_AVG_CHAR_WIDTHS | 40, 0, 0};
+}
+
+@object GenTextClass PDFInfoSubject = {
+    GI_visMoniker = "Subject:";
+    GI_attrs = @default | GA_READ_ONLY;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = {SST_AVG_CHAR_WIDTHS | 40, 0, 0};
+}
+
+@object GenTextClass PDFInfoKeywords = {
+    GI_visMoniker = "Keywords:";
+    GI_attrs = @default | GA_READ_ONLY;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = {SST_AVG_CHAR_WIDTHS | 40, 0, 0};
+}
+
+@object GenTextClass PDFInfoCreator = {
+    GI_visMoniker = "Application:";
+    GI_attrs = @default | GA_READ_ONLY;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = {SST_AVG_CHAR_WIDTHS | 40, 0, 0};
+}
+
+@object GenTextClass PDFInfoProducer = {
+    GI_visMoniker = "PDF Producer:";
+    GI_attrs = @default | GA_READ_ONLY;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = {SST_AVG_CHAR_WIDTHS | 40, 0, 0};
+}
+
+@object GenTextClass PDFInfoCreated = {
+    GI_visMoniker = "Created:";
+    GI_attrs = @default | GA_READ_ONLY;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = {SST_AVG_CHAR_WIDTHS | 40, 0, 0};
+}
+
+@object GenTextClass PDFInfoModified = {
+    GI_visMoniker = "Modified:";
+    GI_attrs = @default | GA_READ_ONLY;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = {SST_AVG_CHAR_WIDTHS | 40, 0, 0};
+}
+
+@object GenTextClass PDFInfoPages = {
+    GI_visMoniker = "Pages:";
+    GI_attrs = @default | GA_READ_ONLY;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = {SST_AVG_CHAR_WIDTHS | 40, 0, 0};
+}
+
+/*
+ * Save Copy As dialog -- laid out like the document control's own
+ * "Save As" dialog (CommonUI cmainUIDocumentControl.ui, FileSaveAsSummons)
+ * so it looks the same as in other GEOS applications.
  */
 @object GenInteractionClass PDFSaveDB =
 {
-    GI_visMoniker = "Save File";
-	 GI_comp = @PDFSaveNameStuff,
-				  @PDFSaveFileSel,
-				  @PDFSaveTrigger,
-				  @PDFCancelTrigger;
+    GI_visMoniker = "Save Copy As";
+    GI_comp = @PDFSaveGlyph,
+        @PDFSaveFileSel,
+        @PDFSaveDirText,
+        @PDFFileName,
+        @PDFSaveTrigger,
+        @PDFCancelTrigger;
+    GII_type = GIT_COMMAND;
     GII_visibility = GIV_DIALOG;
-    GII_attrs = GIA_NOT_USER_INITIATABLE | GIA_MODAL;
+    GII_attrs = @default | GIA_NOT_USER_INITIATABLE | GIA_MODAL;
     ATTR_GEN_HELP_CONTEXT = "SaveDB";
-    HINT_ORIENT_CHILDREN_VERTICALLY;
-    HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
 
-@object GenInteractionClass PDFSaveNameStuff = {
-	 GI_comp = @PDFFileName, @PDFNameWarn;
-	 HINT_EXPAND_WIDTH_TO_FIT_PARENT;
-	 HINT_ORIENT_CHILDREN_HORIZONTALLY;
-	 HINT_CENTER_CHILDREN_VERTICALLY;
+@object GenGlyphClass PDFSaveGlyph = {
+    GI_visMoniker = "Save document with a new name.";
+    HINT_CENTER_MONIKER;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
-@object GenTextClass PDFFileName = {
-	 GI_visMoniker = "File Name:";
-	 GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
-	 GTXI_maxLength = (12);
-	 ATTR_GEN_TEXT_LEGAL_DOS_FILENAMES;
-	 ATTR_GEN_TEXT_MAKE_UPPERCASE;
-	 ATTR_GEN_TEXT_SET_OBJECT_ENABLED_WHEN_TEXT_EXISTS = @PDFSaveTrigger;
-	 HINT_FIXED_SIZE = {SST_AVG_CHAR_WIDTHS | 16, 0, 0};
-	 HINT_TEXT_WHITE_WASH_COLOR;
-	 HINT_DEFAULT_FOCUS;
-}
-
-@object GenGlyphClass PDFNameWarn = {
-	 GI_visMoniker = "(DOS file name ending in .PDF)";
-}
 @object GenFileSelectorClass PDFSaveFileSel = {
-	 GFSI_fileCriteria = FSFC_MASK_CASE_INSENSITIVE |
-					 FSFC_DIRS |
-					 FSFC_NON_GEOS_FILES;
-	 GFSI_attrs = @default | FSA_SHOW_FILES_DISABLED;
-	 ATTR_GEN_PATH_DATA = {SP_DOCUMENT, "."};
-	 ATTR_GEN_FILE_SELECTOR_NAME_MASK = {"*.PDF"};
-	 HINT_FILE_SELECTOR_NUMBER_OF_FILES_TO_SHOW = 12;
-	 HINT_FILE_SELECTOR_FILE_LIST_WIDTH = 40;
+    GFSI_fileCriteria = FSFC_MASK_CASE_INSENSITIVE |
+        FSFC_DIRS |
+        FSFC_NON_GEOS_FILES;
+    GFSI_attrs = @default | FSA_SHOW_FILES_DISABLED;
+    GFSI_destination = process;
+    GFSI_notificationMsg = MSG_PDF_SAVE_DIR_SELECTED;
+    ATTR_GEN_PATH_DATA = {SP_DOCUMENT, "."};
+    ATTR_GEN_FILE_SELECTOR_NAME_MASK = {"*.PDF"};
+    HINT_FILE_SELECTOR_SINGLE_ACTION;
+}
+
+@object GenTextClass PDFSaveDirText = {
+    GI_attrs = @default | GA_READ_ONLY;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+}
+
+/* Native (DOS) file, so the name is limited to 8.3 */
+@object GenTextClass PDFFileName = {
+    GI_visMoniker = "New Name:";
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    GTXI_maxLength = (12);
+    ATTR_GEN_TEXT_LEGAL_DOS_FILENAMES;
+    ATTR_GEN_TEXT_MAKE_UPPERCASE;
+    ATTR_GEN_TEXT_SET_OBJECT_ENABLED_WHEN_TEXT_EXISTS = @PDFSaveTrigger;
+    HINT_FIXED_SIZE = {SST_AVG_CHAR_WIDTHS | 14, 0, 0};
+    HINT_DEFAULT_FOCUS;
 }
 
 @object GenTriggerClass PDFSaveTrigger =
 {
-    GI_visMoniker = "Save";
-	 GI_states = @default &~GS_ENABLED;
-	 GTI_destination = (TO_APP_MODEL);
+    GI_visMoniker = 'a', "Save";
+    GI_states = @default & ~GS_ENABLED;
+    GTI_destination = (TO_APP_MODEL);
     GTI_actionMsg = MSG_PDF_DOCUMENT_SAVE_FILE_NOW;
     ATTR_GEN_DESTINATION_CLASS = &PDFDocumentClass;
     HINT_SEEK_REPLY_BAR;
-	 HINT_DEFAULT_DEFAULT_ACTION;
+    HINT_DEFAULT_DEFAULT_ACTION;
 }
 
 @object GenTriggerClass PDFCancelTrigger =
 {
-	 GI_visMoniker = "Cancel";
     GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
-	 HINT_SEEK_REPLY_BAR;
+    HINT_SEEK_REPLY_BAR;
+    ATTR_GEN_TRIGGER_INTERACTION_COMMAND = IC_DISMISS;
 }
 
+/*
+ * Password dialog for encrypted PDFs, run with UserDoDialog from
+ * MSG_GEN_DOCUMENT_PHYSICAL_OPEN (see PDFAskPassword).
+ */
+@object GenInteractionClass PDFPasswordDB =
+{
+    GI_visMoniker = "Password";
+    GI_comp = @PDFPasswordGlyph,
+        @PDFPasswordWrongGlyph,
+        @PDFPasswordText,
+        @PDFPasswordOK,
+        @PDFPasswordCancel;
+    GII_type = GIT_COMMAND;
+    GII_visibility = GIV_DIALOG;
+    GII_attrs = @default | GIA_NOT_USER_INITIATABLE | GIA_MODAL |
+        GIA_INITIATED_VIA_USER_DO_DIALOG;
+}
+
+@object GenGlyphClass PDFPasswordGlyph = {
+    GI_visMoniker = "This document is password protected.";
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+}
+
+@object GenGlyphClass PDFPasswordWrongGlyph = {
+    GI_visMoniker = "The password is not correct. Please try again.";
+    GI_states = @default & ~GS_USABLE;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+}
+
+/* PDF passwords are at most 32 bytes */
+@object PDFPasswordTextClass PDFPasswordText = {
+    GI_visMoniker = 'P', "Password:";
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    GTXI_maxLength = (32);
+    HINT_FIXED_SIZE = {SST_AVG_CHAR_WIDTHS | 24, 0, 0};
+    HINT_DEFAULT_FOCUS;
+}
+
+@object GenTriggerClass PDFPasswordOK =
+{
+    GI_visMoniker = "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    ATTR_GEN_TRIGGER_INTERACTION_COMMAND = IC_OK;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+
+@object GenTriggerClass PDFPasswordCancel =
+{
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    ATTR_GEN_TRIGGER_INTERACTION_COMMAND = IC_DISMISS;
+    HINT_SEEK_REPLY_BAR;
+}
 
 @end Interface ;
 
@@ -702,9 +907,9 @@ Boolean onTV, g_showTools;
     GDGI_documentClass = &PDFDocumentClass;
 
     GDGI_attrs = (GDGA_NATIVE |
-			     GDGA_APPLICATION_THREAD |
-			     GDGA_AUTOMATIC_UNDO_INTERACTION |
-			     GDGA_CONTENT_DOES_NOT_MANAGE_CHILDREN);
+        GDGA_APPLICATION_THREAD |
+        GDGA_AUTOMATIC_UNDO_INTERACTION |
+        GDGA_CONTENT_DOES_NOT_MANAGE_CHILDREN);
 
     /*
      * In order to display multiple documents, we cannot have just a single
@@ -731,9 +936,9 @@ Boolean onTV, g_showTools;
     /*
      * Document protocol
      */
-/*    GDGI_protocolMajor = DOCUMENT_PROTOCOL_MAJOR;
-    GDGI_protocolMinor = DOCUMENT_PROTOCOL_MINOR;
-*/
+    /*    GDGI_protocolMajor = DOCUMENT_PROTOCOL_MAJOR;
+        GDGI_protocolMinor = DOCUMENT_PROTOCOL_MINOR;
+     */
     /*
      * Pointer to the GenDocumentControl
      */
@@ -758,9 +963,9 @@ Boolean onTV, g_showTools;
      * room) to be 70% of the screen (field) width, and 55% of the screen
      * height.
     HINT_INITIAL_SIZE = {
-	SST_PCT_OF_FIELD_WIDTH | PCT_100,
-	SST_PCT_OF_FIELD_HEIGHT | PCT_75,
-	0
+        SST_PCT_OF_FIELD_WIDTH | PCT_100,
+        SST_PCT_OF_FIELD_HEIGHT | PCT_75,
+        0
     };
      */
 
@@ -794,8 +999,8 @@ Boolean onTV, g_showTools;
     GI_comp = @PDFView;
     HINT_DEFAULT_FOCUS;
     HINT_DEFAULT_TARGET;
-/*    ATTR_GEN_DISPLAY_NOT_MINIMIZABLE;
-*/
+    /*    ATTR_GEN_DISPLAY_NOT_MINIMIZABLE;
+     */
 }
 
 @object GenViewClass PDFView = {
@@ -806,8 +1011,8 @@ Boolean onTV, g_showTools;
     GVI_docBounds = {0, 0, DOCUMENT_WIDTH, DOCUMENT_HEIGHT};
 
     GVI_attrs = @default | GVA_CONTROLLED;
-	 GVI_horizAttrs = @default | GVDA_SCROLLABLE | GVDA_NO_LARGER_THAN_CONTENT;
-	 GVI_vertAttrs  = @default | GVDA_SCROLLABLE | GVDA_NO_LARGER_THAN_CONTENT;
+    GVI_horizAttrs = @default | GVDA_SCROLLABLE | GVDA_NO_LARGER_THAN_CONTENT;
+    GVI_vertAttrs  = @default | GVDA_SCROLLABLE | GVDA_NO_LARGER_THAN_CONTENT;
 
     HINT_DEFAULT_FOCUS;
     HINT_DEFAULT_TARGET;
@@ -821,143 +1026,146 @@ Boolean onTV, g_showTools;
 
 @end DisplayUI ;
 
-
 @start StringResource, data;
 
 @chunk char PDFOpenError[] = "PDF Viewer encountered an error while trying to "
-                        "open the file.  The file may be corrupt or may not "
+                        "open the file. The file may be corrupt or may not "
                         "be a PDF file.";
+
+@chunk char PDFOpenEncryptedError[] = "This PDF file is encrypted with a method "
+                        "PDF Viewer does not support. The file itself is not corrupt.";
+
+@chunk char PDFOutOfMemoryError[] = "There is not enough memory to open the "
+                        "file or to display this page.";
+
+@chunk char PDFPageError[] = "PDF Viewer could not display this page. "
+                        "The page may be damaged or use features that are "
+                        "not supported.";
+
+@chunk TCHAR PDFSaveToDirStr[] = "Saving to Folder: ";
 
 @chunk TCHAR SaveFileExistsStr[] = "The file already exists - please choose another name.";
 
-@chunk TCHAR SaveFileErrorStr[] = "Unkown error in saving file - try again possibly with a different file name.";
+@chunk TCHAR SaveFileErrorStr[] = "Unknown error in saving file - try again possibly with a different file name.";
+
+/* Name of the clipboard item made by Copy (max. CLIPBOARD_ITEM_NAME_LENGTH) */
+@chunk TCHAR PDFClipboardItemName[] = "PDFViewer Page";
 
 @end StringResource;
 
 
-/***********************************************************************
- *		MSG_GEN_PROCESS_OPEN_APPLICATION for PDFProcessClass
- ***********************************************************************
+/********************************************************************
+ *                      MSG_GEN_PROCESS_OPEN_APPLICATION for PDFProcessClass
+ ********************************************************************
+ * SYNOPSIS:      Set up the UI when the application starts.
  *
- * SYNOPSIS:
- * PARAMETERS:		AppAttachFlags		attachFlags,
- *       			MemHandle		launchBlock,
- *       			MemHandle 		extraState);
+ * PARAMETERS:    attachFlags           Attach flags.
+ *                launchBlock           Launch block.
+ *                extraState            Extra state block.
  *
- * SIDE EFFECTS:
+ * RETURNS:       void
  *
- * STRATEGY:
+ * STRATEGY:      Hide our Open trigger if the user configured the standard one;
+ *                show or hide the tool bar as set in the INI file.
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	dhunter		3/21/2000	Initial version
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      3/21/2000  dhunter   Initial version
+ *******************************************************************/
 @method PDFProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
 {
-//    DisplayScheme ds;
- word		optionsSet;
- Boolean	initError;
+    word		optionsSet;
+    Boolean	initError;
 
+    /* Hide our Open trigger if the standard one is configured */
+    InitFileReadInteger("uiFeatures", "docControlOptions", &optionsSet);
+    if (optionsSet & 8192)
+        @send PDFDocumentOpenTrigger::MSG_GEN_SET_NOT_USABLE(
+            VUM_DELAYED_VIA_APP_QUEUE);
 
-	/* turn off our custom open menu if open menu item was turned on
-	 * using Prefs/ConfigureUI - jfh */
-	InitFileReadInteger("uiFeatures", "docControlOptions", &optionsSet);
-	if (optionsSet & 8192)
-		@send PDFDocumentOpenTrigger::MSG_GEN_SET_NOT_USABLE(
-																 VUM_DELAYED_VIA_APP_QUEUE);
+    /* Show the tool bar or not */
+    initError = InitFileReadBoolean("pdfvu", "tools", &g_showTools);
+    if (initError) g_showTools = TRUE;
+    if (g_showTools) {
+        @send PDFToolsToggle::MSG_GEN_USE_VIS_MONIKER(
+            OptrToChunk(@PDFHideToolsMoniker),
+            VUM_DELAYED_VIA_APP_QUEUE);
+        @send Toolbar::MSG_GEN_SET_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
+    }
+    else {
+        @send PDFToolsToggle::MSG_GEN_USE_VIS_MONIKER(
+            OptrToChunk(@PDFShowToolsMoniker),
+            VUM_DELAYED_VIA_APP_QUEUE);
+        @send Toolbar::MSG_GEN_SET_NOT_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
+    }
 
+    @callsuper();
 
-	/* show the tool bar or not */
-	initError = InitFileReadBoolean("pdfvu", "tools", &g_showTools);
-	if (initError) g_showTools = TRUE;
-	if (g_showTools) {
-		@send PDFToolsToggle::MSG_GEN_USE_VIS_MONIKER(
-							OptrToChunk(@PDFHideToolsMoniker),
-							VUM_DELAYED_VIA_APP_QUEUE);
-		@send Toolbar::MSG_GEN_SET_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
-		}
-	else {
-		@send PDFToolsToggle::MSG_GEN_USE_VIS_MONIKER(
-							OptrToChunk(@PDFShowToolsMoniker),
-							VUM_DELAYED_VIA_APP_QUEUE);
-		@send Toolbar::MSG_GEN_SET_NOT_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
-		}
-
-	 @callsuper();
-
-/*    @call application::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
-    if ((((ds.DS_displayType) & DT_DISP_ASPECT_RATIO)
-	    >> DT_DISP_ASPECT_RATIO_OFFSET) == DAR_TV)
-		  onTV = TRUE;
-	 else  */
-		  onTV = FALSE;
+    onTV = FALSE;
 
 }
 
 
-/***********************************************************************
- *		MSG_GEN_PROCESS_CREATE_NEW_STATE_FILE for PDFProcessClass
- ***********************************************************************
- * SYNOPSIS:     System wants us to create a new state file and
- *               return a memblock
- * PARAMETERS:   MemHandle appInstanceReference
- * RETURNS:      word (VMFileHandle) - State file
- * SIDE EFFECTS: none
- * STRATEGY:     Simply return a NullHandle so we don't create a
- *               new state file.
+/********************************************************************
+ *      MSG_GEN_PROCESS_CREATE_NEW_STATE_FILE for PDFProcessClass
+ ********************************************************************
+ * SYNOPSIS:      Do not create a state file.
+ *
+ * PARAMETERS:    appInstanceReference  Not used.
+ *
+ * RETURNS:       VMFileHandle          NullHandle.
+ *
+ * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	dhunter		5/9/2000	Initial version
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      5/9/2000  dhunter   Initial version
+ *******************************************************************/
 @method PDFProcessClass, MSG_GEN_PROCESS_CREATE_NEW_STATE_FILE
 {
     return( NullHandle );
 }
 
-/***********************************************************************
- *		MSG_PDF_TOGGLE_OPTIONS for PDFProcessClass
- ***********************************************************************
- * SYNOPSIS:     Toggles tool bar on and off
+/********************************************************************
+ *                      MSG_PDF_TOGGLE_OPTIONS for PDFProcessClass
+ ********************************************************************
+ * SYNOPSIS:      Show or hide the tool bar and save the setting in the INI
+ *                file.
  *
- * PARAMETERS:   none
- * RETURNS:      none
- * SIDE EFFECTS: none
+ * PARAMETERS:    none
+ *
+ * RETURNS:       void
+ *
  * STRATEGY:
  *
- *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	jfh		11/15/02	Initial version
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      11/15/02  jfh       Initial version
+ *******************************************************************/
 @method PDFProcessClass, MSG_PDF_TOGGLE_OPTIONS
 {
 
-	/* toggle the UI */
-	if (g_showTools) {
-		g_showTools = FALSE;
-		@send PDFToolsToggle::MSG_GEN_USE_VIS_MONIKER(
-							OptrToChunk(@PDFShowToolsMoniker),
-							VUM_DELAYED_VIA_APP_QUEUE);
-		@send Toolbar::MSG_GEN_SET_NOT_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
-		}
-	else {
-		g_showTools = TRUE;
-		@send PDFToolsToggle::MSG_GEN_USE_VIS_MONIKER(
-							OptrToChunk(@PDFHideToolsMoniker),
-							VUM_DELAYED_VIA_APP_QUEUE);
-		@send Toolbar::MSG_GEN_SET_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
-		}
+    if (g_showTools) {
+        g_showTools = FALSE;
+        @send PDFToolsToggle::MSG_GEN_USE_VIS_MONIKER(
+            OptrToChunk(@PDFShowToolsMoniker),
+            VUM_DELAYED_VIA_APP_QUEUE);
+        @send Toolbar::MSG_GEN_SET_NOT_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
+    }
+    else {
+        g_showTools = TRUE;
+        @send PDFToolsToggle::MSG_GEN_USE_VIS_MONIKER(
+            OptrToChunk(@PDFHideToolsMoniker),
+            VUM_DELAYED_VIA_APP_QUEUE);
+        @send Toolbar::MSG_GEN_SET_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
+    }
 
-	/* and change the .ini */
-	InitFileWriteBoolean("pdfvu", "tools", g_showTools);
-   InitFileSave();
+    /* Save the setting */
+    InitFileWriteBoolean("pdfvu", "tools", g_showTools);
+    InitFileSave();
 
 }
 
@@ -968,82 +1176,69 @@ Boolean onTV, g_showTools;
  */
 
 
-/***********************************************************************
- *		MSG_GEN_DOCUMENT_CONTROL_FILE_CHANGED for PDFDocumentControlClass
- ***********************************************************************
+@if 1
+/********************************************************************
+ *      MSG_GEN_DOCUMENT_CONTROL_FILE_CHANGED for PDFDocumentControlClass
+ ********************************************************************
+ * SYNOPSIS:      Update the print and page controls when the current document
+ *                changes.
  *
- * SYNOPSIS:	Set the print control output when the current doc
- *		changes.
+ * PARAMETERS:    dup                   Ptr to the file change parameters.
  *
- * PARAMETERS:	void (DocumentFileChangedParams dup = ss:bp);
- * SIDE EFFECTS:    
+ * RETURNS:       void
  *
  * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	4/23/99   	Initial Revision
- *
- ***********************************************************************/
-@if 1
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentControlClass, MSG_GEN_DOCUMENT_CONTROL_FILE_CHANGED
 {
     @callsuper();
-    /*
-     * If no current document, exit
-     */
 
     if (dup->DFCP_name[0] == '\0') {
-	return;
+        return;
     }
-    /*
-     * Tell the document to tell the print controller its # of pages
-     */
-	 @send dup->DFCP_document::
-	MSG_PDF_DOCUMENT_TELL_PRINT_CONTROL_NUM_PAGES();
+    @send dup->DFCP_document::
+        MSG_PDF_DOCUMENT_TELL_PRINT_CONTROL_NUM_PAGES();
 
-	/* and update the page controller */
-	@send dup->DFCP_document::MSG_PDF_DOCUMENT_UPDATE_PAGE_CONTROL();
+    @send dup->DFCP_document::MSG_PDF_DOCUMENT_UPDATE_PAGE_CONTROL();
 
-}	/* End of MSG_GEN_DOCUMENT_CONTROL_FILE_CHANGED.	*/
+}
 @endif
 
 
-/***********************************************************************
- *		MSG_GEN_DOCUMENT_CONTROL_CONFIGURE_FILE_SELECTOR for PDFDocumentControlClass
- ***********************************************************************
+/********************************************************************
+ *      MSG_GEN_DOCUMENT_CONTROL_CONFIGURE_FILE_SELECTOR
+ *      for PDFDocumentControlClass
+ ********************************************************************
+ * SYNOPSIS:      Show only *.pdf files (any case) in the file selector.
  *
- * SYNOPSIS:	    Tweak the file selector to only display .pdf files.
- * PARAMETERS: 	    void (optr fileSelector = cx:dx, word flags = bp);
-
- * SIDE EFFECTS:    
+ * PARAMETERS:    fileSelector          File selector.
+ *                flags                 Not used.
+ *
+ * RETURNS:       void
  *
  * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	5/18/99   	Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      5/18/99   mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentControlClass, MSG_GEN_DOCUMENT_CONTROL_CONFIGURE_FILE_SELECTOR
 {
     FileSelectorFileCriteria	attrs;
 
-/*
- * Set the file-match mask
- */
     @call fileSelector::MSG_GEN_FILE_SELECTOR_SET_MASK("*.pdf");
 
-/*
- * OR in the case-insensitive bit for matching.
- */
     attrs = @call fileSelector::MSG_GEN_FILE_SELECTOR_GET_FILE_CRITERIA();
     attrs |= FSFC_MASK_CASE_INSENSITIVE;
     @call fileSelector::MSG_GEN_FILE_SELECTOR_SET_FILE_CRITERIA(attrs);
 
-}	/* End of MSG_GEN_DOCUMENT_CONTROL_CONFIGURE_FILE_SELECTOR.	*/
+}
 
 /*
  ***************************************************************************
@@ -1051,68 +1246,289 @@ Boolean onTV, g_showTools;
  ***************************************************************************
  */
 
-/***********************************************************************
- *		MSG_VIS_RECALC_SIZE for PDFDocumentClass
- ***********************************************************************
- * SYNOPSIS:	    Specify how big we want the document object to be
- * PARAMETERS:	    SizeAsDWord (word width, word height)
- * SIDE EFFECTS:    none
+/********************************************************************
+ *                      MSG_VIS_RECALC_SIZE for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Return the size of the current page.
  *
- * STRATEGY:	    We ignore the suggested width and height and insist
- *		    on our predetermined dimensions.
+ * PARAMETERS:    width                 Not used.
+ *                height                Not used.
+ *
+ * RETURNS:       SizeAsDWord           Page size from PDFDoc_bounds.
+ *
+ * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name	Date		Description
- *	----	----		-----------
- *	tony	8/91		Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_VIS_RECALC_SIZE
 {
     return( MAKE_SIZE_DWORD(pself->PDFDoc_bounds.P_x, pself->PDFDoc_bounds.P_y) );
 }
 
 
-/***********************************************************************
- *		MSG_GEN_DOCUMENT_PHYSICAL_OPEN for PDFDocumentClass
- ***********************************************************************
+/********************************************************************
+ *                      PDFPasswordTextShow
+ ********************************************************************
+ * SYNOPSIS:      Show one "*" for each typed password char.
  *
- * SYNOPSIS:	    
- * PARAMETERS:		word *fileOrError = multipleax,
- *		        DocumentCommonParams *params = ss:bp)
+ * PARAMETERS:    oself                 Password text object.
+ *                len                   Number of chars.
  *
- * RETURNS:		Boolean (true if error)
- * SIDE EFFECTS:    
+ * RETURNS:       void
  *
- * NOTES:
- *	We intercept this message, because it's a handy place to return
- *	an error if the file isn't really a pdf file -- GEOS document
- *	control will realize the file isn't open and continue appropriately.
- *
- *	The code is ported from the PDFDoc constructor.
+ * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	3/30/99   	Initial Revision
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+static void
+PDFPasswordTextShow(optr oself, word len)
+{
+    char stars[PDF_PASSWORD_BUF_SIZE];
+
+    memset(stars, '*', len);
+    stars[len] = 0;
+    @call oself::MSG_VIS_TEXT_REPLACE_ALL_PTR(stars, len);
+}
+
+/********************************************************************
+ *                      MSG_META_KBD_CHAR for PDFPasswordTextClass
+ ********************************************************************
+ * SYNOPSIS:      Collect password chars; the text shows only "*".
  *
- ***********************************************************************/
+ * PARAMETERS:    character             Char.
+ *                flags                 Char flags.
+ *                state                 Shift state.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      Printable keys go into PDFPTI_password, Backspace removes the
+ *                last one. Other keys (function keys, shortcuts) go to the
+ *                superclass; text editing keys are ignored.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+@method PDFPasswordTextClass, MSG_META_KBD_CHAR
+{
+    if (flags & CF_RELEASE) {
+        @callsuper();
+        return;
+    }
+    if ((character >> 8) == CS_BSW &&
+        !(flags & ((SS_LCTRL | SS_RCTRL | SS_LALT | SS_RALT) << 8))) {
+        if ((character & 0xff) >= ' ' &&
+            pself->PDFPTI_length < PDF_PASSWORD_BUF_SIZE - 1) {
+            pself->PDFPTI_password[pself->PDFPTI_length++] =
+                (char)(character & 0xff);
+            PDFPasswordTextShow(oself, pself->PDFPTI_length);
+        }
+        return;
+    }
+    switch (character) {
+    case ((CS_CONTROL << 8) | VC_BACKSPACE):
+        if (pself->PDFPTI_length) {
+            pself->PDFPTI_password[--pself->PDFPTI_length] = 0;
+            PDFPasswordTextShow(oself, pself->PDFPTI_length);
+        }
+        break;
+    case ((CS_CONTROL << 8) | VC_ENTER):
+    case ((CS_CONTROL << 8) | VC_TAB):
+    case ((CS_CONTROL << 8) | VC_ESCAPE):
+        @callsuper();
+        break;
+    default:
+        if ((character >> 8) != CS_BSW) {
+            /* function keys, shortcuts etc. -- but no text editing */
+            switch (character & 0xff) {
+            case VC_DEL:
+                break;
+            default:
+                @callsuper();
+                break;
+            }
+        }
+        break;
+    }
+}
+
+/********************************************************************
+ *                      MSG_VIS_TEXT_DELETE_ALL for PDFPasswordTextClass
+ ********************************************************************
+ * SYNOPSIS:      Clear the password and the text.
+ *
+ * PARAMETERS:    none
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+@method PDFPasswordTextClass, MSG_VIS_TEXT_DELETE_ALL
+{
+    memset(pself->PDFPTI_password, 0, sizeof(pself->PDFPTI_password));
+    pself->PDFPTI_length = 0;
+    @callsuper();
+}
+
+/********************************************************************
+ *                      MSG_PDF_PASSWORD_TEXT_GET for PDFPasswordTextClass
+ ********************************************************************
+ * SYNOPSIS:      Return the typed password.
+ *
+ * PARAMETERS:    buf                   Ptr to the buffer (PDF_PASSWORD_BUF_SIZE
+ *                                      bytes).
+ *
+ * RETURNS:       word                  Length of the password.
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+@method PDFPasswordTextClass, MSG_PDF_PASSWORD_TEXT_GET
+{
+    memcpy(buf, pself->PDFPTI_password, pself->PDFPTI_length);
+    buf[pself->PDFPTI_length] = 0;
+    return pself->PDFPTI_length;
+}
+
+/********************************************************************
+ *      MSG_META_CLIPBOARD_CUT/COPY/PASTE for PDFPasswordTextClass
+ ********************************************************************
+ * SYNOPSIS:      Do not cut, copy or paste the password (ignored).
+ *
+ * PARAMETERS:    none
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+@method PDFPasswordTextClass, MSG_META_CLIPBOARD_CUT,
+                              MSG_META_CLIPBOARD_COPY,
+                              MSG_META_CLIPBOARD_PASTE
+{
+}
+
+/********************************************************************
+ *                      MSG_META_START_MOVE_COPY for PDFPasswordTextClass
+ ********************************************************************
+ * SYNOPSIS:      Ignore quick copy of the password.
+ *
+ * PARAMETERS:    retVal                Ptr to the mouse return data.
+ *                xPosition             Not used.
+ *                yPosition             Not used.
+ *                inputState            Not used.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+@method PDFPasswordTextClass, MSG_META_START_MOVE_COPY
+{
+    /* consume quick copy; tell the UI the event was handled */
+    retVal->flags = MRF_PROCESSED;
+}
+
+/********************************************************************
+ *                      PDFAskPassword
+ ********************************************************************
+ * SYNOPSIS:      Ask for the password of an encrypted PDF.
+ *
+ * PARAMETERS:    *password             Ptr to the password buffer (out).
+ *                retry                 TRUE after a wrong password (shows a
+ *                                      hint).
+ *
+ * RETURNS:       Boolean               TRUE with the password, FALSE if the
+ *                                      user cancelled.
+ *
+ * STRATEGY:      Runs in PHYSICAL_OPEN (not inside a draw): a modal
+ *                UserDoDialog is safe. The text is cleared at once, so the
+ *                password does not stay in the UI.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+static Boolean
+PDFAskPassword(char *password, Boolean retry)
+{
+    word len;
+
+    if (retry) {
+        @call PDFPasswordWrongGlyph::MSG_GEN_SET_USABLE(VUM_NOW);
+    } else {
+        @call PDFPasswordWrongGlyph::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
+    }
+    @call PDFPasswordText::MSG_VIS_TEXT_DELETE_ALL();
+
+    if (UserDoDialog(@PDFPasswordDB) != IC_OK) {
+        @call PDFPasswordText::MSG_VIS_TEXT_DELETE_ALL();
+        return FALSE;
+    }
+
+    len = @call PDFPasswordText::MSG_PDF_PASSWORD_TEXT_GET(password);
+    @call PDFPasswordText::MSG_VIS_TEXT_DELETE_ALL();
+    if (len) {
+        LocalGeosToCodePage(password, len, CODE_PAGE_LATIN_1, '?');
+    }
+    return TRUE;
+}
+
+/********************************************************************
+ *                      MSG_GEN_DOCUMENT_PHYSICAL_OPEN for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Open the PDF file with the engine.
+ *
+ * PARAMETERS:    fileOrError           Ptr to the file handle or error (out).
+ *                params                Ptr to the document parameters.
+ *
+ * RETURNS:       Boolean               TRUE on error.
+ *
+ * STRATEGY:      The superclass opens the file, then PdfOpen reads it.
+ *                Encrypted files try the empty password first, then ask. Files
+ *                that are not PDF are closed again with an error message.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      3/30/99   mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_GEN_DOCUMENT_PHYSICAL_OPEN
 {
     Boolean status;
-    Obj catDict;
-    char *p;
-    long numPages = 0;
+    PdfError err;
+    PdfDocHandle engine = PDF_NULL_DOC;
+    char password[PDF_PASSWORD_BUF_SIZE];
+    Boolean retry;
+    Boolean cancelled = FALSE;
 
-  /* setup */
-    pself->PDFDoc_ok = gFalse;
-    pself->PDFDoc_gstringFile = 0;
-
-    XRefInitNull(&pself->PDFDoc_xref);
-    CatalogInitNull(&pself->PDFDoc_catalog);
-
-
-/* use superclass to open file; return if error */
+    pself->PDFDoc_engine = PDF_NULL_DOC;
+    pself->PDFDoc_sourceFile = 0;
 
     status = @callsuper();
     if (status) return(status);
@@ -1121,858 +1537,614 @@ Boolean onTV, g_showTools;
 
     if (!*fileOrError) return (TRUE);
 
-/* read pdf params from file */
-/* Read in xref data */
+    pself->PDFDoc_sourceFile = *fileOrError;
 
-    XRefInit(&pself->PDFDoc_xref, *fileOrError);
+    /* PdfOpen reads the xref table and the catalog of the open file */
 
-    if (!XRefIsOk(&pself->PDFDoc_xref)) {
-	EC_WARNING(-1);
-//	error(-1, "Couldn't read xref table");
-	goto errorClose;
-  }
-
-  /*
-   * Open the VM file that will hold the page-describing gstrings.
-   * It's a temp file, so put it in the wastebasket.
-   */
-    p = pself->PDFDoc_gstringFileName;
-    FileConstructFullPath(&p, sizeof(pself->PDFDoc_gstringFileName), 
-			  SP_WASTE_BASKET,
-			  "", TRUE);
-
-    pself->PDFDoc_gstringFile = 
-	VMOpen(pself->PDFDoc_gstringFileName, 
-	       VMAF_FORCE_READ_WRITE | VMAF_USE_BLOCK_LEVEL_SYNCHRONIZATION,
-	       VMO_TEMP_FILE, 
-	       0);
-
-    if (!pself->PDFDoc_gstringFile) {
-	EC_WARNING(-1);
-	goto errorClose;
+    /* Encrypted: try the empty password first, then ask */
+    password[0] = 0;
+    retry = FALSE;
+    for (;;) {
+        err = PdfOpen(*fileOrError, password, &engine);
+        if (err != PDF_ERR_PASSWORD) {
+            break;
+        }
+        if (!PDFAskPassword(password, retry)) {
+            cancelled = TRUE;
+            break;
+        }
+        retry = TRUE;
     }
-/*
- * Set single-thread access of VM file
- */
-//    VMSetAttributes(pself->PDFDoc_gstringFile,
-//		    VMA_SINGLE_THREAD_ACCESS, 0);
+    memset(password, 0, sizeof(password));
+    pself = ObjDerefGen(oself);
+    pself->PDFDoc_engine = engine;
+    if (err != PDF_OK) {
+        goto errorClose;
+    }
 
-  // read catalog
+    pself->PDFDoc_pageNum = 1;
 
-    XRefGetCatalog(&pself->PDFDoc_xref, &catDict);
-    CatalogInit(&pself->PDFDoc_catalog, 
-		&catDict, 
-		pself->PDFDoc_gstringFile,
-		&pself->PDFDoc_xref);
+    /* Page and image progress through PDFDocProgressCallback */
+    PdfSetProgressCallback(pself->PDFDoc_engine, PDFDocProgressCallback, NULL);
 
-    ObjFree(&catDict);
-    if (!CatalogIsOk(&pself->PDFDoc_catalog)) {
-	EC_WARNING(-1);
-//    error(-1, "Couldn't read page catalog");
-	goto errorClose;
-  }
+    PDFUpdatePageControl(PdfGetPageCount(pself->PDFDoc_engine), 1);
 
-  // done
-    pself->PDFDoc_ok = gTrue;
-
-    numPages = CatalogGetNumPages(&pself->PDFDoc_catalog);
-    pself->PDFDoc_pageCount = 0;
-
-    pself->PDFDoc_pageData = MemAlloc(numPages * sizeof(VMBlockHandle),
-				      HF_SWAPABLE,
-				      HAF_ZERO_INIT | HAF_NO_ERR);
-  /*
-   * Set current page, tell controller # of pages -- XXX: how is this
-	* done when switching between multiple docs?  jfh - tell the control
-	* in MSG_GEN_DOCUMENT_CONTROL_FILE_CHANGED
-   */
-	 pself->PDFDoc_pageNum = 1;
-
-    PDFUpdatePageControl(numPages, 1);
-
-    /* opened okay -- return carry clear. */
-
-  return FALSE;
-
+    return FALSE;
 
 errorClose:
 
     pself = ObjDerefGen(oself);
-/*
- * Free any allocated memory
- */
-    CatalogFree(&pself->PDFDoc_catalog);
-    XRefFree(&pself->PDFDoc_xref);
-/*
- * Close & delete the scratch vm file, if opened
- */
-    if (pself->PDFDoc_gstringFile) {
-	VMClose(pself->PDFDoc_gstringFile, FALSE);
-	FileDelete(pself->PDFDoc_gstringFileName);
-    }
+    PdfClose(pself->PDFDoc_engine);
+    pself->PDFDoc_engine = PDF_NULL_DOC;
 
-/* 
- * Close the doc file by hand -- the system opened it fine, but we don't think
- * it looks like a PDF file.
- */
+    /* Not a PDF: close the file again */
 
     FileClose(*fileOrError, FALSE);
     *fileOrError = 0;
+    pself->PDFDoc_sourceFile = 0;
 
-/*
- * Display an error message.
- */
+    /* Encrypted files get their own message */
 
-    UserStandardDialogOptr(NULL, NULL, NullOptr, NullOptr,
-      @PDFOpenError,
-      (CDT_ERROR << CDBF_DIALOG_TYPE_OFFSET) |
-      (GIT_NOTIFICATION << CDBF_INTERACTION_TYPE_OFFSET));
+    if (cancelled) {
+        /* password dialog cancelled: nothing to report */
+    } else if (err == PDF_ERR_ENCRYPTED) {
+        PDFShowError(@PDFOpenEncryptedError);
+    } else if (err == PDF_ERR_OUT_OF_MEMORY) {
+        PDFShowError(@PDFOutOfMemoryError);
+    } else {
+        PDFShowError(@PDFOpenError);
+    }
 
     return TRUE;
 
-}	/* End of MSG_GEN_DOCUMENT_PHYSICAL_OPEN.	*/
+}
 
 
-/***********************************************************************
- *	MSG_GEN_DOCUMENT_ATTACH_UI_TO_DOCUMENT for PDFDocumentClass
- ***********************************************************************
+/********************************************************************
+ *      MSG_GEN_DOCUMENT_ATTACH_UI_TO_DOCUMENT for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Set the view color for files outside the GEOS tree on a TV.
  *
- * SYNOPSIS:	    Adjust the UI for this document
- * PARAMETERS:	    
- * SIDE EFFECTS:    Changes view object in duplicated document resource
+ * PARAMETERS:    none
  *
- * STRATEGY:	Change the view color to the gray level specified in
- *		INI if both of the following conditions are met:
+ * RETURNS:       void
  *
- *		1. The user is running on the TV
- *		2. The file is located outside of the GEOS tree.
- *
- *		Additionally, if the file is not located under 
- *		SP_DOCUMENT, set a flag to later enable the Save button.
+ * STRATEGY:      The gray level comes from the INI file.
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	dhunter		3/21/2000	Initial version
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      3/21/2000  dhunter   Initial version
+ *******************************************************************/
 @method PDFDocumentClass, MSG_GEN_DOCUMENT_ATTACH_UI_TO_DOCUMENT
 {
     GenFilePath *ppath = ObjVarFindData(oself, ATTR_GEN_PATH_DATA);
     word gray;
 
     if (onTV && ppath != NULL && FileComparePaths(NULL, SP_TOP, 
-	ppath->GFP_path, ppath->GFP_disk) > PCT_SUBDIR)
+        ppath->GFP_path, ppath->GFP_disk) > PCT_SUBDIR)
     {
-	if (!InitFileReadInteger(INIT_FILE_CATEGORY, INIT_FILE_KEY_VIEW_COLOR, &gray))
-	{
-	    optr view = @call @genParent::MSG_GEN_DOCUMENT_GROUP_GET_VIEW();
-	    view = ConstructOptr(pself->GDI_display, 
-		OptrToChunk(view));
-	    @call view::MSG_GEN_VIEW_SET_COLOR(gray, CF_RGB, (gray << 8) | gray);
-	}
+        if (!InitFileReadInteger(INIT_FILE_CATEGORY, INIT_FILE_KEY_VIEW_COLOR, &gray))
+        {
+            optr view = @call @genParent::MSG_GEN_DOCUMENT_GROUP_GET_VIEW();
+            view = ConstructOptr(pself->GDI_display, 
+                OptrToChunk(view));
+            @call view::MSG_GEN_VIEW_SET_COLOR(gray, CF_RGB, (gray << 8) | gray);
+        }
     }
-
-    if (FileComparePaths(NULL, SP_DOCUMENT, ppath->GFP_path, ppath->GFP_disk)
-	> PCT_SUBDIR)
-	pself->PDFDoc_saveable = TRUE;
 
     @callsuper();
 }
 
 
-/***********************************************************************
- *		MSG_GEN_DOCUMENT_CLOSE for PDFDocumentClass
- ***********************************************************************
+/********************************************************************
+ *                      MSG_GEN_DOCUMENT_CLOSE for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Close the PDF engine document.
  *
- * SYNOPSIS:	    Release the memory we allocated
- * PARAMETERS:	    word (IACPConnection connection = bp) = cx;
- * SIDE EFFECTS:    
+ * PARAMETERS:    connection            IACP connection.
+ *
+ * RETURNS:       word                  Result of the superclass.
  *
  * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	4/07/99   	Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      4/07/99   mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_GEN_DOCUMENT_CLOSE
 {
-#if 0
-    Handle gstring;
-    word i;
-    long numPages;
-    VMBlockHandle *pageData;
-#endif
-
-    pself->PDFDoc_ok = gFalse;
-
-    CatalogFree(&pself->PDFDoc_catalog);
-    XRefFree(&pself->PDFDoc_xref);
-
-/*
- * Delete page gstrings
- * XXX: is this necessary?  Or can I just delete the VM file?
- */
-    if (pself->PDFDoc_gstringFile) {
-#if 0
-	numPages = CatalogGetNumPages(&pself->PDFDoc_catalog);
-	pageData = MemLock(pself->PDFDoc_pageData);
-	for (i=0; i<numPages; i++) {
-	    if (pageData[i]) {
-		gstring = GrLoadGString(pself->PDFDoc_gstringFile, 
-					GST_VMEM,
-					pageData[i]);
-		GrDestroyGString(gstring, NULL, GSKT_KILL_DATA);
-	    }
-	}
-#endif
-/*
- * Free the page-data index array mem block
- */
-	if (pself->PDFDoc_pageData)
-	    MemFree(pself->PDFDoc_pageData);
-/*
- * Close & delete temporary VM file
- */
-	VMClose(pself->PDFDoc_gstringFile, FALSE);
-	FileDelete(pself->PDFDoc_gstringFileName);
+    /* Stop cancels currentlyDecodingDoc: do not leave a freed handle */
+    if (currentlyDecodingDoc == pself->PDFDoc_engine) {
+        currentlyDecodingDoc = PDF_NULL_DOC;
     }
-
-    /* callsuper */
+    PdfClose(pself->PDFDoc_engine);
+    pself->PDFDoc_engine = PDF_NULL_DOC;
+    pself->PDFDoc_sourceFile = 0;
 
     return (@callsuper());
 
-}	/* End of MSG_GEN_DOCUMENT_CLOSE.	*/
+}
 
 
-/***********************************************************************
- *		MSG_VIS_DRAW for PDFDocumentClass
- ***********************************************************************
+/********************************************************************
+ *                      MSG_VIS_DRAW for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Decode and draw the current page.
  *
- * SYNOPSIS:	    
- * PARAMETERS:	    void (DrawFlags drawFlags, GStateHandle gstate)
- * SIDE EFFECTS:    
+ * PARAMETERS:    drawFlags             Not used.
+ *                gstate                GState to draw into.
  *
- * STRATEGY:
+ * RETURNS:       void
+ *
+ * STRATEGY:      The page comes from the page cache or is decoded. A new page
+ *                size goes to the view. An error is reported once per page
+ *                through a queued message (no modal dialog inside a draw).
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	4/06/99   	Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      4/06/99   mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_VIS_DRAW
 {
     word pagenum = pself->PDFDoc_pageNum;
-    Handle gstring;
-    word elem;
-    VMBlockHandle pageData;
+    Point pageSize;
+    PdfError err;
 
     GrSaveState(gstate);
 
+    /* Page from the cache or decoded */
 
-/* do we need callsuper? nope - none available jfh */
+    if (pagenum == pself->PDFDoc_cancelledPage) {
+        GrRestoreState(gstate);
+        return;
+    }
 
-//    @callsuper();
+    currentlyDecodingDoc = pself->PDFDoc_engine;
+    err = PdfDecodePage(pself->PDFDoc_engine, pagenum);
+    currentlyDecodingDoc = PDF_NULL_DOC;
+    pself = ObjDerefGen(oself);
+    if (err != PDF_OK) {
+        PDFDismissProgress();
+        if (err == PDF_ERR_CANCELLED) {
+            pself->PDFDoc_cancelledPage = pagenum;
+        }
+    }
 
-/* Get handle of gstring describing this page */
+    if (err == PDF_OK) {
 
-	 pageData = PDFGetPageGString (oself, pagenum);
+        /* Draw the page and get its size */
 
-/*
- * Draw the page
- */
-    if (pageData) {
+        err = PdfDrawPage(pself->PDFDoc_engine, pagenum, gstate, FALSE, NULL,
+            &pageSize);
+        /* Send only a new size: setting it on each draw redraws the view */
+        if (err == PDF_OK && (pageSize.P_x != pself->PDFDoc_bounds.P_x ||
+            pageSize.P_y != pself->PDFDoc_bounds.P_y)) {
+            pself->PDFDoc_bounds = pageSize;
+            @call pself->GCI_genView::MSG_GEN_VIEW_SET_DOC_BOUNDS(
+                pageSize.P_y, pageSize.P_x, 0, 0);
+        }
 
-/* Get gstring gstate */
+    }
 
-	gstring = GrLoadGString(pself->PDFDoc_gstringFile,
-				GST_VMEM,
-				pageData);
+    /* Report once per page, queued: a dialog here would redraw */
 
-/* Prepare the gstate for proper display */
-
-    PDFSetupGState(oself, gstate, &pself->PDFDoc_catalog, pagenum, FALSE);
-
-/* Draw it to screen gstate */
-
-	GrDrawGString(gstate, gstring, 0, 0, 0, &elem);
-
-/* Free the gstring gstate */
-
-	GrDestroyGString(gstring, NULL, GSKT_LEAVE_DATA);
+    if (err == PDF_OK) {
+        pself->PDFDoc_errorPage = 0;
+    } else if (err != PDF_ERR_CANCELLED && pself->PDFDoc_errorPage != pagenum) {
+        pself->PDFDoc_errorPage = pagenum;
+        @send, forceQueue oself::MSG_PDF_DOCUMENT_REPORT_ERROR(err);
     }
 
     GrRestoreState(gstate);
 
-}	/* End of MSG_VIS_DRAW.	*/
+}
+
+/*
+ * PDFSetupGState and PDFGetPageGString used to be defined here.
+ * Both moved into the PDF engine (main/pdfEngine.goc) as part of
+ * PdfDrawPage and PdfDecodePage respectively -- see pdfEngine.h.
+ * The busy-cursor and page-decode progress dialog bracket around the
+ * whole PdfDecodePage call is still ours to do (there's none of that
+ * here in MSG_VIS_DRAW since it doesn't matter for a cache hit); the
+ * per-image progress dialog that gfx.goc puts up mid-decode now goes
+ * through PDFDocProgressCallback below, registered once in
+ * MSG_GEN_DOCUMENT_PHYSICAL_OPEN.
+ */
 
 
-/***********************************************************************
- *		PDFSetupGState
- ***********************************************************************
+/********************************************************************
+ *                      PDFProgressFraction
+ ********************************************************************
+ * SYNOPSIS:      Return current / total as a WWFixed fraction.
  *
- * SYNOPSIS:	Setup the passed gstate for either drawing or printing.
- *              Drawing will transform the gstate and set the clip
- *              rectangle to show only the portion of the page within
- *              the clip bounds, and to rotate the page to the optional
- *              page viewing angle.  Printing will translate the gstate
- *              to print the full page dimensions.
+ * PARAMETERS:    current               Progress so far.
+ *                total                 Total amount.
  *
- * CALLED BY:	MSG_VIS_DRAW, MSG_START_PRINTING
+ * RETURNS:       dword                 Fraction 0-1 (WWFixed).
  *
- * PARAMS:      gstate = the gstate to modify
- *              catalog = pointer to the catalog object
- *		        word pagenum	= the desired page
- *              printing = TRUE if printing, FALSE if drawing
- *
- * RETURN:	    nothing
- *
- * SIDE EFFECTS:
- *              When drawing, the document bounds are set.
- *	
  * STRATEGY:
- *		This is the mail call to the PDF page-translation routines.
- *	
- * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	dhunter     1/21/2000   Initial Revision
  *
- ***********************************************************************/
-void PDFSetupGState(optr oself, GStateHandle gstate, Catalog *catalog,
-    word pagenum, Boolean printing)
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+static dword
+PDFProgressFraction(dword current, dword total)
 {
-#ifdef USE_FULL_PAGE_ATTRS
-    PDFDocumentInstance *pself = ObjDerefGen(oself);
-    Page *page;
-    long rotate;
-    word docWidth, docHeight, pageWidth, pageHeight;
-    sword transX, transY, clipX, clipY;
-#endif
-
-#ifdef USE_FULL_PAGE_ATTRS
-/*
- * Get ptr to page we're displaying
- */
-	page = CatalogLockPage(catalog, pagenum);
-
-/*
- * Use the page's MediaBox or CropBox attribute to set the document bounds.
- */
-    if (!printing)
-    {
-        if (PageIsCropped(page))
-        {
-            clipX = GdoubleToWord(PageGetCropX1(page));
-            clipY = GdoubleToWord(PageGetCropY1(page));
-            docWidth = pageWidth = GdoubleToWord(PageGetCropX2(page)) - clipX;
-            docHeight = pageHeight = GdoubleToWord(PageGetCropY2(page)) - clipY;
-        }
-        else
-        {
-            clipX = GdoubleToWord(PageGetX1(page));
-            clipY = GdoubleToWord(PageGetY1(page));
-        	docWidth = pageWidth = GdoubleToWord(PageGetWidth(page));
-        	docHeight = pageHeight = GdoubleToWord(PageGetHeight(page));
-        }
-        /* Ensure that the bounds reflect the page display rotation angle. */
-        rotate = PageGetRotate(page);
-        if (rotate == 90L || rotate == 270L)
-        {
-            /* Rotate the bounding box by 90 degrees. */
-            word temp;
-            temp = docWidth;
-            docWidth = docHeight;
-            docHeight = temp;
-        }
-        else if (rotate != 0L && rotate != 180L)
-            rotate = 0L;
-        pself->PDFDoc_bounds.P_x = docWidth;
-        pself->PDFDoc_bounds.P_y = docHeight;
-        @call pself->GCI_genView::MSG_GEN_VIEW_SET_DOC_BOUNDS(docHeight, docWidth, 0, 0);
+    if (total == 0) {
+        return 0;
     }
-#endif
-
-/*
- * Flip gstate; pdf draws with origin in lower left.
- */
-	GrApplyScale(gstate,
-			  (1L)<<16,
-			  (-1L)<<16);	/* flip y axis */
-
-#ifdef USE_FULL_PAGE_ATTRS
-    if (!printing)
-    {
-        /*  Only do the funky rotation/translation/clipping stuff
-            for drawing to the view. */
-
-        /*
-         * Rotate gstate to display page at specified rotation.
-         */
-		  GrApplyRotation(gstate, MakeWWFixed(rotate));
-
-        switch ((int)rotate)
-        {
-            case 0:     transX = 0; transY = -docHeight; break;
-            case 90:    transX = transY = 0; break;
-            case 180:   transX = -docWidth; transY = 0; break;
-            case 270:   transX = -docHeight; transY = -docWidth; break;
-        }
-
-        /*
-         * Translate the gstate to bring the page onscreen.
-         */
-    	GrApplyTranslation(gstate,
-    			   MakeWWFixed(transX - clipX),
-    			   MakeWWFixed(transY - clipY));	/* translate back into view */
-
-        /*
-         * Set the clip rectangle to hide graphics outside of the CropBox.
-         */
-        GrSetClipRect(gstate, PCT_REPLACE, clipX, clipY, clipX + pageWidth,
-          clipY + pageHeight);
+    if (current >= total) {
+        return MakeWWFixed(1);
     }
-    else
-    {
-        /*
-         * Translate the gstate to move the origin to the upper-left.
-         */
-        GrApplyTranslation(gstate, 0, -(GdoubleToWWFixed(PageGetHeight(page))));
+    while (current >= 0x8000L) {
+        current >>= 1;
+        total >>= 1;
     }
-    
-	CatalogUnlockPage(page);
+    if (total == 0) {
+        return MakeWWFixed(1);
+    }
+    return MakeWWFixed(current)/total;
+}
 
-#else
-	GrApplyTranslation(gstate,
-			   0, 
-			   (-72L*11)<<16);	/* translate back into view */
-#endif
+void
+PDFDismissProgress(void)
+{
+    @call PDFImageProgressDialog::MSG_GEN_GUP_INTERACTION_COMMAND(IC_DISMISS);
+}
+
+void
+PDFShowError(optr msg)
+{
+    UserStandardDialogOptr(NULL, NULL, NullOptr, NullOptr, msg,
+        (CDT_ERROR << CDBF_DIALOG_TYPE_OFFSET) |
+        (GIT_NOTIFICATION << CDBF_INTERACTION_TYPE_OFFSET));
+}
+
+/********************************************************************
+ *                      MSG_PDF_DOCUMENT_REPORT_ERROR for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Show the error dialog for a page that could not be decoded.
+ *
+ * PARAMETERS:    err                   PdfError.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      Queued by MSG_VIS_DRAW, printing and Copy: the modal dialog
+ *                runs outside of those handlers.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+@method PDFDocumentClass, MSG_PDF_DOCUMENT_REPORT_ERROR
+{
+    if (err == PDF_ERR_OUT_OF_MEMORY) {
+        PDFShowError(@PDFOutOfMemoryError);
+    } else {
+        PDFShowError(@PDFPageError);
+    }
+}
+
+/********************************************************************
+ *                      PDFDocProgressCallback
+ ********************************************************************
+ * SYNOPSIS:      Progress callback of the engine.
+ *
+ * PARAMETERS:    kind                  PDF_PROGRESS_* value.
+ *                current               Progress so far.
+ *                total                 Total amount.
+ *                *userData             Not used.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      Updates the page and image progress dialogs. Called on the
+ *                process thread during the decode; the dialogs run on the UI
+ *                thread.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+void
+PDFDocProgressCallback(dword kind, dword current, dword total, void *userData)
+{
+    switch (kind) {
+    case PDF_PROGRESS_PAGE:
+        @send ppValue::MSG_GEN_VALUE_SET_VALUE(
+            PDFProgressFraction(current, total), FALSE);
+        break;
+
+    case PDF_PROGRESS_IMAGE_BEGIN:
+        @send ipValue::MSG_GEN_VALUE_SET_VALUE(0, FALSE);
+        @call PDFImageProgressDialog::MSG_GEN_INTERACTION_INITIATE();
+        break;
+
+    case PDF_PROGRESS_IMAGE_UPDATE:
+        @send ipValue::MSG_GEN_VALUE_SET_VALUE(
+            PDFProgressFraction(current, total), FALSE);
+        break;
+
+    case PDF_PROGRESS_IMAGE_END:
+        @call PDFImageProgressDialog::
+            MSG_GEN_GUP_INTERACTION_COMMAND(IC_DISMISS);
+        break;
+    }
 }
 
 
-/***********************************************************************
- *		PDFGetPageGString
- ***********************************************************************
+/********************************************************************
+ *                      MSG_META_KBD_CHAR for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Keyboard shortcuts for page navigation.
  *
- * SYNOPSIS:	Write the requested page's description to the array of
- *		cached gstrings (and return the handle), or simply return 
- *		the gstring handle if it's already cached.
+ * PARAMETERS:    character             Char.
+ *                flags                 Char flags.
+ *                state                 Shift state.
  *
- * CALLED BY:	MSG_VIS_DRAW, MSG_START_PRINTING
- *
- * PARAMS:	optr thisDoc	= optr to PDFDocument object
- *		word pagenum	= the desired page
- *
- * RETURN:	VMBlockHandle	= gstring handle for page description, or
- *				= 0 if error
- * SIDE EFFECTS:
- *	
- * STRATEGY:
- *		This is the mail call to the PDF page-translation routines.
- *	
- * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	4/23/99   	Initial Revision
- *
- ***********************************************************************/
-VMBlockHandle
-PDFGetPageGString (optr thisDoc, word pagenum)
-{
-    Page *page;
-    Gfx gfx;
-    Dict *resDict;
-    Handle gstring;
-    Obj pageObj, resDictObj;
-    VMBlockHandle pageData;
-    VMBlockHandle *pageDataArray;
-    PDFDocumentInstance *self;
-    GBool status = gTrue;
-
-/*
- * Create gstring for this page
- */
-    self = ObjDerefGen(thisDoc);
-
-    if (!self->PDFDoc_ok) {
-	return 0;
-    }
-
-    pageDataArray = MemLock(self->PDFDoc_pageData);
-    pageData = pageDataArray[pagenum-1];
-    MemUnlock(self->PDFDoc_pageData);
-
-    if (!pageData) {
-	/*
-	 * This may take a few moments -- mark the cursor "busy"
-	 */
-	@send PDFApp::MSG_GEN_APPLICATION_MARK_BUSY();
-
-#ifdef ENFORCE_PAGE_GSTRING_LIMIT
-    /*
-     * If the page limit has been reached, remove the lowest numbered 
-     * page from the array.
-     */
-    if (self->PDFDoc_pageCount == PDFDOC_PAGE_COUNT_LIMIT)
-    {
-        int pageaway, pagecount = CatalogGetNumPages(&self->PDFDoc_catalog);
-        pageDataArray = MemLock(self->PDFDoc_pageData);
-        
-        for (pageaway = 1; pageaway <= pagecount; pageaway++)
-            if ((pageData = pageDataArray[pageaway-1]) != NullHandle)
-                break;
-
-        if (pageData != NullHandle)
-        {
-            /* Delete the offending page! */
-            VMFreeVMChain(self->PDFDoc_gstringFile, 
-                VMCHAIN_MAKE_FROM_VM_BLOCK(pageData));
-            pageDataArray[pageaway-1] = pageData = NullHandle;
-            self->PDFDoc_pageCount --;
-        }
-
-        MemUnlock(self->PDFDoc_pageData);
-    }
-#endif
-
-/*
- * Get ptr to page we're displaying
- */
-
-	page = CatalogLockPage(&self->PDFDoc_catalog, pagenum);
-	PageGetContents(page, &pageObj, &self->PDFDoc_xref);
-
-/* create gstring */
-
-	gstring = GrCreateGString(self->PDFDoc_gstringFile,
-				  GST_VMEM,
-				  &pageData);
-
-/*
- * Set text mode to "baseline"
- */
-	GrSetTextMode(gstring, TM_DRAW_BASE, 0);
-
-/* Couldn't hurt.. */
-	GrSetTextColorMap(gstring, CMT_DITHER);
-	GrSetLineColorMap(gstring, CMT_DITHER);
-	GrSetAreaColorMap(gstring, CMT_DITHER);
-
-/* draw to gstring using xpdf's "gfx" object */
-
-	if (!isNull(&pageObj)) {
-	    PageCopyResourceDict(page, &resDictObj, &self->PDFDoc_xref);
-	    resDict = getDict(&resDictObj);
-
-	    GfxInit(&gfx, gstring, resDict, &self->PDFDoc_xref, 
-		    self->PDFDoc_gstringFile);
-/*
- * put up progress dialog for actual decode step
- */
-		 @send ppValue::MSG_GEN_VALUE_SET_VALUE(0, FALSE);
-	    @send PDFPageProgressDialog::MSG_GEN_INTERACTION_INITIATE();
-
-		 status = GfxDisplay(&gfx, &pageObj);
-
-/* Lower progress dialog */
-
-	    @send PDFPageProgressDialog::
-		MSG_GEN_GUP_INTERACTION_COMMAND(IC_DISMISS);
-
-/* free pdf objects */
-
-	    GfxFree(&gfx);
-	    ObjFree(&resDictObj);
-	}
-
-/* write end to gstring */
-
-	GrEndGString(gstring);
-
-/* free gstring's gstate */
-/* If the operation was canceled or other error, destroy the gstring data */
-
-	if (status) {
-	    GrDestroyGString(gstring, NULL, GSKT_LEAVE_DATA);
-        self->PDFDoc_pageCount ++;
-	} else {
-	    GrDestroyGString(gstring, NULL, GSKT_KILL_DATA);
-	    pageData = 0;
-	}
-
-/* Free the page object, unlock the page array element */
-
-	ObjFree(&pageObj);
-	CatalogUnlockPage(page);
-
-/* Store the gstring handle */
-
-	pageDataArray = MemLock(self->PDFDoc_pageData);
-	pageDataArray[pagenum-1] = pageData;
-	MemUnlock(self->PDFDoc_pageData);
-	/*
-	 * unmark the app/cursor as busy
-	 */
-	@send PDFApp::MSG_GEN_APPLICATION_MARK_NOT_BUSY();
-
-    }
-
-/* return the block handle of the gstring for this page */
-
-    return pageData;
-
-}	/* End of PDFGetPageGString.	*/
-
-
-/***********************************************************************
- *		PDFUpdateProgress
- ***********************************************************************
- *
- * SYNOPSIS:	Update the page-decode progress dialog
- * CALLED BY:	GfxGo
- * RETURN:	nothing
- * SIDE EFFECTS:
- *	
- * STRATEGY:
- *	
- * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	4/28/99   	Initial Revision
- *
- ***********************************************************************/
-void
-PDFUpdateProgress (dword cur, dword total)
-{
-
-    @send ppValue::MSG_GEN_VALUE_SET_VALUE(MakeWWFixed(cur)/total, FALSE);
-
-}	/* End of PDFUpdateProgress.	*/
-
-
-/***********************************************************************
- *		MSG_META_KBD_CHAR for PDFDocumentClass
- ***********************************************************************
- *
- * SYNOPSIS:	Some obvious keyboard shortcuts.
- *    
- * PARAMETERS:	word character = cx, word flags = dx, word state = bp);
- * SIDE EFFECTS:    
+ * RETURNS:       void
  *
  * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	4/20/99   	Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      4/20/99   mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_META_KBD_CHAR
 {
     EventHandle event;
 
     if (flags & CF_FIRST_PRESS) {
-	if (character == ((((word)CS_CONTROL)<<8) | VC_NEXT)) {
-	    event = @record PDFDocumentClass::MSG_META_PAGED_OBJECT_NEXT_PAGE();
-	    @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
+        if (character == ((((word)CS_CONTROL)<<8) | VC_NEXT)) {
+            event = @record PDFDocumentClass::MSG_META_PAGED_OBJECT_NEXT_PAGE();
+            @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
 
-	} else 	if (character == ((((word)CS_CONTROL)<<8) | VC_PREVIOUS)) {
-	    event = @record PDFDocumentClass::MSG_META_PAGED_OBJECT_PREVIOUS_PAGE();
-	    @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
+        } else 	if (character == ((((word)CS_CONTROL)<<8) | VC_PREVIOUS)) {
+            event = @record PDFDocumentClass::MSG_META_PAGED_OBJECT_PREVIOUS_PAGE();
+            @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
 
-	} else if (character == ((((word)CS_CONTROL)<<8) | VC_DOWN)) {
-	    event = @record GenViewClass::MSG_GEN_VIEW_SCROLL_DOWN();
-	    @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
+        } else if (character == ((((word)CS_CONTROL)<<8) | VC_DOWN)) {
+            event = @record GenViewClass::MSG_GEN_VIEW_SCROLL_DOWN();
+            @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
 
-	} else 	if (character == ((((word)CS_CONTROL)<<8) | VC_UP)) {
-	    event = @record GenViewClass::MSG_GEN_VIEW_SCROLL_UP();
-	    @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
+        } else 	if (character == ((((word)CS_CONTROL)<<8) | VC_UP)) {
+            event = @record GenViewClass::MSG_GEN_VIEW_SCROLL_UP();
+            @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
 
-	} else if (character == ((((word)CS_CONTROL)<<8) | VC_RIGHT)) {
-	    event = @record GenViewClass::MSG_GEN_VIEW_SCROLL_RIGHT();
-	    @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
+        } else if (character == ((((word)CS_CONTROL)<<8) | VC_RIGHT)) {
+            event = @record GenViewClass::MSG_GEN_VIEW_SCROLL_RIGHT();
+            @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
 
-	} else 	if (character == ((((word)CS_CONTROL)<<8) | VC_LEFT)) {
-	    event = @record GenViewClass::MSG_GEN_VIEW_SCROLL_LEFT();
-	    @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
+        } else 	if (character == ((((word)CS_CONTROL)<<8) | VC_LEFT)) {
+            event = @record GenViewClass::MSG_GEN_VIEW_SCROLL_LEFT();
+            @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
 
-	} else if (character == ((((word)CS_CONTROL)<<8) | VC_HOME)) {
-	    event = @record PDFDocumentClass::MSG_META_PAGED_OBJECT_GOTO_PAGE(1);
-	    @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
+        } else if (character == ((((word)CS_CONTROL)<<8) | VC_HOME)) {
+            event = @record PDFDocumentClass::MSG_META_PAGED_OBJECT_GOTO_PAGE(1);
+            @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
 
-	} else 	if (character == ((((word)CS_CONTROL)<<8) | VC_END)) {
-	    event = @record PDFDocumentClass::MSG_META_PAGED_OBJECT_GOTO_PAGE(32000);
-	    @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
+        } else 	if (character == ((((word)CS_CONTROL)<<8) | VC_END)) {
+            event = @record PDFDocumentClass::MSG_META_PAGED_OBJECT_GOTO_PAGE(32000);
+            @send self::MSG_META_SEND_CLASSED_EVENT(event, TO_APP_TARGET);
 
-	} else {
-	    @callsuper();
-	}
+        } else {
+            @callsuper();
+        }
     } else {
-	@callsuper();
+        @callsuper();
     }
-}	/* End of MSG_META_KBD_CHAR.	*/
+}
 
 
-/***********************************************************************
- *		MSG_META_PAGED_OBJECT_NEXT_PAGE for PDFDocumentClass
- ***********************************************************************
+/********************************************************************
+ *                      MSG_META_PAGED_OBJECT_NEXT_PAGE for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Show the next page.
  *
- * SYNOPSIS:	    
- * PARAMETERS:	    
- * SIDE EFFECTS:    
+ * PARAMETERS:    none
+ *
+ * RETURNS:       void
  *
  * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	4/20/99   	Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      4/20/99   mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_META_PAGED_OBJECT_NEXT_PAGE
 {
-    optr view;
-    word numPages = CatalogGetNumPages(&pself->PDFDoc_catalog);
-
-/* If on last page, don't advance */
-
-    if (pself->PDFDoc_pageNum >= numPages) {
-	return;
-    }
-
-/* else, advance */
-
-    ++pself->PDFDoc_pageNum;
-    view = @call PDFDocumentGroup::MSG_GEN_DOCUMENT_GROUP_GET_VIEW();
-    if (pself->GDI_display & 0xff00) {
-	view = (view & 0xffff) | ((long)pself->GDI_display << 16);
-    }
-
-    @call view::MSG_GEN_VIEW_SUSPEND_UPDATE();
-    @call view::MSG_GEN_VIEW_SCROLL_TOP();
-    @call view::MSG_GEN_VIEW_REDRAW_CONTENT();
-    @call view::MSG_GEN_VIEW_UNSUSPEND_UPDATE();
-
-/* update the page controller */
-
-    pself = ObjDerefGen(oself);
-    PDFUpdatePageControl(numPages,
-			 pself->PDFDoc_pageNum);
-
-}	/* End of MSG_META_PAGED_OBJECT_NEXT_PAGE.	*/
+    /* Not past the last page: GOTO_PAGE would redraw the same page */
+    if (pself->PDFDoc_pageNum < PdfGetPageCount(pself->PDFDoc_engine))
+        @call oself::MSG_META_PAGED_OBJECT_GOTO_PAGE(pself->PDFDoc_pageNum + 1);
+}
 
 
-/***********************************************************************
- *		MSG_META_PAGED_OBJECT_PREVIOUS_PAGE for PDFDocumentClass
- ***********************************************************************
+/********************************************************************
+ *                      MSG_META_PAGED_OBJECT_PREVIOUS_PAGE for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Show the previous page.
  *
- * SYNOPSIS:	    
- * PARAMETERS:	    
- * SIDE EFFECTS:    
+ * PARAMETERS:    none
+ *
+ * RETURNS:       void
  *
  * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	4/20/99   	Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      4/20/99   mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_META_PAGED_OBJECT_PREVIOUS_PAGE
 {
-    optr view;
+    if (pself->PDFDoc_pageNum > 1)
+        @call oself::MSG_META_PAGED_OBJECT_GOTO_PAGE(pself->PDFDoc_pageNum - 1);
+}
 
-/* If on first page, don't retreat */
-
-    if (pself->PDFDoc_pageNum == 1) {
-	return;
-    }
-
-/* else, retreat */
-
-    --pself->PDFDoc_pageNum;
-    view = @call PDFDocumentGroup::MSG_GEN_DOCUMENT_GROUP_GET_VIEW();
-    if (pself->GDI_display & 0xff00) {
-	view = (view & 0xffff) | ((long)pself->GDI_display << 16);
-    }
-
-    @call view::MSG_GEN_VIEW_SUSPEND_UPDATE();
-    @call view::MSG_GEN_VIEW_SCROLL_TOP();
-    @call view::MSG_GEN_VIEW_REDRAW_CONTENT();
-    @call view::MSG_GEN_VIEW_UNSUSPEND_UPDATE();
-
-/* update the page controller */
-
-    pself = ObjDerefGen(oself);
-	 PDFUpdatePageControl(CatalogGetNumPages(&pself->PDFDoc_catalog),
-			 pself->PDFDoc_pageNum);
-
-}	/* End of MSG_META_PAGED_OBJECT_PREVIOUS_PAGE.	*/
-
-/***********************************************************************
- *		MSG_PDF_DOCUMENT_UPDATE_PAGE_CONTROL for PDFDocumentClass
- ***********************************************************************
+/********************************************************************
+ *      MSG_PDF_DOCUMENT_UPDATE_PAGE_CONTROL for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Tell the page control the current page.
  *
- * SYNOPSIS:	update the page control.
- * PARAMETERS:	void (void)
- * SIDE EFFECTS:
+ * PARAMETERS:    none
+ *
+ * RETURNS:       void
  *
  * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	jfh		11/14/02  Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      11/14/02  jfh       Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_PDF_DOCUMENT_UPDATE_PAGE_CONTROL
 {
 
-	 PDFUpdatePageControl(CatalogGetNumPages(&pself->PDFDoc_catalog),
-			 pself->PDFDoc_pageNum);
-
+    PDFUpdatePageControl(PdfGetPageCount(pself->PDFDoc_engine),
+        pself->PDFDoc_pageNum);
 
 }
 
 
-/***********************************************************************
- *		MSG_META_PAGED_OBJECT_GOTO_PAGE for PDFDocumentClass
- ***********************************************************************
+/********************************************************************
+ *                      MSG_META_START_SELECT for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Follow a link under a mouse click.
  *
- * SYNOPSIS:	    
- * PARAMETERS:	    word page = cx
- * SIDE EFFECTS:    
+ * PARAMETERS:    retVal                Ptr to the mouse return data.
+ *                xPosition             x in document coordinates.
+ *                yPosition             y in document coordinates.
+ *                inputState            Not used.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      The engine reads the /Annots of the page once per click;
+ *                nothing is kept in memory.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      4/20/99   mevissen  Initial Revision
+ *******************************************************************/
+@method PDFDocumentClass, MSG_META_START_SELECT
+{
+    word destPage;
+    sdword destY;
+
+    @callsuper();
+    retVal->flags |= MRF_PROCESSED;
+
+    /* Link under the click? (reads /Annots once) */
+    if (pself->PDFDoc_engine != PDF_NULL_DOC &&
+        PdfFindLink(pself->PDFDoc_engine, pself->PDFDoc_pageNum,
+        xPosition, yPosition, &destPage, &destY))
+    {
+        @send oself::MSG_PDF_DOCUMENT_GOTO_DEST(destPage, destY);
+    }
+}
+
+/********************************************************************
+ *                      MSG_PDF_DOCUMENT_GOTO_DEST for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Show a link destination.
+ *
+ * PARAMETERS:    page                  Page number (1-based).
+ *                docY                  Target y in document coordinates, < 0
+ *                                      for the top of the page.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      The view gets the new page size first, else the new origin is
+ *                clipped to the old page. The x origin stays.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+@method PDFDocumentClass, MSG_PDF_DOCUMENT_GOTO_DEST
+{
+    optr view;
+    PointDWord origin;
+    Point size;
+    word numPages = PdfGetPageCount(pself->PDFDoc_engine);
+
+    if (page < 1 || page > numPages) {
+        return;
+    }
+    if (docY < 0) {
+        @call oself::MSG_META_PAGED_OBJECT_GOTO_PAGE(page);
+        return;
+    }
+
+    view = @call PDFDocumentGroup::MSG_GEN_DOCUMENT_GROUP_GET_VIEW();
+    pself = ObjDerefGen(oself);
+    if (pself->GDI_display & 0xff00) {
+        view = (view & 0xffff) | ((long)pself->GDI_display << 16);
+    }
+
+    @call view::MSG_GEN_VIEW_SUSPEND_UPDATE();
+    pself = ObjDerefGen(oself);
+    if (page != pself->PDFDoc_pageNum) {
+        pself->PDFDoc_pageNum = page;
+        pself->PDFDoc_cancelledPage = 0;
+        if (PdfGetPageSize(pself->PDFDoc_engine, page, &size) == PDF_OK &&
+            (size.P_x != pself->PDFDoc_bounds.P_x ||
+            size.P_y != pself->PDFDoc_bounds.P_y)) {
+            pself->PDFDoc_bounds = size;
+            @call view::MSG_GEN_VIEW_SET_DOC_BOUNDS(size.P_y, size.P_x, 0, 0);
+        }
+        @call view::MSG_GEN_VIEW_REDRAW_CONTENT();
+        PDFUpdatePageControl(numPages, page);
+    }
+    @call view::MSG_GEN_VIEW_GET_ORIGIN(&origin);
+    @call view::MSG_GEN_VIEW_SET_ORIGIN(docY, origin.PD_x);
+    @call view::MSG_GEN_VIEW_UNSUSPEND_UPDATE();
+}
+
+/********************************************************************
+ *                      MSG_META_PAGED_OBJECT_GOTO_PAGE for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Show a page.
+ *
+ * PARAMETERS:    page                  Page number (1-based), limited to the
+ *                                      page count.
+ *
+ * RETURNS:       void
  *
  * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	4/20/99   	Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_META_PAGED_OBJECT_GOTO_PAGE
 {
     optr view;
-    word numPages = CatalogGetNumPages(&pself->PDFDoc_catalog);
+    word numPages = PdfGetPageCount(pself->PDFDoc_engine);
 
-/* verify page is in range */
-
+    if (numPages == 0) {
+        return;		/* no document: nothing to show */
+    }
     if (page < 1) page = 1;
     if (page > numPages) page = numPages;
 
-/* update page number */
-
     pself->PDFDoc_pageNum = page;
-
-/* redraw view */
+    pself->PDFDoc_cancelledPage = 0;
 
     view = @call PDFDocumentGroup::MSG_GEN_DOCUMENT_GROUP_GET_VIEW();
+    pself = ObjDerefGen(oself);	/* the call may move our block */
     if (pself->GDI_display & 0xff00) {
-	view = (view & 0xffff) | ((long)pself->GDI_display << 16);
+        view = (view & 0xffff) | ((long)pself->GDI_display << 16);
     }
 
     @call view::MSG_GEN_VIEW_SUSPEND_UPDATE();
@@ -1982,30 +2154,26 @@ PDFUpdateProgress (dword cur, dword total)
 
     PDFUpdatePageControl(numPages, page);
 
-}	/* End of MSG_META_PAGED_OBJECT_GOTO_PAGE.	*/
+}
 
 
-/***********************************************************************
- *		PDFUpdatePageControl
- ***********************************************************************
+/********************************************************************
+ *                      PDFUpdatePageControl
+ ********************************************************************
+ * SYNOPSIS:      Tell the page and print controls the current page.
  *
- * SYNOPSIS:	Tell the page control what page we're on, so it can
- *		disable next/prev appropriately.
- * CALLED BY:	
- * PARAMS:	word totalPages	= total # pages in doc
- *		word curPage	= the current page
+ * PARAMETERS:    totalPages            Number of pages; 0 does nothing.
+ *                curPage               Current page.
  *
- * RETURN:	nothing
- * SIDE EFFECTS:
- *	
+ * RETURNS:       void
+ *
  * STRATEGY:
- *	
- * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	4/21/99   	Initial Revision
  *
- ***********************************************************************/
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      4/21/99   mevissen  Initial Revision
+ *******************************************************************/
 void
 PDFUpdatePageControl (word totalPages, word curPage)
 {
@@ -2013,10 +2181,18 @@ PDFUpdatePageControl (word totalPages, word curPage)
     NotifyPageStateChange *pageState;
     EventHandle pageNotify;
 
+    /* no pages (document closed or failed): a range 1..0 is invalid */
+    if (totalPages == 0) {
+        return;
+    }
+
+    /* The print dialog offers the page on display */
+    @send PDFPrintControl::MSG_PRINT_CONTROL_SET_SELECTED_PAGE_RANGE(
+        curPage, curPage);
 
     mh = MemAlloc(sizeof(NotifyPageStateChange),
-		  HF_SHARABLE | HF_SWAPABLE,
-		  HAF_NO_ERR);
+        HF_SHARABLE | HF_SWAPABLE,
+        HAF_NO_ERR);
     pageState = MemLock(mh);
 
     pageState->NPSC_firstPage = 1;
@@ -2027,653 +2203,715 @@ PDFUpdatePageControl (word totalPages, word curPage)
     MemInitRefCount(mh, 1);
 
     pageNotify = @record (optr)NullClass::MSG_META_NOTIFY_WITH_DATA_BLOCK(
-	MANUFACTURER_ID_GEOWORKS,
-	GWNT_PAGE_STATE_CHANGE,
-	mh);
+        MANUFACTURER_ID_GEOWORKS,
+        GWNT_PAGE_STATE_CHANGE,
+        mh);
 
     @call process::MSG_GEN_PROCESS_SEND_TO_APP_GCN_LIST(
-	GCNLSF_SET_STATUS,
-	pageNotify,
-	mh,
-	GAGCNLT_APP_TARGET_NOTIFY_PAGE_STATE_CHANGE,
-	MANUFACTURER_ID_GEOWORKS);
+        GCNLSF_SET_STATUS,
+        pageNotify,
+        mh,
+        GAGCNLT_APP_TARGET_NOTIFY_PAGE_STATE_CHANGE,
+        MANUFACTURER_ID_GEOWORKS);
 
-}	/* End of PDFUpdatePageControl.	*/
+}
 
 
-/***********************************************************************
- *		MSG_PRINT_START_PRINTING for PDFDocumentClass
- ***********************************************************************
+/********************************************************************
+ *                      MSG_PRINT_START_PRINTING for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Print the selected pages.
  *
- * SYNOPSIS:	Start printing this document.
- * PARAMETERS:	void   (optr 		printCtrlOD = cx:dx,
- *			GStateHandle 	gstate = bp );
+ * PARAMETERS:    printCtrlOD           Print control.
+ *                gstate                GState of the print job.
  *
- * SIDE EFFECTS:    
+ * RETURNS:       void
  *
- * STRATEGY:
+ * STRATEGY:      Each page is fitted into the printable area (PdfDrawPage).
+ *                Stop at the first page that fails; /P can forbid printing.
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	4/23/99   	Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      4/23/99   mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_PRINT_START_PRINTING
 {
-	 Handle gstring;
-	 VMBlockHandle pageData;
+    PdfError	err = PDF_ERR_INVALID_PAGE;
     word pagenum;
     PCPageRange		pageRange;
     PageSizeReport	sPageSize;
-    Boolean		bContinue;
+    Boolean		bContinue = TRUE;
+    Point		printArea;
 
-	 /*
-     * Set page size 
-     */
-/*
-    @call printCtrlOD::MSG_PRINT_CONTROL_GET_PAPER_SIZE_INFO(
-        &sPageSize );
-    @call printCtrlOD::MSG_PRINT_CONTROL_SET_DOC_MARGINS(&sPageSize.PSR_margins);
-    @call printCtrlOD::MSG_PRINT_CONTROL_SET_DOC_SIZE(
-        sPageSize.PSR_width - sPageSize.PSR_margins.PCMP_left
-	 - sPageSize.PSR_margins.PCMP_right,
-	sPageSize.PSR_height - sPageSize.PSR_margins.PCMP_top
-	 - sPageSize.PSR_margins.PCMP_bottom );
-*/
-    /*
-     * Let the print control set the document margins and dimensions to
-     * yield the largest possible print area.
-     */
+    /* Print UI is disabled when /P forbids printing; guard anyway */
+    if (!PdfOkToPrint(pself->PDFDoc_engine)) {
+        @send printCtrlOD::MSG_PRINT_CONTROL_PRINTING_CANCELLED();
+        return;
+    }
+
+    /* The print control sets margins for the largest print area */
     @call printCtrlOD::MSG_PRINT_CONTROL_CALC_DOC_DIMENSIONS(&sPageSize);
 
-    /*
-     * Get the page range to print
-     */
+    /* Each page is fitted into this area (margins already removed) */
+    printArea.P_x = (sPageSize.PSR_width > 0x7fffL) ? 0x7fff :
+        (sword)sPageSize.PSR_width;
+    printArea.P_y = (sPageSize.PSR_height > 0x7fffL) ? 0x7fff :
+        (sword)sPageSize.PSR_height;
+
     pageRange = @call printCtrlOD::
-	MSG_PRINT_CONTROL_GET_SELECTED_PAGE_RANGE();
+        MSG_PRINT_CONTROL_GET_SELECTED_PAGE_RANGE();
 
-    /*
-     * Loop through the pages to be printed
-     */
     for (pagenum = pageRange.PCPR_firstPage; 
-	 pagenum <= pageRange.PCPR_lastPage; ++pagenum) {
+         pagenum <= pageRange.PCPR_lastPage; ++pagenum) {
 
-	/*
-	 * Report progress, check for cancel
-	 */
+        bContinue = @call printCtrlOD::
+            MSG_PRINT_CONTROL_REPORT_PROGRESS( PCPT_PAGE, pagenum );
+        if ( FALSE == bContinue ) {
+            break;
+        }
 
-	bContinue = @call printCtrlOD::
-	    MSG_PRINT_CONTROL_REPORT_PROGRESS( PCPT_PAGE, pagenum );
-	if ( FALSE == bContinue ) {
-	    break;
-	}
+        /* Page from the cache or decoded, drawn into the print GState */
 
+        currentlyDecodingDoc = pself->PDFDoc_engine;
+        err = PdfDecodePage(pself->PDFDoc_engine, pagenum);
+        currentlyDecodingDoc = PDF_NULL_DOC;
+        if (err != PDF_OK) {
+            PDFDismissProgress();
+        }
 
-    /* Get the page's gstring handle */
+        if (err == PDF_OK) {
+            err = PdfDrawPage(pself->PDFDoc_engine, pagenum, gstate, TRUE,
+                &printArea, NULL);
+        }
 
-	pageData = PDFGetPageGString (oself, pagenum);
+        /* Stop at the first failing page, else the job counts as done */
+        if (err != PDF_OK) {
+            if (err != PDF_ERR_CANCELLED) {
+                @send, forceQueue oself::MSG_PDF_DOCUMENT_REPORT_ERROR(err);
+            }
+            break;
+        }
 
-	if (pageData) {
-		 gstring = GrLoadGString(pself->PDFDoc_gstringFile,
-					 GST_VMEM,
-					 pageData);
-
-	 /* copy it to the printing gstate */
-
-		 GrSaveState(gstate);
-		  PDFSetupGState(oself, gstate, &pself->PDFDoc_catalog, pagenum, TRUE);
-		 GrCopyGString(gstring, gstate, 0);
-		 GrRestoreState(gstate);
-
-	 /* emit page-finished command */
-
-	    GrNewPage(gstate, PEC_FORM_FEED);
-	}
+        GrNewPage(gstate, PEC_FORM_FEED);
     }
-    /*
-     * Send 'finished' message, which depends on whether we were canceled
-     * (or other error occurred).
-     */
-    if (TRUE == bContinue && pageData) {
-	@send printCtrlOD::MSG_PRINT_CONTROL_PRINTING_COMPLETED();
+    /* Send "finished" or "cancelled" */
+    if (TRUE == bContinue && err == PDF_OK) {
+        @send printCtrlOD::MSG_PRINT_CONTROL_PRINTING_COMPLETED();
     } else {
-	@send printCtrlOD::MSG_PRINT_CONTROL_PRINTING_CANCELLED();
+        @send printCtrlOD::MSG_PRINT_CONTROL_PRINTING_CANCELLED();
     }
-}	/* End of MSG_PRINT_START_PRINTING.	*/
+}
 
 
-/***********************************************************************
- *		MSG_PRINT_GET_DOC_NAME for PDFDocumentClass
- ***********************************************************************
+/********************************************************************
+ *                      MSG_PRINT_GET_DOC_NAME for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Tell the print control the document name.
  *
- * SYNOPSIS:	Tell the printer the current document name.
- * PARAMETERS:	void  (optr printCtrlOD = cx:dx);
- * SIDE EFFECTS:    
+ * PARAMETERS:    printCtrlOD           Print control.
+ *
+ * RETURNS:       void
  *
  * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	4/23/99   	Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      4/23/99   mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_PRINT_GET_DOC_NAME
 {
 
     @call printCtrlOD::
-	MSG_PRINT_CONTROL_SET_DOC_NAME(pself->GDI_fileName);
+        MSG_PRINT_CONTROL_SET_DOC_NAME(pself->GDI_fileName);
 
-}	/* End of MSG_PRINT_GET_DOC_NAME.	*/
+}
 
 
-/***********************************************************************
- *		MSG_PDF_DOCUMENT_TELL_PRINT_CONTROL_NUM_PAGES for PDFDocumentClass
- ***********************************************************************
+/********************************************************************
+ *      MSG_PDF_DOCUMENT_TELL_PRINT_CONTROL_NUM_PAGES for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Tell the print control the page range and if printing is
+ *                allowed.
  *
- * SYNOPSIS:	Tell the print control how many pages in this document.
- * PARAMETERS:	void (void)
- * SIDE EFFECTS:
+ * PARAMETERS:    none
  *
- * STRATEGY:
+ * RETURNS:       void
+ *
+ * STRATEGY:      Can come after MSG_GEN_DOCUMENT_CLOSE (0 pages): a range 1..0
+ *                is not sent.
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	4/26/99   	Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      4/26/99   mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_PDF_DOCUMENT_TELL_PRINT_CONTROL_NUM_PAGES
 {
-	 @call PDFPrintControl::
-	MSG_PRINT_CONTROL_SET_TOTAL_PAGE_RANGE(1,
-			CatalogGetNumPages(&pself->PDFDoc_catalog));
+    word numPages = PdfGetPageCount(pself->PDFDoc_engine);
 
-}	/* End of MSG_PDF_DOCUMENT_TELL_PRINT_CONTROL_NUM_PAGES.	*/
+    /* Can come after MSG_GEN_DOCUMENT_CLOSE: no range 1..0 */
+    if (numPages == 0) {
+        return;
+    }
+    @call PDFPrintControl::
+        MSG_PRINT_CONTROL_SET_TOTAL_PAGE_RANGE(1, numPages);
 
-
-/***********************************************************************
- *		PDFPutUpImageProgress
- ***********************************************************************
- *
- * SYNOPSIS:	Put up the dialog box showing image-decode progress
- * CALLED BY:	gfx.goc
- * RETURN:	nothing
- * SIDE EFFECTS:
- *	
- * STRATEGY:
- *	
- * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	5/18/99   	Initial Revision
- *
- ***********************************************************************/
-void
-PDFPutUpImageProgress (void)
-{
-    stopLoadingImage = gFalse;
+    /* /P of an encrypted file may forbid printing */
+    if (PdfOkToPrint(pself->PDFDoc_engine)) {
+        @send PDFPrintControl::MSG_GEN_SET_ENABLED(VUM_NOW);
+    } else {
+        @send PDFPrintControl::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
+    }
 
-    @send ipValue::MSG_GEN_VALUE_SET_VALUE(0, FALSE);
-    @send PDFImageProgressDialog::MSG_GEN_INTERACTION_INITIATE();
-
-}	/* End of PDFPutUpImageProgress.	*/
+}
 
 
-/***********************************************************************
- *		PDFUpdateImageProgress
- ***********************************************************************
- *
- * SYNOPSIS:	Update image-decode progress
- * CALLED BY:	
- * RETURN:	
- * SIDE EFFECTS:
- *	
- * STRATEGY:
- *	
- * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	5/18/99   	Initial Revision
- *
- ***********************************************************************/
-void
-PDFUpdateImageProgress (dword cur, dword total)
-{
-    @send ipValue::MSG_GEN_VALUE_SET_VALUE(MakeWWFixed(cur)/total, FALSE);
-
-}	/* End of PDFUpdateImageProgress.	*/
+/*
+ * PDFPutUpImageProgress, PDFUpdateImageProgress, and
+ * PDFTakeDownImageProgress used to be defined here. All three moved
+ * into PDFDocProgressCallback (see above, near MSG_VIS_DRAW) as the
+ * PDF_PROGRESS_IMAGE_BEGIN/_UPDATE/_END cases -- gfx.goc reaches them
+ * through the engine's callback now, not by name.
+ */
 
 
-/***********************************************************************
- *		PDFTakeDownImageProgress
- ***********************************************************************
+/********************************************************************
+ *      MSG_GEN_GUP_INTERACTION_COMMAND for PDFImageInteractionClass
+ ********************************************************************
+ * SYNOPSIS:      Stop the decode when the user clicks Stop in a progress
+ *                dialog.
  *
- * SYNOPSIS:	Dismiss the image-decode progress dialog
- * CALLED BY:	
- * RETURN:	
- * SIDE EFFECTS:
- *	
- * STRATEGY:
- *	
- * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	5/18/99   	Initial Revision
+ * PARAMETERS:    command               Interaction command.
  *
- ***********************************************************************/
-void
-PDFTakeDownImageProgress (void)
-{
-    @send PDFImageProgressDialog::
-	MSG_GEN_GUP_INTERACTION_COMMAND(IC_DISMISS);
-
-}	/* End of PDFTakeDownImageProgress.	*/
-
-
-/***********************************************************************
- *		MSG_GEN_GUP_INTERACTION_COMMAND for PDFImageInteractionClass
- ***********************************************************************
- *
- * SYNOPSIS:	    See whether image-display is being canceled.
- * PARAMETERS:	    Boolean (InteractionCommand command = cx);
- *
- * SIDE EFFECTS:    
+ * RETURNS:       Boolean               Result of the superclass.
  *
  * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	6/02/99   	Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      6/02/99   mevissen  Initial Revision
+ *******************************************************************/
 @method PDFImageInteractionClass, MSG_GEN_GUP_INTERACTION_COMMAND
 {
     if (command == IC_STOP) {
-	/*
-	 * user-canceled; set flag that stops image decode
-	 */
-	stopLoadingImage = gTrue;
+        /* Stop: cancel the current decode */
+        PdfCancelDecode(currentlyDecodingDoc);
     }
     return (@callsuper());
-}	/* End of MSG_GEN_GUP_INTERACTION_COMMAND.	*/
+}
 
-/***********************************************************************
- *		MSG_GEN_CONTROL_SCAN_FEATURE_HINTS for PDFPageControlClass
- ***********************************************************************
+/********************************************************************
+ *                      MSG_PDF_DOCUMENT_SAVE for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Open the Save Copy As dialog.
  *
- * SYNOPSIS:	    Fixup the prohibited toolbox UI features to
- *                  ensure that the page tools are present.  This is
- *                  a workaround for the GPC CUI, where the page control
- *                  tools are globally prohibited by an INI setting.
+ * PARAMETERS:    none
  *
- * PARAMETERS:	    GenControlUIType type,
- *  			    GenControlScanInfo *info
- *
- * SIDE EFFECTS:    
+ * RETURNS:       void
  *
  * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	dhunter     1/27/2000   Initial revision
- *
- ***********************************************************************/
-/*@method PDFPageControlClass, MSG_GEN_CONTROL_SCAN_FEATURE_HINTS
-{
-    @callsuper();
-
-    info->GCSI_appProhibited &= ~(GPCTF_PREVIOUS_PAGE | GPCTF_GOTO_PAGE |
-	    GPCTF_NEXT_PAGE | GPCTF_FIRST_PAGE | GPCTF_LAST_PAGE);
-}
-
-/***********************************************************************
- *		MSG_META_GAINED(LOST)_TARGET_EXCL for ClipSampProcessClass
- ***********************************************************************
- * SYNOPSIS:	    Take note that we are the target object and are
- *		    thus responsible for notifying other objects
- *		    of our status.
- * PARAMETERS:	    void (void)
- * SIDE EFFECTS:
- *
- * STRATEGY:	    Update the enabled state of the Save trigger in the
- *		    file menu.
- *
- * REVISION HISTORY:
- *	Name	Date		Description
- *	----	----		-----------
- *	dhunter	4/26/2000	Initial revision
- *
- ***********************************************************************/
-/*@method PDFDocumentClass, MSG_META_GAINED_TARGET_EXCL,
-			  MSG_META_LOST_TARGET_EXCL
-{
-    Message triggerMsg = MSG_GEN_SET_NOT_USABLE;
-    
-    if (message == MSG_META_GAINED_TARGET_EXCL && pself->PDFDoc_saveable)
-	triggerMsg = MSG_GEN_SET_USABLE;
-
-    @send PDFDocumentSave::{MSG_GEN_SET_USABLE} triggerMsg(VUM_NOW);
-
-    @callsuper();
-}
-
-/***********************************************************************
- *		MSG_PDF_DOCUMENT_SAVE for PDFDocumentClass
- ***********************************************************************
- *
- * SYNOPSIS:	    Initialize and initiate the save dialog.
- *
- * PARAMETERS:	    
- *
- * SIDE EFFECTS:    
- *
- * STRATEGY:
- *
- * REVISION HISTORY:
- *	Name	Date		Description
- *	----	----		-----------
- *	dhunter	4/26/2000	Initial revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      4/26/2000  dhunter   Initial revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_PDF_DOCUMENT_SAVE
 {
-    /* Grab the current file's name and stuff it into the text object */
-	 @call PDFFileName::MSG_VIS_TEXT_REPLACE_ALL_PTR(
-														pself->GDI_fileName, 0);
-	 @send PDFSaveDB::MSG_GEN_INTERACTION_INITIATE();
+    @call PDFFileName::MSG_VIS_TEXT_REPLACE_ALL_PTR(
+        pself->GDI_fileName, 0);
+    PDFUpdateSaveDirText();
+    @send PDFSaveDB::MSG_GEN_INTERACTION_INITIATE();
     return;
 }
 
-/***********************************************************************
- *		MSG_PDF_DOCUMENT_SAVE_FILE_NOW for PDFDocumentProcessClass
- ***********************************************************************
- * SYNOPSIS:	    Copy the current document to SP_DOCUMENT
- * PARAMETERS:	    
- * SIDE EFFECTS:    
+#define PDF_INFO_BUF_SIZE 256
+
+/********************************************************************
+ *                      PDFSetInfoText
+ ********************************************************************
+ * SYNOPSIS:      Put one /Info entry into a text object.
+ *
+ * PARAMETERS:    text                  Text object.
+ *                engine                Engine document.
+ *                *key                  Ptr to the /Info key.
+ *                *buf                  Ptr to a work buffer of
+ *                                      PDF_INFO_BUF_SIZE bytes.
+ *
+ * RETURNS:       void
  *
  * STRATEGY:
- *       Determine that the destination file does not exist
- *       Copy the file to the destination
- *       Bring down the dialog box
  *
  * REVISION HISTORY:
- *	Name	Date		Description
- *	----	----		-----------
- *	Don	3/14/00   	Initial Revision
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+static void
+PDFSetInfoText(optr text, PdfDocHandle engine, const char *key, char *buf)
+{
+    PdfGetInfoField(engine, key, buf, PDF_INFO_BUF_SIZE);
+    @call text::MSG_VIS_TEXT_REPLACE_ALL_PTR(buf, 0);
+}
+
+/********************************************************************
+ *                      MSG_PDF_DOCUMENT_SHOW_INFO for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Fill the Document Info dialog and show it.
  *
- ***********************************************************************/
+ * PARAMETERS:    none
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      The work buffer is a heap block (small process stack).
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      11/23/26  JK        Initial revision
+ *******************************************************************/
+@method PDFDocumentClass, MSG_PDF_DOCUMENT_SHOW_INFO
+{
+    MemHandle mh;
+    char *buf;
+    PdfDocHandle engine = pself->PDFDoc_engine;
+
+    mh = MemAlloc(PDF_INFO_BUF_SIZE, HF_SWAPABLE, HAF_LOCK);
+    if (!mh) {
+        return;
+    }
+    buf = MemDeref(mh);
+    PDFSetInfoText(@PDFInfoTitle, engine, "Title", buf);
+    PDFSetInfoText(@PDFInfoAuthor, engine, "Author", buf);
+    PDFSetInfoText(@PDFInfoSubject, engine, "Subject", buf);
+    PDFSetInfoText(@PDFInfoKeywords, engine, "Keywords", buf);
+    PDFSetInfoText(@PDFInfoCreator, engine, "Creator", buf);
+    PDFSetInfoText(@PDFInfoProducer, engine, "Producer", buf);
+    PDFSetInfoText(@PDFInfoCreated, engine, "CreationDate", buf);
+    PDFSetInfoText(@PDFInfoModified, engine, "ModDate", buf);
+    UtilHex32ToAscii(buf, PdfGetPageCount(engine), UHTAF_NULL_TERMINATE);
+    @call PDFInfoPages::MSG_VIS_TEXT_REPLACE_ALL_PTR(buf, 0);
+    MemFree(mh);
+
+    @send PDFInfoDB::MSG_GEN_INTERACTION_INITIATE();
+}
+
+/********************************************************************
+ *                      PDFUpdateSaveDirText
+ ********************************************************************
+ * SYNOPSIS:      Show the current folder of the Save Copy As file selector
+ *                ("Saving to Folder: NAME").
+ *
+ * PARAMETERS:    none
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      The path buffers come from the heap: PATH_BUFFER_SIZE is too
+ *                large for the process stack.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+void
+PDFUpdateSaveDirText(void)
+{
+    MemHandle   mh;
+    TCHAR       *fsPath, *fullPath, *end, *name;
+    DiskHandle  disk;
+
+    @call PDFSaveDirText::MSG_VIS_TEXT_REPLACE_ALL_OPTR(@PDFSaveToDirStr, 0);
+
+    mh = MemAlloc(2 * PATH_BUFFER_SIZE, HF_SWAPABLE, HAF_LOCK);
+    if (!mh)
+        return;
+
+    fsPath = MemDeref(mh);
+    fullPath = fsPath + PATH_BUFFER_SIZE / sizeof(TCHAR);
+
+    @call PDFSaveFileSel::MSG_GEN_PATH_GET(fsPath, PATH_BUFFER_SIZE);
+    disk = @call PDFSaveFileSel::MSG_GEN_PATH_GET_DISK_HANDLE();
+
+    end = fullPath;
+    *end = 0;
+    FileConstructFullPath(&end, PATH_BUFFER_SIZE, disk, fsPath, TRUE);
+
+    /* Remove trailing separators, except for root. */
+    while (end > fullPath + 1 && end[-1] == '\\' && end[-2] != ':')
+        *--end = 0;
+
+    /* Find last directory name. */
+    name = end;
+    while (name > fullPath && name[-1] != '\\')
+        --name;
+
+    if (name == end)
+        name = fullPath;
+
+    @call PDFSaveDirText::MSG_VIS_TEXT_APPEND_PTR(name, 0);
+    MemFree(mh);
+}
+
+/********************************************************************
+ *                      MSG_PDF_SAVE_DIR_SELECTED for PDFProcessClass
+ ********************************************************************
+ * SYNOPSIS:      Update the folder line when the Save Copy As file selector
+ *                changes.
+ *
+ * PARAMETERS:    entryNum              Not used.
+ *                entryFlags            File selector entry flags.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+@method PDFProcessClass, MSG_PDF_SAVE_DIR_SELECTED
+{
+    if (!(entryFlags & (GFSEF_ERROR | GFSEF_NO_ENTRIES))) {
+        PDFUpdateSaveDirText();
+    }
+}
+
+#define PDF_SAVE_BUF_SIZE 4096
+
+/********************************************************************
+ *                      PDFCopyOpenFile
+ ********************************************************************
+ * SYNOPSIS:      Copy the open document file to a new file.
+ *
+ * PARAMETERS:    src                   Handle of the open PDF file.
+ *                *destName             Ptr to the name of the new file in the
+ *                                      current folder.
+ *
+ * RETURNS:       word                  0 on success, non-zero on error.
+ *
+ * STRATEGY:      Read through the own file handle (the open document may not be
+ *                shareable). The engine sets the file position before every
+ *                read, so moving it here is safe.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
+static word
+PDFCopyOpenFile(FileHandle src, const char *destName)
+{
+    FileHandle dst;
+    MemHandle  mh;
+    byte       *buf;
+    word       chunk;
+    word       result = 1;
+
+    mh = MemAlloc(PDF_SAVE_BUF_SIZE, HF_SWAPABLE, HAF_LOCK);
+    if (!mh)
+        return 1;
+
+    dst = FileCreate(destName,
+        FILE_CREATE_ONLY | FCF_NATIVE | FILE_ACCESS_W | FILE_DENY_RW, 0);
+
+    if (dst) {
+        buf = MemDeref(mh);
+        FilePos(src, 0, FILE_POS_START);
+
+        do {
+            chunk = FileRead(src, buf, PDF_SAVE_BUF_SIZE, FALSE);
+
+            if (chunk == (word)-1)
+                break;
+
+            if (chunk && FileWrite(dst, buf, chunk, FALSE) != chunk)
+                break;
+
+            if (chunk < PDF_SAVE_BUF_SIZE) {
+                result = 0;
+                break;
+            }
+        } while (TRUE);
+
+        if (FileClose(dst, FALSE))
+            result = 1;
+
+        if (result)
+            FileDelete(destName);
+    }
+
+    MemFree(mh);
+    return result;
+}
+
+/********************************************************************
+ *                      MSG_PDF_DOCUMENT_SAVE_FILE_NOW for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Save a copy of the document under the name of the Save Copy As
+ *                dialog.
+ *
+ * PARAMETERS:    none
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      An existing file is not overwritten; the application is busy
+ *                during the copy.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      04/20/99  mevissen  Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_PDF_DOCUMENT_SAVE_FILE_NOW
 {
- word		retval;
- char		destFile[13];
- char			PDFPath[PATH_BUFFER_SIZE];
- DiskHandle		PDFDiskhandle;
+    word		retval;
+    char		destFile[13];
+    char		PDFPath[PATH_BUFFER_SIZE];
+    DiskHandle	PDFDiskhandle;
 
+    @call PDFFileName::MSG_VIS_TEXT_GET_ALL_PTR(destFile);
+    @call PDFSaveFileSel::MSG_GEN_PATH_GET(PDFPath, sizeof(PDFPath));
+    PDFDiskhandle = @call PDFSaveFileSel::MSG_GEN_PATH_GET_DISK_HANDLE();
 
-	/* get the file's name, path and disk handle */
-	@call PDFFileName::MSG_VIS_TEXT_GET_ALL_PTR(destFile);
-	@call PDFSaveFileSel::MSG_GEN_PATH_GET(PDFPath, sizeof(PDFPath));
-	PDFDiskhandle = @call PDFSaveFileSel::MSG_GEN_PATH_GET_DISK_HANDLE();
+    /* Set the folder: the file selector does not */
+    FilePushDir();
+    FileSetCurrentPath(PDFDiskhandle, PDFPath);
 
-	/* and set the PDF file dir  - FileSel doesn't do this */
-	FilePushDir();
-	FileSetCurrentPath(PDFDiskhandle, PDFPath);
+    /* Does the file exist? */
+    FileGetAttributes(destFile);
+    if (ThreadGetError() != ERROR_FILE_NOT_FOUND) {
+        UserStandardDialogOptr(
+            (char *)NULL, (void *)NULL, NullOptr, NullOptr,
+            @SaveFileExistsStr,
+            ((CDT_ERROR << CDBF_DIALOG_TYPE_OFFSET) |
+            (GIT_NOTIFICATION << CDBF_INTERACTION_TYPE_OFFSET)));
+    }
+    else {
+        @send PDFSaveTrigger::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
+        @call application::MSG_GEN_APPLICATION_MARK_APP_COMPLETELY_BUSY();
 
-	/* Determine if the destination file exists by checking its attributes */
-	FileGetAttributes(destFile);
-	if (ThreadGetError() != ERROR_FILE_NOT_FOUND) {
-		/* Display a dialog to the user */
-		UserStandardDialogOptr(
-			(char *)NULL, (void *)NULL, NullOptr, NullOptr,
-			@SaveFileExistsStr,
-			((CDT_ERROR << CDBF_DIALOG_TYPE_OFFSET) |
-			(GIT_NOTIFICATION << CDBF_INTERACTION_TYPE_OFFSET)));
-		}
-	else {
-		/* Mark aplication busy prior to copy */
-		@send PDFSaveTrigger::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
-		@call application::MSG_GEN_APPLICATION_MARK_APP_COMPLETELY_BUSY();
+        retval = PDFCopyOpenFile(pself->PDFDoc_sourceFile, destFile);
 
-		/* Complete the copy */
-		retval = FileCopy((const char *)pself->PDFDoc_xref.fHan, destFile,
-	      					0, 0);
+        @send PDFSaveTrigger::MSG_GEN_SET_ENABLED(VUM_NOW);
+        @call application::MSG_GEN_APPLICATION_MARK_APP_NOT_COMPLETELY_BUSY();
 
-		/* All done - unmark application busy */
-		@send PDFSaveTrigger::MSG_GEN_SET_ENABLED(VUM_NOW);
-		@call application::MSG_GEN_APPLICATION_MARK_APP_NOT_COMPLETELY_BUSY();
-
-		if (!retval)
-			@send PDFSaveDB::MSG_GEN_INTERACTION_ACTIVATE_COMMAND(IC_DISMISS);
-		else {
-			UserStandardDialogOptr(
-				(char *)NULL, (void *)NULL, NullOptr, NullOptr,
-				@SaveFileErrorStr,
-				((CDT_ERROR << CDBF_DIALOG_TYPE_OFFSET) |
-				(GIT_NOTIFICATION << CDBF_INTERACTION_TYPE_OFFSET)));
-			}
-		}
-	FilePopDir();
-	return;
+        if (!retval)
+            @send PDFSaveDB::MSG_GEN_INTERACTION_ACTIVATE_COMMAND(IC_DISMISS);
+        else {
+            UserStandardDialogOptr(
+                (char *)NULL, (void *)NULL, NullOptr, NullOptr,
+                @SaveFileErrorStr,
+                ((CDT_ERROR << CDBF_DIALOG_TYPE_OFFSET) |
+                (GIT_NOTIFICATION << CDBF_INTERACTION_TYPE_OFFSET)));
+        }
+    }
+    FilePopDir();
+    return;
 }
 
 @ifdef COPY_PAGE
-/***********************************************************************
- *				SendSelectNotify
- ***********************************************************************
- * SYNOPSIS:	    Tell the world about our selection state.
- * CALLED BY:	MSG_META_GAINED_TARGET_EXCL
- * RETURN:	    nothing
- * SIDE EFFECTS:    none
+/********************************************************************
+ *                      SendSelectNotify
+ ********************************************************************
+ * SYNOPSIS:      Tell the edit control if the page can be copied.
+ *
+ * PARAMETERS:    canCopy               FALSE if /P forbids copying.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name	Date		Description
- *	----	----		-----------
- *	ardeb	7/29/92		Initial Revision
- *
- ***********************************************************************/
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      7/29/92   ardeb     Initial Revision
+ *******************************************************************/
 static void
-SendSelectNotify(void)
+SendSelectNotify(Boolean canCopy)
 {
-    MemHandle	data;	    	    	/* Extra data block sent along with the
-					 * notification. */
-    NotifySelectStateChange *nsscPtr;	/* The extra data block, locked */
-    EventHandle	notifyEvent;	    	/* Recorded notification event for
-					 * the GCN list */
+    MemHandle	data;
+    NotifySelectStateChange *nsscPtr;
+    EventHandle	notifyEvent;
 
-    /*
-     * Allocate the data block we'll be sending along and lock it down. It
-     * must be sharable, as it might be locked down by something other than
-     * the current application (there's no restriction on who can join an
-     * application's GCN lists). Because the block we're allocating is so
-     * tiny, it's safe to pass the HAF_NO_ERR flag.
-     */
+    /* Sharable: the edit control locks it in another thread */
     data = MemAlloc(sizeof(NotifySelectStateChange), HF_DYNAMIC|HF_SHARABLE,
-		    HAF_STANDARD_NO_ERR);
-EC( ECCheckMemHandle( data ); )
+        HAF_STANDARD_NO_ERR);
+    EC( ECCheckMemHandle( data ); )
     nsscPtr = (NotifySelectStateChange *)MemLock(data);
-EC( ECCheckBounds( nsscPtr ); )
+    EC( ECCheckBounds( nsscPtr ); )
 
-    /*
-     * Tell the world that the current selection is graphics.
-     */
+    /* The selection is graphics */
     nsscPtr->NSSC_selectionType = SDT_GRAPHICS;
 
-    /*
-     * We always have a "clipboardable" selection.
-     */
-    nsscPtr->NSSC_clipboardableSelection = TRUE;
+    /* The page can be copied unless /P forbids it */
+    nsscPtr->NSSC_clipboardableSelection = canCopy;
 
     MemUnlock(data);
     MemInitRefCount(data, 1);
 
     notifyEvent =
-	@record null::MSG_META_NOTIFY_WITH_DATA_BLOCK(MANUFACTURER_ID_GEOWORKS,
-						      GWNT_SELECT_STATE_CHANGE,
-						      data);
-EC( ECCheckEventHandle( notifyEvent ); )
+        @record null::MSG_META_NOTIFY_WITH_DATA_BLOCK(MANUFACTURER_ID_GEOWORKS,
+        GWNT_SELECT_STATE_CHANGE,
+        data);
+    EC( ECCheckEventHandle( notifyEvent ); )
 
     @call application::MSG_META_GCN_LIST_SEND
-	(GCNLSF_SET_STATUS,
-	 notifyEvent,
-	 data,
-	 GAGCNLT_APP_TARGET_NOTIFY_SELECT_STATE_CHANGE,
-	 MANUFACTURER_ID_GEOWORKS);
+        (GCNLSF_SET_STATUS,
+        notifyEvent,
+        data,
+        GAGCNLT_APP_TARGET_NOTIFY_SELECT_STATE_CHANGE,
+        MANUFACTURER_ID_GEOWORKS);
 
 }
 
-/***********************************************************************
- *		MSG_META_GAINED_TARGET_EXCL for ClipSampProcessClass
- ***********************************************************************
- * SYNOPSIS:	    Take note that we are the target object and are
- *		    thus responsible for notifying the GenEditControl
- *		    of our status.
- * PARAMETERS:	    void (void)
- * SIDE EFFECTS:    process is added to the clipboard notification list
+/********************************************************************
+ *                      MSG_META_GAINED_TARGET_EXCL for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Enable the document commands and the edit control when the
+ *                document becomes the target.
  *
- * STRATEGY:	    When we are the target object, it is our responsibility
- *		    to keep any objects controlling us (in this app, the
- *		    GenEditControl object) aprised of our status by sending
- *		    notification to them whenever it changes. To do this,
- *		    we must be on the clipboard notification list, so we
- *		    can tell the controller(s) if we can paste the new
- *		    normal transfer item, when it arrives.
+ * PARAMETERS:    none
  *
- *	    	    To the controllers, a change of target is simply a massive
- *		    state change (of every aspect of the target object), so
- *		    we send out all the notifications we're supposed to
- *		    send, during the course of our life, whenever we gain
- *		    the target.
- *
- * REVISION HISTORY:
- *	Name	Date		Description
- *	----	----		-----------
- *	ardeb	7/31/92		Initial Revision
- *
- ***********************************************************************/
-@method PDFDocumentClass, MSG_META_GAINED_TARGET_EXCL
-{
-    ClipboardAddToNotificationList(oself);
-
-    @callsuper();
-	SendSelectNotify();
-}
-
-/***********************************************************************
- *		MSG_META_LOST_TARGET_EXCL for ClipSampProcessClass
- ***********************************************************************
- * SYNOPSIS:	    Take note that we are no longer the target object
- *		    and thus are no longer responsible for notifying
- *		    the GenEditControl of our status.
- * PARAMETERS:	    void (void)
- * SIDE EFFECTS:    process is removed from the clipboard notification list.
- *
- * STRATEGY:	    Since we don't have to continually update the
- *		    controller of our status, we no longer need to be kept
- *		    aprised of the state of the clipboard, so we remove
- *		    ourself from its notification list.
- *
- * REVISION HISTORY:
- *	Name	Date		Description
- *	----	----		-----------
- *	ardeb	7/31/92		Initial Revision
- *
- ***********************************************************************/
-@method PDFDocumentClass, MSG_META_LOST_TARGET_EXCL
-{
-    ClipboardRemoveFromNotificationList(oself);
-    @callsuper();
-}
-
-/***********************************************************************
- *		MSG_META_CLIPBOARD_COPY for PDFDocumentClass
- ***********************************************************************
- *
- * SYNOPSIS:	    Do the clipboard copy thing.
- * PARAMETERS:	    
- *
- * SIDE EFFECTS:    
+ * RETURNS:       void
  *
  * STRATEGY:
  *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	dhunter		1/24/2000	Initial Revision
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      7/31/92   ardeb     Initial Revision
+ *******************************************************************/
+@method PDFDocumentClass, MSG_META_GAINED_TARGET_EXCL
+{
+    ClipboardAddToNotificationList(oself);
+
+    /* "Save Copy As..." needs a document to copy */
+    @send PDFDocumentSave::MSG_GEN_SET_ENABLED(VUM_NOW);
+    @send PDFDocumentInfo::MSG_GEN_SET_ENABLED(VUM_NOW);
+
+    @callsuper();
+    SendSelectNotify(PdfOkToCopy(pself->PDFDoc_engine));
+}
+
+/********************************************************************
+ *                      MSG_META_LOST_TARGET_EXCL for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Disable the document commands when the document is no longer
+ *                the target.
  *
- ***********************************************************************/
+ * PARAMETERS:    none
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      7/31/92   ardeb     Initial Revision
+ *******************************************************************/
+@method PDFDocumentClass, MSG_META_LOST_TARGET_EXCL
+{
+    ClipboardRemoveFromNotificationList(oself);
+    @send PDFDocumentSave::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
+    @send PDFDocumentInfo::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
+    @callsuper();
+}
+
+/********************************************************************
+ *                      MSG_META_CLIPBOARD_COPY for PDFDocumentClass
+ ********************************************************************
+ * SYNOPSIS:      Copy the current page as a graphics string to the clipboard.
+ *
+ * PARAMETERS:    none
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      The page is drawn into a GString in the transfer VM file with
+ *                its real page size. /P can forbid copying.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      1/24/2000  dhunter   Initial Revision
+ *******************************************************************/
 @method PDFDocumentClass, MSG_META_CLIPBOARD_COPY
 {
-    VMFileHandle      transferVMFile;  /* VM file handle of Transfer VM File */
-//    VMChain			  dataVMChain;     /* VM chain of attached data block */
-	 VMBlockHandle     headerVMBlock;   /* VM handle of attached header block */
-	 VMBlockHandle     dataVMBlock;
-    ClipboardItemHeader *headerMem;    /* ClipboardItemHeader for the VM file */
-	 MemHandle         headerMemHandle; /* handle of ClipboardItemHeader block */
-    VMBlockHandle	  pageData;
-	 Handle gstring;
-	 GStateHandle        gstate;
+    VMFileHandle        transferVMFile;
+    VMBlockHandle       headerVMBlock;
+    VMBlockHandle       dataVMBlock;
+    ClipboardItemHeader *headerMem;
+    MemHandle           headerMemHandle;
+    PdfError            err;
+    GStateHandle        gstate;
+    Point               pageSize;
 
-	/* Get the page GString VMBlockHandle */
-	 pageData = PDFGetPageGString (oself, pself->PDFDoc_pageNum);
+    /* Edit menu is disabled when /P forbids copying; guard anyway */
+    if (!PdfOkToCopy(pself->PDFDoc_engine)) {
+        return;
+    }
 
-	if (pageData == NullChunk)
-		return;						/* No ccpy for you! Get out! */
+    /* Decode (or fetch from cache) the current page */
+    currentlyDecodingDoc = pself->PDFDoc_engine;
+    err = PdfDecodePage(pself->PDFDoc_engine, pself->PDFDoc_pageNum);
+    currentlyDecodingDoc = PDF_NULL_DOC;
+    if (err != PDF_OK) {
+        PDFDismissProgress();
+        if (err != PDF_ERR_CANCELLED) {
+            @send, forceQueue oself::MSG_PDF_DOCUMENT_REPORT_ERROR(err);
+        }
+        return;
+    }
 
-    /* Now get the transfer VM file. */
     transferVMFile = ClipboardGetClipboardFile();
 
-	/* Copy from one to the other. */
-/*	dataVMChain = VMCopyVMChain(pself->PDFDoc_gstringFile,
-	  VMCHAIN_MAKE_FROM_VM_BLOCK(pageData), transferVMFile);
+    /* Draw the page again (a VM chain copy comes out flipped) */
+    gstate = GrCreateGString(transferVMFile, GST_VMEM, &dataVMBlock);
 
-	/* since the copied page comes out flipped top/bottom with the above,
-	 * let's try swiping the printing routine and slap that into the
-	 *clipboard - jfh */
-	gstring = GrLoadGString(pself->PDFDoc_gstringFile,
-					 GST_VMEM,
-					 pageData);
+    err = PdfDrawPage(pself->PDFDoc_engine, pself->PDFDoc_pageNum, gstate,
+        TRUE, NULL, &pageSize);
 
-	gstate = GrCreateGString(transferVMFile, GST_VMEM, &dataVMBlock);
+    if (err != PDF_OK) {
+        GrDestroyGString(gstate, NULL, GSKT_KILL_DATA);
+        @send, forceQueue oself::MSG_PDF_DOCUMENT_REPORT_ERROR(err);
+        return;
+    }
 
-	PDFSetupGState(oself, gstate, &pself->PDFDoc_catalog, pself->PDFDoc_pageNum, TRUE);
-	GrCopyGString(gstring, gstate, 0);
-
-
-
-
-	 /* Now, allocate and fill in the transfer item header block. */
+    /* End the GString; its data stays in the clipboard file */
+    GrEndGString(gstate);
+    GrDestroyGString(gstate, NULL, GSKT_LEAVE_DATA);
 
     headerVMBlock = VMAlloc(transferVMFile, sizeof(ClipboardItemHeader), 1111);
     headerMem = (ClipboardItemHeader *)VMLock(transferVMFile, headerVMBlock,
-							&headerMemHandle);
+        &headerMemHandle);
     headerMem->CIH_owner = (optr) (((dword)GeodeGetProcessHandle()<<16) | 0);
-    headerMem->CIH_flags = 0;           /* Normal transfer; no flags. */
-    strcpy(headerMem->CIH_name, "PDFViewer Page");
+    headerMem->CIH_flags = 0;
+    MemLock(OptrToHandle(@PDFClipboardItemName));
+    strncpy(headerMem->CIH_name, LMemDeref(@PDFClipboardItemName),
+        CLIPBOARD_ITEM_NAME_LENGTH);
+    headerMem->CIH_name[CLIPBOARD_ITEM_NAME_LENGTH] = 0;
+    MemUnlock(OptrToHandle(@PDFClipboardItemName));
     headerMem->CIH_sourceID = 0;
 
-    headerMem->CIH_formatCount = 1;     /* only one format */
+    headerMem->CIH_formatCount = 1;
 
-    /* describe format */
     headerMem->CIH_formats[0].CIFI_format =
       FormatIDFromManufacturerAndType(MANUFACTURER_ID_GEOWORKS,
         CIF_GRAPHICS_STRING);
-/*    headerMem->CIH_formats[0].CIFI_vmChain =
-		dataVMChain;  */
     headerMem->CIH_formats[0].CIFI_vmChain =
         (VMChain)(((dword)(dataVMBlock))<<16L) ;
 
-	 headerMem->CIH_formats[0].CIFI_extra1 =
-      (sword)(DOCUMENT_WIDTH);
-	 headerMem->CIH_formats[0].CIFI_extra2 =
-      (sword)(DOCUMENT_HEIGHT);
+    /* Real page size from the engine */
+    headerMem->CIH_formats[0].CIFI_extra1 = (sword)(pageSize.P_x);
+    headerMem->CIH_formats[0].CIFI_extra2 = (sword)(pageSize.P_y);
     VMUnlock(headerMemHandle);
 
-    /* Now register the transfer item with the Clipboard. This will actually
-     * put the transfer item and its header into the Clipboard. */
+    /* Register the transfer item with the clipboard */
 
     ClipboardRegisterItem(BlockIDFromFileAndBlock(
                             transferVMFile, headerVMBlock),
