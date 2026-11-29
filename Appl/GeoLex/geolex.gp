@@ -44,6 +44,11 @@ class   GeoLexProcessClass
 #
 appobj  GeoLexApp
 #
+# Platform: target Breadbox Ensemble (geos201) for compatibility with
+# older GEOS libraries, not just the latest NewDeal/GPC libraries.
+#
+platform geos201
+#
 # Import library routine definitions
 #
 library geos
