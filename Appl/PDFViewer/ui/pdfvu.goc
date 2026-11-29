@@ -1961,30 +1961,9 @@ PDFDocProgressCallback(dword kind, dword current, dword total, void *userData)
  *******************************************************************/
 @method PDFDocumentClass, MSG_META_PAGED_OBJECT_NEXT_PAGE
 {
-    optr view;
-    word numPages = PdfGetPageCount(pself->PDFDoc_engine);
-
-    if (pself->PDFDoc_pageNum >= numPages) {
-        return;
-    }
-
-    ++pself->PDFDoc_pageNum;
-    pself->PDFDoc_cancelledPage = 0;
-    view = @call PDFDocumentGroup::MSG_GEN_DOCUMENT_GROUP_GET_VIEW();
-    pself = ObjDerefGen(oself);	/* the call may move our block */
-    if (pself->GDI_display & 0xff00) {
-        view = (view & 0xffff) | ((long)pself->GDI_display << 16);
-    }
-
-    @call view::MSG_GEN_VIEW_SUSPEND_UPDATE();
-    @call view::MSG_GEN_VIEW_SCROLL_TOP();
-    @call view::MSG_GEN_VIEW_REDRAW_CONTENT();
-    @call view::MSG_GEN_VIEW_UNSUSPEND_UPDATE();
-
-    pself = ObjDerefGen(oself);
-    PDFUpdatePageControl(numPages,
-        pself->PDFDoc_pageNum);
-
+    /* Not past the last page: GOTO_PAGE would redraw the same page */
+    if (pself->PDFDoc_pageNum < PdfGetPageCount(pself->PDFDoc_engine))
+        @call oself::MSG_META_PAGED_OBJECT_GOTO_PAGE(pself->PDFDoc_pageNum + 1);
 }
 
 
@@ -2006,29 +1985,8 @@ PDFDocProgressCallback(dword kind, dword current, dword total, void *userData)
  *******************************************************************/
 @method PDFDocumentClass, MSG_META_PAGED_OBJECT_PREVIOUS_PAGE
 {
-    optr view;
-
-    if (pself->PDFDoc_pageNum == 1) {
-        return;
-    }
-
-    --pself->PDFDoc_pageNum;
-    pself->PDFDoc_cancelledPage = 0;
-    view = @call PDFDocumentGroup::MSG_GEN_DOCUMENT_GROUP_GET_VIEW();
-    pself = ObjDerefGen(oself);	/* the call may move our block */
-    if (pself->GDI_display & 0xff00) {
-        view = (view & 0xffff) | ((long)pself->GDI_display << 16);
-    }
-
-    @call view::MSG_GEN_VIEW_SUSPEND_UPDATE();
-    @call view::MSG_GEN_VIEW_SCROLL_TOP();
-    @call view::MSG_GEN_VIEW_REDRAW_CONTENT();
-    @call view::MSG_GEN_VIEW_UNSUSPEND_UPDATE();
-
-    pself = ObjDerefGen(oself);
-    PDFUpdatePageControl(PdfGetPageCount(pself->PDFDoc_engine),
-        pself->PDFDoc_pageNum);
-
+    if (pself->PDFDoc_pageNum > 1)
+        @call oself::MSG_META_PAGED_OBJECT_GOTO_PAGE(pself->PDFDoc_pageNum - 1);
 }
 
 /********************************************************************
