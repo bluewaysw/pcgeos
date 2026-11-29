@@ -17,6 +17,8 @@
 #
 ##############################################################################
 
+# Printer backend, not yet a classic ImpEx filter. No Trans* entry points.
+# Install in SYSTEM for the printer driver's normal library import.
 name pdf.lib
 longname "Native PDF Translation"
 tokenchars "TLPD"

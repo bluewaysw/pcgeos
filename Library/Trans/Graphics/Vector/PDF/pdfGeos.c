@@ -25,6 +25,12 @@ DESCRIPTION:
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%*/
 
+/* Printer backend under Library/Trans, not yet a classic ImpEx filter.
+ * The PDF printer calls the PDF* API; no Trans* entry points are provided.
+ * An ImpEx adapter must supply GString/page setup and connect its output file
+ * to the stream interface. PDF import is not implemented here.
+ */
+
 /* GEOS adapter and GString translator. Kernel playback maintains attributes,
  * current position and transforms; only output primitives are serialized here.
  * No raw GString byte stream is interpreted without GrGetGStringElement.
@@ -76,7 +82,7 @@ static PdfFixed fixed(WWFixed v)
 /* Convert the GEOS transform once; reject coefficients outside PDF 16.16. */
 static Boolean matrix(PdfDocument *p, const TransMatrix *t, PdfFixed *m)
 {
-    /* The first milestone uses 16.16 PDF operands. Detect, do not wrap,
+    /* The writer uses 16.16 PDF operands. Detect, do not wrap,
      * the kernel's wider 32.16 translation values. */
     if (t->TM_e31.DWF_int < -32768L || t->TM_e31.DWF_int > 32767L ||
         t->TM_e32.DWF_int < -32768L || t->TM_e32.DWF_int > 32767L) {
