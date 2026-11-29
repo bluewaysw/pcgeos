@@ -951,6 +951,13 @@ void StreamGetLine(Stream *str, char *buf, word size)
     buf[i] = '\0';
 }
 
+/*
+ * Setup code: it runs once for each stream or image, not for each byte.
+ * It has an own resource, thus stream_TEXT keeps only the code that reads
+ * the data. StreamGetLine stays in stream_TEXT: it reads each char.
+ */
+#pragma code_seg("StreamSetup")
+
 /********************************************************************
  *                      StreamResetImage
  ********************************************************************
@@ -1024,6 +1031,8 @@ GBool StreamResetImage(Stream *stream, word width1, short nComps1, short nBits1)
     stream->pixIdx = stream->nVals;
     return gTrue;
 }
+
+#pragma code_seg()
 
 /********************************************************************
  *                      StreamGetImagePixel
@@ -1132,6 +1141,8 @@ GBool StreamGetImagePixel(Stream *this, Guchar *pix)
     }
     return gTrue;
 }
+
+#pragma code_seg("StreamSetup")
 
 /********************************************************************
  *                      StreamAddFilters
@@ -1574,6 +1585,8 @@ static Stream *PredictorStreamWrap(Stream *str1, long pred, long columns,
     pd->eof = gTrue;            /* nothing to read until the first reset */
     return str;
 }
+
+#pragma code_seg()
 
 /********************************************************************
  *                      PredictorStreamFree
@@ -2063,6 +2076,8 @@ static word FStreamReadCached(FileHandle file, long pos, Guchar *dst, word n)
     return readCount;
 }
 
+#pragma code_seg("StreamSetup")
+
 /********************************************************************
  *                      FStreamInitWithStorage
  ********************************************************************
@@ -2140,6 +2155,8 @@ void FStreamInit(Stream *this, FileHandle f1, long start1, long length1,
     }
     FStreamInitWithStorage(this, myfs, f1, start1, length1, dict1);
 }
+
+#pragma code_seg()
 
 /********************************************************************
  *                      FStreamFree
