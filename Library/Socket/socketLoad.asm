@@ -974,7 +974,12 @@ locate::
 		mov	si, offset socketCategory
 		mov	cx, ds
 		mov	dx, offset loadKey
-		mov	bp, InitFileReadFlags <IFCC_INTACT,0,1,0>
+	;
+	; Search the visible list. InitFileDeleteStringSection takes an
+	; index into that list, so a primary-only index would hit the
+	; wrong entry once a lower INI file has LoadOnMsg entries.
+	;
+		mov	bp, InitFileReadFlags <IFCC_INTACT,0,0,0>
 		mov	di, vseg CompareLoadString
 		mov	ax, offset CompareLoadString
 		call	InitFileEnumStringSection	; bx = index

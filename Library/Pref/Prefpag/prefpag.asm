@@ -1292,7 +1292,11 @@ PrefPagGetItems		proc	near
 		mov	bx, si		; *es:bx = chunk array for callback proc
 		segmov	ds, cs, cx
 		mov	si, offset pagerCategoryString
-		mov	bp, InitFileReadFlags< IFCC_INTACT, 0,1,0>
+	;
+	; Read the visible list. The item position is later passed to
+	; InitFileDeleteStringSection, which indexes the visible list.
+	;
+		mov	bp, InitFileReadFlags< IFCC_INTACT, 0,0,0>
 		mov	di, cx
 		mov	ax, offset BuildArrayCallBack	; di:ax = callback proc
 		call	InitFileEnumStringSection

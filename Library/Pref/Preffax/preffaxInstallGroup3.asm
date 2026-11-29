@@ -84,11 +84,10 @@ PrefFaxInstallGroup3	proc	near
 		mov	di, offset G3IS_category	; es:di = printer name 
 		mov	cl, PDT_FACSIMILE
 	;
-	;  Hack Alert:  the spooler forgets to set the flags
-	;  before calling InitFileReadStringSection, so we do it
-	;  here.
+	;  SpoolCreatePrinter sets its own read flags for the duplicate
+	;  check (the visible printer list), so no flags are passed here.
+	;  The primary-only flags formerly passed here had no effect.
 	;
-		mov	bp, InitFileReadFlags <IFCC_INTACT, 0, 1, 0>
 		call	SpoolCreatePrinter
 		jc	done				; already exists
 	;
