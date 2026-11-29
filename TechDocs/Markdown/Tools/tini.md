@@ -138,7 +138,8 @@ In a layered setup, each list key has one *visible list*:
 
 Exact duplicates appear once. Entries are compared as token streams, so
 spacing differences do not matter. The visible order is factory entries
-first, then local entries.
+first, then local entries, unless the list is ordered local-first (see
+below).
 
 The entries in key.disabled are exact copies of factory entries. Deleting a
 factory entry adds it there; writing it again removes it. Later factory
@@ -162,8 +163,33 @@ documentation use these classes:
 | Class | Meaning | Examples |
 |---|---|---|
 | Collection | Entries are independent; the visible list is merged as above. | `[ui] execOnStartup`, `[link] drives`, `[accpnt] contents`, `[socket] LoadOnMsg`, `[printer] printers` |
-| Ordered collection | Merged, but the first matching entry wins, so order matters. Local entries cannot yet be placed before factory entries. | `[fileManager] filenameTokens`, `dosAssociations`, `dosParameters` |
+| Ordered collection | Merged, but the first matching entry wins, so order matters. Declared local-first with `key.order = local`. | `[fileManager] filenameTokens`, `dosAssociations`, `dosParameters` |
 | Value set | Several values form one setting and replace each other as a whole. Never merged; the first file with the key wins. | `handshake`, `stopRemote`, `stopLocal` in port categories |
+
+#### Local entries first
+
+In an ordered collection a local entry must be able to override a factory
+entry. The factory `filenameTokens` list, for example, ends with the
+catch-all `*.*`; a local mapping behind it would never match. Such a list is
+declared local-first with a scalar key next to it:
+
+    [fileManager]
+    filenameTokens = {
+    *.TXT = "TeEd",0,"TeEd",0
+    *.* = "FILE",0,"TeEd",0
+    }
+    filenameTokens.order = local
+
+`key.order` follows the rules for single values: the first INI file that has
+the key decides. A factory INI file can declare the order of its lists, and
+the primary file can override it (`key.order = factory`, or any other value,
+restores factory-first). The value is not case-sensitive.
+
+In a local-first list, the local entries come first, in the order in which
+they are stored, then the factory entries that are not disabled. Every list
+routine uses this order, so section numbers from an enumeration still match
+InitFileDeleteStringSection. Resetting a list to its factory state also
+removes a local `key.order`.
 
 #### Rules for applications
 
@@ -187,10 +213,33 @@ index from that view to InitFileDeleteStringSection, which indexes the visible
 list. IFRF_READ_ALL has no effect on list routines: the visible list already
 includes all lower files.
 
+Applications built for an older platform (for example `platform geos20` in
+the .gp file) cannot import the new list routines. They read a list with
+InitFileEnumStringSection and replace it with InitFileDeleteEntry followed
+by InitFileWriteStringSection for each entry. Layered kernels treat this pair
+as a list replacement; older kernels store the list as before.
+
+Preferences item groups that edit a list (non-exclusive groups with
+`useItemStrings` or `useItemMonikers`) set `mergedList` in `initFileFlags`.
+They then load the visible list and save with
+InitFileReplaceStringSectionList. Set it only for keys whose readers use the
+list routines: after a list save, the primary file holds only the local
+entries, which a reader of the raw text would take for the whole list. Item
+groups for value sets keep the plain behavior.
+
+Some keys are parallel lists: entry *n* of one list belongs to entry *n* of
+another, as with `[system] availableSystemLanguages` and
+`languageDescriptions`. Change such lists only together, in the same INI file;
+disabling or adding an entry in one list shifts the pairing.
+
 Older kernels merged only the first lower file that held the key, unless the
 caller passed IFRF_READ_ALL. Kernels without INI_STRING_SECTION_TOMBSTONES, and
 systems with a single INI file, have no factory entries; their visible list is
 the primary list.
+
+The kernel reads the driver lists `[system] fs`, `font` and `memory` as
+visible lists. The Spooler counts installed printers from the visible
+`[printer] printers` list; the `count` keys are kept for the local-only query.
 
 #### Recovering factory access points
 

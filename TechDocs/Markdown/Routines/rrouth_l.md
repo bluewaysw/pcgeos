@@ -953,7 +953,10 @@ For string-section keys, enumeration uses the layered INI merge only when
 Entries from all lower INI files, up to a file that holds the deletion marker
 for the key, are combined with local entries, exact duplicates are removed,
 and entries listed in the primary file sidecar key `key.disabled` are
-suppressed. `IFRF_READ_ALL` has no further effect. Passing `IFRF_FIRST_ONLY`
+suppressed. If the scalar key `key.order` has the value `local`, the local
+entries come before the factory entries; see
+[Lists in Layered INI Files](../Tools/tini.md#912-lists-in-layered-ini-files).
+`IFRF_READ_ALL` has no further effect. Passing `IFRF_FIRST_ONLY`
 returns the raw primary-file list; do not pass section numbers from that view
 to **InitFileDeleteStringSection()**. Disabled kernels and single-file
 runtimes use the legacy read behavior.
@@ -1357,7 +1360,9 @@ threads never see a partial list.
 
 An empty string stores an explicitly empty list: the key reads as present
 with no entries. **InitFileDeleteEntry()**, in contrast, makes the key read as
-missing. The visible order stays factory entries first, then local entries.
+missing. The visible order stays factory entries first, then local entries,
+unless `key.order = local` puts the local entries first; within the local
+entries, the passed order is kept.
 
 The routine returns *true* if memory could not be allocated.
 
@@ -1370,7 +1375,8 @@ The routine returns *true* if memory could not be allocated.
             const char *        key);
 
 This routine returns a list key to its factory state. It removes the local
-list, any whole-key marker and `key.disabled` from the primary file. The key
+list, any whole-key marker, `key.disabled` and `key.order` from the primary
+file. The key
 then shows the factory list of the lower INI files, including later factory
 updates. With no lower INI file, the key is missing afterwards.
 
