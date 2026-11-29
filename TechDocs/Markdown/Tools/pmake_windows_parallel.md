@@ -169,18 +169,3 @@ From the Installed directory, build EC and NC components separately:
 Check the complete output and exit status of each build. Repeat the existing
 EC and NC product assembly steps from README.md. Keep PC/GEOS stopped during
 these checks. Product build validation is pending.
-
-## Linux-host validation results
-
-Both wmake pmake.exe and wmake pmake.e link successfully. The Linux regression
-runner passes, with the two expected -k TODO results and the Windows-only
-checks skipped.
-
-The full builds still report legacy diagnostics. Windows reports W121 for old
-preprocessor directive text, W120 for lvalue casts, W131 for missing prototypes
-(getopt, free, and ffs), W1179 for type qualifiers, W1181 for a signed argument,
-and W1027 for the duplicate Sprite and Watcom strtol definitions. Linux also
-reports W102 for type mismatches, W126 for a pointer comparison, and a missing
-JobInterrupt prototype. These diagnostics come from existing code and headers.
-They remain outside this Windows backend change. No new backend diagnostic
-remains. A successful link does not mean a warning-free build.
