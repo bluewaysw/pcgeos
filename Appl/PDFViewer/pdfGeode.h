@@ -245,10 +245,9 @@ typedef struct XRef
 
 typedef struct Lexer
 {
-    Array *streams; /* array of input streams */
+    Array *streams; /* caller's array of input streams, NULL: one stream */
     word strPtr; /* index of current stream */
     Obj curStr; /* current stream */
-    GBool freeArray; /* should lexer free the streams array? */
 
     XRef *xref;
 } Lexer;

@@ -76,31 +76,26 @@ static char endOfNameChars[128] = {
  *
  * RETURNS:       void
  *
- * STRATEGY:      The stream is put into an array, so that one stream and a
- *                content array use the same code.
+ * STRATEGY:      Single stream mode (streams is NULL): curStr holds the
+ *                only reference. Thus no stream array is allocated for each
+ *                object fetch, and the stream is freed at its end.
  *
  * REVISION HISTORY:
  *      Date      Name      Description
  *      ----      ----      -----------
  *      08/18/26  JK        Initial Revision
+ *      11/29/26  Claude/jkunze  Single stream mode, no stream array
  *******************************************************************/
 void LexerInitFromStream(Lexer *lexer, Stream *str, XRef *xref)
 {
+    EC(ECCheckBounds(lexer));
+    EC(ECCheckBounds(str));
+
     lexer->xref = xref;
+    lexer->streams = NULL;
+    lexer->strPtr = 0;
 
     initStream(&lexer->curStr, str);
-    lexer->streams = gmalloc(sizeof(Array));
-    if (!lexer->streams)
-    {
-        lexer->curStr.type = objNone;
-        lexer->strPtr = 0;
-        lexer->freeArray = gFalse;
-        return;
-    }
-    ArrayInit(lexer->streams);
-    ArrayAdd(lexer->streams, &lexer->curStr);
-    lexer->strPtr = 0;
-    lexer->freeArray = gTrue;
     ObjStreamReset(&lexer->curStr);
 }
 
@@ -116,50 +111,47 @@ void LexerInitFromStream(Lexer *lexer, Stream *str, XRef *xref)
  *
  * RETURNS:       void
  *
- * STRATEGY:      A stream is put into an own array. An array is used directly
- *                and not freed by the lexer.
+ * STRATEGY:      A stream uses the single stream mode with a copy of the
+ *                object (one more reference). An array is used directly and
+ *                not freed by the lexer.
  *
  * REVISION HISTORY:
  *      Date      Name      Description
  *      ----      ----      -----------
  *      08/18/26  JK        Initial Revision
+ *      11/29/26  Claude/jkunze  Single stream mode, no stream array
  *******************************************************************/
 void LexerInitFromObj(Lexer *lexer, Obj *obj, XRef *xref)
 {
+    EC(ECCheckBounds(lexer));
+    EC(ECCheckBounds(obj));
+
     lexer->xref = xref;
+    lexer->strPtr = 0;
     lexer->curStr.type = objNone;
 
     if (isStream(obj))
     {
-        lexer->streams = gmalloc(sizeof(Array));
-        if (!lexer->streams)
-        {
-            lexer->curStr.type = objNone;
-            lexer->strPtr = 0;
-            lexer->freeArray = gFalse;
-            return;
-        }
-        ArrayInit(lexer->streams);
-        lexer->freeArray = gTrue;
-        ArrayAdd(lexer->streams, obj);
+        lexer->streams = NULL;
+        ObjCopy(&lexer->curStr, obj);
     }
     else
     {
         lexer->streams = getArray(obj);
-        lexer->freeArray = gFalse;
+
+        if (ArrayGetLength(lexer->streams) == 0)
+            return;
+
+        ArrayGet(lexer->streams, 0, &lexer->curStr, xref);
     }
-    lexer->strPtr = 0;
-    if (ArrayGetLength(lexer->streams) > 0)
-    {
-        ArrayGet(lexer->streams, lexer->strPtr, &lexer->curStr, xref);
-        ObjStreamReset(&lexer->curStr);
-    }
+
+    ObjStreamReset(&lexer->curStr);
 }
 
 /********************************************************************
  *                      LexerFree
  ********************************************************************
- * SYNOPSIS:      Free the current stream and the own stream array.
+ * SYNOPSIS:      Free the current stream.
  *
  * PARAMETERS:    *lexer                Ptr to the lexer.
  *
@@ -174,14 +166,10 @@ void LexerInitFromObj(Lexer *lexer, Obj *obj, XRef *xref)
  *******************************************************************/
 void LexerFree(Lexer *lexer)
 {
+    /* The stream array (if any) belongs to the caller */
     if (!isNone(&lexer->curStr))
     {
         ObjFree(&lexer->curStr);
-    }
-    if (lexer->freeArray && lexer->streams)
-    {
-        ArrayFree(lexer->streams);
-        gfree(lexer->streams);
     }
 }
 
@@ -212,8 +200,10 @@ short LexerGetChar(Lexer *lexer)
         ObjStreamGetChar(&lexer->curStr)) == EOF)
     {
         ObjFree(&lexer->curStr);
-        ++lexer->strPtr;
-        if (lexer->strPtr < ArrayGetLength(lexer->streams))
+
+        /* Single stream mode: no next stream */
+        if (lexer->streams &&
+            ++lexer->strPtr < ArrayGetLength(lexer->streams))
         {
             ArrayGet(lexer->streams, lexer->strPtr, &lexer->curStr,
                 lexer->xref);
@@ -249,8 +239,10 @@ static short LexerLookChar(Lexer *lexer)
         ObjStreamLookChar(&lexer->curStr)) == EOF)
     {
         ObjFree(&lexer->curStr);
-        ++lexer->strPtr;
-        if (lexer->strPtr < ArrayGetLength(lexer->streams))
+
+        /* Single stream mode: no next stream */
+        if (lexer->streams &&
+            ++lexer->strPtr < ArrayGetLength(lexer->streams))
         {
             ArrayGet(lexer->streams, lexer->strPtr, &lexer->curStr,
                 lexer->xref);
