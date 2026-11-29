@@ -915,7 +915,12 @@ noList:
 	cmp	ax, -1
 	jz	found
 	mov	di, offset VTNPAC_paraAttr.VTMPA_paraAttr.VTPA_tabList
-	mov	cx, offset VTNPAC_paraAttr.VTMPA_paraAttr.VTPA_numberOfTabs
+	;
+	; Search only the valid tab entries in the notification block.
+	; The count is a byte; clear CH for the word-sized LOOP counter.
+	;
+		clr	cx
+		mov	cl, es:VTNPAC_paraAttr.VTMPA_paraAttr.VTPA_numberOfTabs
 	jcxz	found
 searchLoop:
 	inc	dx

@@ -100,7 +100,11 @@ RULERSCALEWINTODOCCOORDS	proc	far	pself:fptr,
 		movdwf	dxcxax, ds:[si], bx
 		lds	si, pself	;ds:[si] = VisRuler instance
 
-		call	RulerScaleDocToWinCoords
+	;
+	; Convert the window coordinate in DX:CX.AX to a document
+	; coordinate by division by the ruler scale.
+	;
+		call	RulerScaleWinToDocCoords
 
 		lds	si, point
 		movdwf	ds:[si], dxcxax
