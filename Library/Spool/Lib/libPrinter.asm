@@ -115,6 +115,7 @@ SpoolGetNumPrinters	proc	far
 		; Ask the .INI file for the value
 		;
 		mov	al, ch			; local-only flag
+		mov	ah, cl			; PrinterDriverType
 EC <		clr	ch			; accept all types	>
 		call	GetTypeKeyString	; key string offset => DX
 		segmov	ds, cs, cx
@@ -127,7 +128,14 @@ EC <		clr	ch			; accept all types	>
 		jmp	done
 
 getAll:
-		call	ReadInitFileCount	; count => AX
+	;
+	; Count the entries of the visible printer list. The counts in
+	; the INI files cannot be summed over layered INI files: the
+	; list merge drops equal values, and a deleted factory printer
+	; leaves the factory count unchanged.
+	;
+		mov	cl, ah
+		call	CountInstalledPrinters	; count => AX
 
 done::					; used for debugging
 		.leave
@@ -361,7 +369,15 @@ EC <		mov	ch, 1			; minimum value		>
 		call	GetTypeKeyString	; type key => CX:DX
 		call	IncInitFileCount	; increment count
 		mov	dx, offset numberPrintersKeyString
-		call	IncInitFileCount	; increment count, count => AX
+		call	IncInitFileCount	; increment count
+	;
+	; The new printer is the last entry of the visible list, which
+	; also holds the factory printers.
+	;
+		push	cx
+		mov	cl, PDT_ALL
+		call	CountInstalledPrinters	; count => AX
+		pop	cx
 		dec	ax			; zero-based printer # => AX
 
 		; Write out the PrinterDriverType
@@ -692,98 +708,6 @@ EC <doneEC:								>
 GetTypeKeyString	endp
 
 
-COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-		ReadInitFileCount
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-
-SYNOPSIS:	Get a count out of the .INI file. If it is undefined, return 0
-
-CALLED BY:	INTERNAL
-
-PASS:		DS:SI	= Category string
-		CX:DX	= Key string
-
-RETURN:		AX	= Count
-
-DESTROYED:	Nothing
-
-PSEUDO CODE/STRATEGY:
-
-KNOWN BUGS/SIDE EFFECTS/IDEAS:
-
-REVISION HISTORY:
-		Name	Date		Description
-		----	----		-----------
-		Don	5/18/92		Initial version
-
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
-
-ReadInitFileCount	proc	near
-		uses	bp, di, bx
-		.enter
-
-SBCS <		mov	bp, mask IFRF_READ_ALL				>
-DBCS <		clr	bp						>
-		mov	di, cs
-		mov	ax, offset ReadInitFileCountCB
-		clr	bx			; initial count=0
-SBCS <		call	InitFileEnumStringSection			>
-DBCS <		call	InitFileReadAllInteger				>
-		mov_tr	ax, bx			; return count
-
-		.leave
-		ret
-ReadInitFileCount	endp
-
-
-COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-		ReadInitFileCountCB
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-
-SYNOPSIS:	callback routine to sum up the initfile counts in
-		(possible) multiple init files
-
-CALLED BY:	ReadInitFileCount via InitFileEnumStringSection
-
-PASS:		SBCS:
-		bx - old count
-		ds:si - string section
-		cx - length of section
-		DBCS: 
-		ax - integer
-
-RETURN:		bx - updated
-		DBCS:
-		carry clear to continue enumeration
-
-DESTROYED:	nothing 
-
-PSEUDO CODE/STRATEGY:	
-
-KNOWN BUGS/SIDE EFFECTS/IDEAS:
-
-REVISION HISTORY:
-	Name	Date		Description
-	----	----		-----------
-       chrisb	2/ 4/93   	Initial version.
-
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
-ReadInitFileCountCB	proc far
-if DBCS_PCGEOS
-	add	bx, ax
-	clc				; continue enumeration
-else
-	uses	dx,ax
-	.enter
-	call	UtilAsciiToHex32
-	jc	done
-	add	bx, ax
-done:
-	clc
-	.leave
-endif
-	ret
-ReadInitFileCountCB	endp
 
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -829,6 +753,70 @@ ReadPrinterDriverType	endp
 
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		CountInstalledPrinters
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Count the printers of a type in the visible printer list
+		(factory printers of lower INI files plus local printers).
+
+CALLED BY:	SpoolGetNumPrinters, SpoolCreatePrinter
+
+PASS:		CL	= PrinterDriverType or PDT_ALL
+
+RETURN:		AX	= Count
+
+DESTROYED:	Nothing
+
+REVISION HISTORY:
+	Name	Date		Description
+	----	----		-----------
+	Claude	11/29/26	Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+CountInstalledPrinters	proc	near
+		uses	bx, cx, dx, si, di, bp, ds
+		.enter
+	;
+	; Pass the type in BH and the count in BL through the callback.
+	;
+		mov	bh, cl
+		clr	bl
+		segmov	ds, cs, cx
+		mov	si, offset printerCategoryString
+		mov	dx, offset printersKeyString
+		clr	bp
+		mov	di, cs
+		mov	ax, offset CountInstalledPrintersCB
+		call	InitFileEnumStringSection
+		clr	ah
+		mov	al, bl
+		.leave
+		ret
+CountInstalledPrinters	endp
+
+CountInstalledPrintersCB	proc	far
+		uses	ax, cx, dx, si, di, ds, es
+		.enter
+		cmp	bh, PDT_ALL
+		je	countIt
+		push	bx
+		ConvPrinterNameToIniCat
+		call	ReadPrinterDriverType	; al <- PrinterDriverType
+		ConvPrinterNameDone
+		pop	bx
+		jc	done
+		cmp	al, bh
+		jne	done
+countIt:
+		inc	bl
+done:
+		clc				; continue
+		.leave
+		ret
+CountInstalledPrintersCB	endp
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 		IncInitFileCount, DecInitFileCount
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
@@ -844,8 +832,8 @@ RETURN:		AX, BP	= New count
 DESTROYED:	Nothing
 
 PSEUDO CODE/STRATEGY:
-	DON'T use ReadInitFileCount, because that sums up the counts
-	over all init files.  We're only interested here in modifying
+	These counts are kept in the first init file only.  We're only
+	interested here in modifying
 	the values stored in the first init file.
 
 KNOWN BUGS/SIDE EFFECTS/IDEAS:
