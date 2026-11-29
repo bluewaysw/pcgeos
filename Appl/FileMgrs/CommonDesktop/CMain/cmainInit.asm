@@ -2322,6 +2322,9 @@ GetInitFileMappings	proc	near
 	push	ds, si
 	;
 	; mapping of non-GEOS filenames/extensions to tokens
+	; The mapping keys are lists: read the visible list (factory
+	; entries of lower INI files plus local entries, in the order
+	; key.order declares), not the raw text of one INI file.
 	;
 	clr	ss:[filenameTokenMapBuffer]
 	mov	cx, cs
@@ -2329,7 +2332,7 @@ GetInitFileMappings	proc	near
 	mov	ds, cx
 	mov	si, offset getDesktopInitfileCategory
 	clr	bp				; return global buffer
-	call	InitFileReadString
+	call	InitFileReadStringSectionList
 	jc	10$				; skip if no buffer
 	mov	ss:[filenameTokenMapBuffer], bx	; save buffer handle
 10$:
@@ -2341,7 +2344,7 @@ GetInitFileMappings	proc	near
 	mov	dx, offset tokenPathnameInitfileKey
 	mov	si, offset getDesktopInitfileCategory
 	clr	bp				; return global buffer
-	call	InitFileReadString
+	call	InitFileReadStringSectionList
 	jc	20$				; skip if no buffer
 	mov	ss:[tokenPathnameMapBuffer], bx	; save buffer handle
 20$:
@@ -2353,7 +2356,7 @@ GetInitFileMappings	proc	near
 	mov	dx, offset dosAssociationInitfileKey
 	mov	si, offset getDesktopInitfileCategory
 	clr	bp				; return global buffer
-	call	InitFileReadString
+	call	InitFileReadStringSectionList
 	jc	30$				; skip if no buffer
 	mov	ss:[dosAssociationMapBuffer], bx	; save buffer handle
 30$:
@@ -2365,7 +2368,7 @@ GetInitFileMappings	proc	near
 	mov	dx, offset dosParameterInitfileKey
 	mov	si, offset getDesktopInitfileCategory
 	clr	bp				; return global buffer
-	call	InitFileReadString
+	call	InitFileReadStringSectionList
 	jc	40$				; skip if no buffer
 	mov	ss:[dosParameterMapBuffer], bx	; save buffer handle
 40$:
