@@ -2557,3 +2557,14 @@ export GRSETTEXTDIRECTION
 endif
 
 incminor MouseWheelSupport
+
+incminor LayeredIniLists
+export InitFileReadStringSectionList
+export InitFileDeleteStringSectionByValue
+export InitFileReplaceStringSectionList
+export InitFileResetStringSection
+export INITFILEREADSTRINGSECTIONLISTBUFFER
+export INITFILEREADSTRINGSECTIONLISTBLOCK
+export INITFILEDELETESTRINGSECTIONBYVALUE
+export INITFILEREPLACESTRINGSECTIONLIST
+export INITFILERESETSTRINGSECTION

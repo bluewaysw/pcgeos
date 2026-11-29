@@ -968,6 +968,97 @@ done:
 	ret
 InitFileEnumStringSection	endp
 
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileReadStringSectionList
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Return the visible list of a string-section key as one
+		string, entries separated by CR/LF.
+
+		The visible list is the one InitFileEnumStringSection
+		walks: the factory entries of all lower INI files, minus
+		those in the primary key.disabled sidecar, plus the local
+		entries of the primary file, without exact duplicates.
+		Use this routine instead of InitFileReadString when code
+		parses a list key itself; InitFileReadString returns the
+		raw text of the first file that has the key.
+
+CALLED BY:	GLOBAL
+
+PASS:		DS:SI	= Category ASCIIZ string
+		CX:DX	= Key ASCIIZ string
+		BP	= InitFileReadFlags
+				If IFRF_SIZE = 0
+					Buffer will be allocated for string
+				Else
+					ES:DI	= Buffer to fill
+					IFRF_SIZE = buffer size in bytes
+
+RETURN:		Carry	= Clear if the key exists. An explicitly empty
+			  list returns carry clear and CX = 0.
+		CX	= Number of characters (excluding null terminator)
+		BX	= Handle to block containing string (if IFRF_SIZE = 0)
+				- or -
+		ES:DI	= Buffer filled with string (IFRF_SIZE != 0)
+		Carry	= Set if the key is missing, or if the buffer is
+			  too small (CX = 0 in that case).
+
+DESTROYED:	BX if IFRF_SIZE != 0
+
+REVISION HISTORY:
+	Name	Date		Description
+	----	----		-----------
+	Claude	11/29/26	Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+
+InitFileReadStringSectionList	proc	far
+	uses	ax, dx, di, si, bp, ds, es
+	.enter
+
+	push	bp				; save flags
+	andnf	bp, not (mask IFRF_SIZE)	; always allocate
+if INI_STRING_SECTION_TOMBSTONES
+	call	InitFileReadMergedStringSection
+else
+	call	InitFileReadString
+endif
+	pop	bp				; restore flags
+	jc	done
+
+	andnf	bp, mask IFRF_SIZE		; buffer size => BP
+	jz	done				; caller wants the block
+	;
+	; Copy to the caller's buffer, if the string and its null fit.
+	;
+	mov	ax, cx
+	inc	ax				; count the null
+DBCS <	shl	ax, 1				; # chars -> # bytes	>
+	cmp	bp, ax
+	jb	tooSmall
+
+	push	cx
+	call	MemLock
+	mov	ds, ax
+	clr	si				; source => DS:SI
+	inc	cx				; copy the null too
+	LocalCopyNString			; es:di <- ds:si, cx chars
+	pop	cx
+	call	MemUnlock
+	call	MemFree
+	clc
+	jmp	done
+
+tooSmall:
+	call	MemFree
+	clr	cx
+	stc
+done:
+	.leave
+	ret
+InitFileReadStringSectionList	endp
+
 
 COMMENT @----------------------------------------------------------------------
 
@@ -1258,7 +1349,14 @@ COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 		InitFileReadLowerString
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-SYNOPSIS:	Read a string from lower INI files only.
+SYNOPSIS:	Read the factory view of a key: the bodies of all lower
+		INI files, top to bottom, up to the first deletion marker.
+
+		Every list operation (enumeration, item reads, item
+		deletion, rewrite snapshots and the active-factory test)
+		uses this one view, so an index or a match found by one
+		operation is valid for the others. IFRF_READ_ALL is
+		always applied; callers need not pass it.
 
 PASS:		ds:si - category
 		cx:dx - key
@@ -1271,6 +1369,7 @@ DESTROYED:	ax,bx,cx,dx,di,si,bp,ds,es
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
 InitFileReadLowerString	proc	far
 
+	ornf	bp, mask IFRF_READ_ALL	; one factory view for all layers
 	call	InitFileReadLowerAll
 	pushf
 	push	bx, cx
@@ -1417,6 +1516,37 @@ done:
 	.leave
 	ret
 InitFilePendingRewriteIsLowerBlob	endp
+
+if ERROR_CHECK
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileLowerHasKey
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	EC only: check whether a lower INI file has a value for
+		the passed key.
+
+PASS:		ds:si - category
+		cx:dx - key
+
+RETURN:		carry set if a lower file has a value (not a marker)
+
+DESTROYED:	nothing
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileLowerHasKey	proc	far
+	uses	bp, es
+	.enter
+
+	clr	bp
+	call	InitFileEnterLowerAndFindKey
+	cmc				; carry set if found
+	call	ExitInitfileGet		; preserves flags
+
+	.leave
+	ret
+InitFileLowerHasKey	endp
+
+endif	; ERROR_CHECK
 
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -2211,7 +2341,85 @@ REVISION HISTORY:
 
 -------------------------------------------------------------------------------@
 
-InitFileWriteString	proc	far	uses bx
+InitFileWriteString	proc	far
+if ERROR_CHECK and INI_STRING_SECTION_TOMBSTONES
+	call	InitFileECCheckPlainListWrite
+endif
+	call	InitFileWriteStringNoCheck
+	ret
+InitFileWriteString	endp
+
+if ERROR_CHECK and INI_STRING_SECTION_TOMBSTONES
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileECCheckPlainListWrite
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	EC only: warn when a multi-line string is written with
+		InitFileWriteString to a key that also has a value in a
+		lower INI file. Merged readers treat such text as local
+		additions to the factory list, not as a replacement, and
+		plain readers stop seeing factory updates. Use
+		InitFileWriteStringSection, InitFileReplaceStringSectionList
+		or InitFileDeleteStringSectionByValue instead.
+
+PASS:		ds:si - category
+		cx:dx - key
+		es:di - string
+
+DESTROYED:	nothing
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileECCheckPlainListWrite	proc	near
+	uses	ax, si, ds
+	.enter
+	pushf
+	;
+	; Single-line values are scalars; ignore them.
+	;
+	push	ds, si
+	segmov	ds, es
+	mov	si, di
+scanLoop:
+	LocalGetChar	ax, dssi
+	LocalIsNull	ax
+	jz	singleLine
+SBCS <	cmp	al, C_CR						>
+DBCS <	cmp	ax, C_CARRIAGE_RETURN					>
+	je	multiLine
+SBCS <	cmp	al, C_LF						>
+DBCS <	cmp	ax, C_LINE_FEED						>
+	je	multiLine
+	jmp	scanLoop
+
+singleLine:
+	pop	ds, si
+	jmp	done
+
+multiLine:
+	pop	ds, si
+	call	InitFileHaveLowerIniFile
+	jnc	done
+	call	InitFileLowerHasKey
+	jnc	done
+	WARNING	INIT_FILE_PLAIN_WRITE_TO_LAYERED_LIST
+done:
+	popf
+	.leave
+	ret
+InitFileECCheckPlainListWrite	endp
+
+endif	; ERROR_CHECK and INI_STRING_SECTION_TOMBSTONES
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileWriteStringNoCheck
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	InitFileWriteString without the EC list check. The
+		kernel uses it to store list bodies and sidecars.
+
+PASS, RETURN:	as InitFileWriteString
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileWriteStringNoCheck	proc	far	uses bx
 	.enter
 DBCS <	push	bp							>
 if DBCS_PCGEOS
@@ -2229,7 +2437,7 @@ endif
 DBCS <	pop	bp							>
 	.leave
 	ret
-InitFileWriteString	endp
+InitFileWriteStringNoCheck	endp
 
 
 COMMENT @-----------------------------------------------------------------------
@@ -2471,7 +2679,7 @@ endif
 writeString:
 	pop	cx, dx				; key name => CX:DX
 	pop	ds, si				; category name => DS:SI
-	call	InitFileWriteString
+	call	InitFileWriteStringNoCheck
 	tst	bx				; any allocate buffer ??
 	jz	done
 	call	MemFree				; else free allocate buffer
@@ -2998,7 +3206,7 @@ writeSnapshot:
 		mov	si, offset dgroup:[rewriteCategory]
 		mov	cx, ds
 		mov	dx, offset dgroup:[rewriteDisabledKey]
-		call	InitFileWriteString
+		call	InitFileWriteStringNoCheck
 		pop	bx
 		call	MemUnlock
 
@@ -3198,7 +3406,7 @@ DBCS <	mov	es:[di], cx						>
 	tst	di
 	jz	deleteEntry
 	clr	di
-	call	InitFileWriteString
+	call	InitFileWriteStringNoCheck
 	jmp	freeRemoved
 
 deleteEntry:
@@ -4030,7 +4238,7 @@ done:
 		jz	deleteEntry			; no -- nuke it
 
 		clr	di				; string => ES:DI
-		call	InitFileWriteString		; write the resulting string
+		call	InitFileWriteStringNoCheck		; write the resulting string
 
 	; Now free the buffer, and we're done
 free:
@@ -4050,6 +4258,434 @@ deleteEntry:
 		jmp	free
 
 InitFileDeleteStringSection	endp
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileDeleteStringSectionByValue
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Delete the entries of a string-section list that match
+		the passed entry.
+
+		Entries match as they do for the list merge: as generic
+		token streams, so differences in spacing do not matter.
+		A matching factory entry is recorded in key.disabled; a
+		matching local entry is removed from the primary file.
+		If an older INI file holds a local copy of a factory
+		entry, that copy is removed as well.
+
+		Prefer this routine to InitFileDeleteStringSection: the
+		caller needs no index, so it cannot take an index from
+		one view of the list and delete in another.
+
+CALLED BY:	GLOBAL
+
+PASS:		DS:SI	= Category ASCIIZ string
+		CX:DX	= Key ASCIIZ string
+		ES:DI	= Entry ASCIIZ string (no CR or LF)
+
+RETURN:		Carry	= Clear if at least one entry was deleted
+			= Set if no entry matched
+
+DESTROYED:	Nothing
+
+REVISION HISTORY:
+	Name	Date		Description
+	----	----		-----------
+	Claude	11/29/26	Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileDeleteStringSectionByValue	proc	far
+		uses	ax, bx, cx, dx, di, si, bp, ds, es
+catString	local	fptr.char	push	ds, si
+keyString	local	fptr.char	push	cx, dx
+entryPtr	local	fptr.char	push	es, di
+entryLen	local	word
+deleted		local	word
+tries		local	word
+		.enter
+
+		push	ds
+		call	LoadVarSegDS_PInitFile
+		pop	ds
+if INI_STRING_SECTION_TOMBSTONES
+		call	InitFileFlushPendingRewrite
+endif
+		les	di, ss:[entryPtr]
+		call	LocalStringLength		; cx <- entry length
+		mov	ss:[entryLen], cx
+		clr	ss:[deleted]
+	;
+	; Each pass removes the match from one place (local list or
+	; factory view). Bound the loop by the number of INI files.
+	;
+		mov	ss:[tries], MAX_INI_FILES + 1
+
+findLoop:
+		lds	si, ss:[catString]
+		movdw	cxdx, ss:[keyString]
+		push	bp
+		clr	bp				; allocate a block
+if INI_STRING_SECTION_TOMBSTONES
+		call	InitFileReadMergedStringSection
+else
+		call	InitFileReadString
+endif
+		pop	bp
+		jc	finished			; no list left
+
+		push	bx				; save list handle
+		call	MemLock
+		mov	ds, ax
+		mov	ax, cx				; list length => AX
+		clr	dx				; first entry
+scanLoop:
+		push	ax, dx
+		mov	cx, ax
+		clr	si
+		call	GetStringSectionByIndex		; ds:si, cx <- entry
+		pop	ax, dx
+		jc	noMatch
+
+		push	ax, dx, ds
+		les	di, ss:[entryPtr]
+		mov	dx, ss:[entryLen]
+		call	InitFileLexCompareStringSectionEntries
+		pop	ax, dx, ds
+		jnc	match
+		inc	dx
+		jmp	scanLoop
+
+noMatch:
+		pop	bx
+		call	MemUnlock
+		call	MemFree
+		jmp	finished
+
+match:
+		pop	bx
+		call	MemUnlock
+		call	MemFree
+		mov_tr	ax, dx				; entry index => AX
+		lds	si, ss:[catString]
+		movdw	cxdx, ss:[keyString]
+		call	InitFileDeleteStringSection
+		jc	finished
+		inc	ss:[deleted]
+		dec	ss:[tries]
+		jnz	findLoop
+
+finished:
+		tst	ss:[deleted]
+		clc
+		jnz	unlock
+		stc
+unlock:
+		pushf
+		LoadVarSeg	ds
+		call	VInitFileWrite
+		popf
+		.leave
+		ret
+InitFileDeleteStringSectionByValue	endp
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileReplaceStringSectionList
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Make the visible list of a string-section key equal to
+		the passed entries.
+
+		Factory entries that are passed stay factory entries, so
+		later factory changes to them still apply. Factory
+		entries that are not passed are recorded in key.disabled.
+		Other passed entries are stored locally in the primary
+		file. The routine holds the INI lock for the whole
+		operation, so no other thread sees a partial list.
+
+		An empty list (no entries) is stored as an explicitly
+		empty list: reads return the key as present with no
+		entries, unlike InitFileDeleteEntry, which makes the key
+		read as missing.
+
+		The visible order is factory entries first, then local
+		entries; the order of the passed entries does not change
+		the position of factory entries.
+
+CALLED BY:	GLOBAL
+
+PASS:		DS:SI	= Category ASCIIZ string
+		CX:DX	= Key ASCIIZ string
+		ES:DI	= ASCIIZ list, entries separated by CR and/or LF.
+			  Pass a null string for an empty list.
+
+RETURN:		Carry	= Clear if successful
+			= Set if memory could not be allocated
+
+DESTROYED:	Nothing
+
+REVISION HISTORY:
+	Name	Date		Description
+	----	----		-----------
+	Claude	11/29/26	Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileReplaceStringSectionList	proc	far
+		uses	ax, bx, cx, dx, di, si, bp, ds, es
+catString	local	fptr.char	push	ds, si
+keyString	local	fptr.char	push	cx, dx
+listPtr		local	fptr.char	push	es, di
+listHan		local	hptr
+listSeg		local	sptr
+listLen		local	word
+index		local	word
+if INI_STRING_SECTION_TOMBSTONES
+sidecarCategory	local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
+sidecarKey	local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
+endif
+		.enter
+
+		push	ds
+		call	LoadVarSegDS_PInitFile
+		pop	ds
+if INI_STRING_SECTION_TOMBSTONES
+		call	InitFileFlushPendingRewrite
+endif
+	;
+	; Copy the list, so entries can be terminated in place.
+	;
+		les	di, ss:[listPtr]
+		call	LocalStringLength		; cx <- list length
+		mov	ss:[listLen], cx
+		mov	ax, cx
+		inc	ax				; count the null
+DBCS <		shl	ax, 1				; # chars -> # bytes>
+		mov	cx, ALLOC_DYNAMIC_LOCK
+		call	MemAllocFar			; bx <- handle, ax <- seg
+		LONG jc	unlock
+		mov	ss:[listHan], bx
+		mov	ss:[listSeg], ax
+		mov	es, ax
+		clr	di
+		lds	si, ss:[listPtr]
+		mov	cx, ss:[listLen]
+		inc	cx				; copy the null too
+		LocalCopyNString
+	;
+	; Does the list hold any entry at all?
+	;
+		mov	ds, ss:[listSeg]
+		clr	si
+		clr	dx
+		mov	cx, ss:[listLen]
+		call	GetStringSectionByIndex
+		LONG jc	emptyList
+	;
+	; Delete the key, which starts a list rewrite, then write each
+	; entry. The rewrite keeps passed factory entries as factory
+	; entries and disables the others.
+	;
+		lds	si, ss:[catString]
+		movdw	cxdx, ss:[keyString]
+		call	InitFileDeleteEntry
+		clr	ss:[index]
+writeLoop:
+		mov	ds, ss:[listSeg]
+		clr	si
+		mov	dx, ss:[index]
+		mov	cx, ss:[listLen]
+		call	GetStringSectionByIndex		; ds:si, cx <- entry
+		jc	writeDone
+
+		mov	bx, cx
+DBCS <		shl	bx, 1				; offset for null	>
+SBCS <		clr	al							>
+DBCS <		clr	ax							>
+SBCS <		xchg	ds:[si][bx], al			; terminate the entry	>
+DBCS <		xchg	ds:[si][bx], ax			; terminate the entry	>
+		push	ax, bx, si, ds
+		segmov	es, ds
+		mov	di, si				; entry => ES:DI
+		lds	si, ss:[catString]
+		movdw	cxdx, ss:[keyString]
+		call	InitFileWriteStringSection
+		pop	ax, bx, si, ds
+SBCS <		mov	ds:[si][bx], al			; restore the separator	>
+DBCS <		mov	ds:[si][bx], ax			; restore the separator	>
+		inc	ss:[index]
+		jmp	writeLoop
+
+writeDone:
+if INI_STRING_SECTION_TOMBSTONES
+	;
+	; Store the remaining exclusions now, so the stored list and
+	; key.disabled agree before the lock is released.
+	;
+		call	InitFileFlushPendingRewrite
+endif
+		jmp	freeList
+
+emptyList:
+if INI_STRING_SECTION_TOMBSTONES
+	;
+	; With a factory list, record every factory entry as disabled
+	; and remove the local list (and any whole-key marker). The key
+	; then reads as present with no entries.
+	;
+		lds	si, ss:[catString]
+		movdw	cxdx, ss:[keyString]
+		call	InitFileHaveLowerIniFile
+		jnc	storeEmptyValue
+		push	bp
+		clr	bp
+		call	InitFileReadLowerString		; bx <- factory list
+		pop	bp
+		jc	storeEmptyValue
+
+		push	bx
+		lds	si, ss:[catString]
+		movdw	cxdx, ss:[keyString]
+		segmov	es, ss
+		lea	di, ss:[sidecarCategory]
+		mov	bx, es
+		lea	ax, ss:[sidecarKey]
+		call	InitFileBuildDisabledKey
+		pop	bx
+		jc	freeFactory
+
+		call	MemLock
+		mov	es, ax
+		clr	di				; factory list => ES:DI
+		segmov	ds, ss
+		lea	si, ss:[sidecarCategory]
+		mov	cx, ds
+		lea	dx, ss:[sidecarKey]
+		call	InitFileWriteStringNoCheck
+		call	MemUnlock
+		call	MemFree
+
+		lds	si, ss:[catString]
+		movdw	cxdx, ss:[keyString]
+		call	InitFileDeleteEntryRaw
+		jmp	freeList
+
+freeFactory:
+		call	MemFree
+storeEmptyValue:
+endif
+	;
+	; Without a factory list, store an empty value. Drop a stale
+	; key.disabled, which no longer has factory entries to hide.
+	;
+		lds	si, ss:[catString]
+		movdw	cxdx, ss:[keyString]
+		segmov	es, cs
+		mov	di, offset initFileEmptyString
+		call	InitFileWriteStringNoCheck
+if INI_STRING_SECTION_TOMBSTONES
+		lds	si, ss:[catString]
+		movdw	cxdx, ss:[keyString]
+		segmov	es, ss
+		lea	di, ss:[sidecarCategory]
+		mov	bx, es
+		lea	ax, ss:[sidecarKey]
+		call	InitFileBuildDisabledKey
+		jc	freeList
+		segmov	ds, ss
+		lea	si, ss:[sidecarCategory]
+		mov	cx, ds
+		lea	dx, ss:[sidecarKey]
+		call	InitFileDeleteEntryRaw
+endif
+
+freeList:
+		mov	bx, ss:[listHan]
+		call	MemFree
+		clc
+unlock:
+		pushf
+		LoadVarSeg	ds
+		call	VInitFileWrite
+		popf
+		.leave
+		ret
+InitFileReplaceStringSectionList	endp
+
+initFileEmptyString	TCHAR	0
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		InitFileResetStringSection
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Return a string-section key to its factory list.
+
+		The routine physically removes the local list (and any
+		whole-key marker) and key.disabled from the primary
+		file. Afterwards the key shows the factory list of the
+		lower INI files, including later factory updates. With
+		no lower INI file, the key is missing afterwards.
+
+CALLED BY:	GLOBAL
+
+PASS:		DS:SI	= Category ASCIIZ string
+		CX:DX	= Key ASCIIZ string
+
+RETURN:		Nothing
+
+DESTROYED:	Nothing
+
+REVISION HISTORY:
+	Name	Date		Description
+	----	----		-----------
+	Claude	11/29/26	Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+InitFileResetStringSection	proc	far
+		uses	ax, bx, cx, dx, di, si, bp, ds, es
+catString	local	fptr.char	push	ds, si
+keyString	local	fptr.char	push	cx, dx
+if INI_STRING_SECTION_TOMBSTONES
+sidecarCategory	local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
+sidecarKey	local	MAX_INITFILE_CATEGORY_LENGTH dup (char)
+endif
+		.enter
+
+		push	ds
+		call	LoadVarSegDS_PInitFile
+		pop	ds
+if INI_STRING_SECTION_TOMBSTONES
+		call	InitFileFlushPendingRewrite
+
+		lds	si, ss:[catString]
+		movdw	cxdx, ss:[keyString]
+		call	InitFileDeleteEntryRaw
+
+		lds	si, ss:[catString]
+		movdw	cxdx, ss:[keyString]
+		segmov	es, ss
+		lea	di, ss:[sidecarCategory]
+		mov	bx, es
+		lea	ax, ss:[sidecarKey]
+		call	InitFileBuildDisabledKey
+		jc	done
+		segmov	ds, ss
+		lea	si, ss:[sidecarCategory]
+		mov	cx, ds
+		lea	dx, ss:[sidecarKey]
+		call	InitFileDeleteEntryRaw
+else
+		call	EnterInitfile
+		call	InitFileDeleteEntryLow
+		call	ExitInitfile
+endif
+done::
+		LoadVarSeg	ds
+		call	VInitFileWrite
+		.leave
+		ret
+InitFileResetStringSection	endp
 
 
 COMMENT @-----------------------------------------------------------------------

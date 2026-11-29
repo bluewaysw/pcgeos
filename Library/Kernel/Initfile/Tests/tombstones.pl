@@ -193,10 +193,11 @@ sub BeginRewrite {
     FinishRewrite($state);
     DeleteKey($state->{layers}, $key);
     my @lower = @{$state->{layers}}[1 .. $#{$state->{layers}}];
-    my @raw = ReadValues(\@lower, $key, 0, 0);
+    # One factory view: all lower layers up to a marker.
+    my @raw = ReadValues(\@lower, $key, 0, 1);
     if (@raw) {
         $state->{key} = $key;
-        $state->{snapshot} = [split /,/, $raw[0]];
+        $state->{snapshot} = [map {split /,/} @raw];
     }
 }
 
@@ -234,8 +235,11 @@ sub DeleteSection {
     return if $index > $#list;
     my $entry = $list[$index];
     my @lower = @{$state->{layers}}[1 .. $#{$state->{layers}}];
-    my @factory = map {split /,/} ReadValues(\@lower, $key, 0, 0);
     my $primary = $state->{layers}[0];
+    # Active factory entry: in the factory view and not yet disabled.
+    my %disabled = map {$_ => 1} split /,/, ($primary->{"$key.disabled"} || '');
+    my @factory = grep {!$disabled{$_}}
+                  map {split /,/} ReadValues(\@lower, $key, 0, 1);
     if (grep {$_ eq $entry} @factory) {
         $primary->{"$key.disabled"} = join(',',
             grep {length} ($primary->{"$key.disabled"} || '', $entry));
@@ -355,5 +359,116 @@ Check((ReadValues($state->{layers}, 'lower', 0, 0))[0] eq 'unchanged',
 FinishRewrite($state);
 Check($state->{layers}[0]{items} eq 'C' && !exists $state->{layers}[0]{'items.disabled'},
       'commit cannot apply the replaced buffer snapshot');
+
+# --- Layered list contract -------------------------------------------------
+# A list key is present if the primary has a (non-marker) value or the
+# factory view has one. A present list can have zero entries.
+sub ListExists {
+    my ($layers, $key) = @_;
+    my $primary = $layers->[0];
+    return 0 if exists $primary->{$key} && Deleted($primary->{$key});
+    return 1 if exists $primary->{$key};
+    my @lower = @$layers[1 .. $#$layers];
+    return scalar ReadValues(\@lower, $key, 0, 1);
+}
+
+sub DeleteByValue {
+    my ($state, $key, $entry) = @_;
+    my $deleted = 0;
+    for my $try (0 .. $#{$state->{layers}} + 1) {
+        my @list = ReadList($state->{layers}, $key);
+        my ($index) = grep {$list[$_] eq $entry} 0 .. $#list;
+        last unless defined $index;
+        DeleteSection($state, $key, $index);
+        ++$deleted;
+    }
+    return $deleted;
+}
+
+sub ReplaceList {
+    my ($state, $key, @entries) = @_;
+    FinishRewrite($state);
+    my $primary = $state->{layers}[0];
+    my @lower = @{$state->{layers}}[1 .. $#{$state->{layers}}];
+    my @factory = map {split /,/} ReadValues(\@lower, $key, 0, 1);
+    unless (@entries) {
+        if (@factory) {
+            $primary->{"$key.disabled"} = join(',', @factory);
+            delete $primary->{$key};
+        } else {
+            $primary->{$key} = '';
+            delete $primary->{"$key.disabled"};
+        }
+        return;
+    }
+    BeginRewrite($state, $key);
+    AppendSection($state, $key, $_) for @entries;
+    FinishRewrite($state);
+}
+
+sub ResetList {
+    my ($state, $key) = @_;
+    FinishRewrite($state);
+    delete $state->{layers}[0]{$key};
+    delete $state->{layers}[0]{"$key.disabled"};
+}
+
+# All lower layers form one factory view.
+$state = {layers => [{}, {items => 'A'}, {items => 'B'}]};
+Check(join(',', ReadList($state->{layers})) eq 'A,B', 'factory view merges all lower layers');
+DeleteSection($state, 'items', 1);
+Check(join(',', ReadList($state->{layers})) eq 'A', 'delete by index reaches the third layer');
+Check($state->{layers}[0]{'items.disabled'} eq 'B', 'third-layer entry recorded as disabled');
+$state = {layers => [{}, {items => 'A'}, {items => 'B'}]};
+BeginRewrite($state, 'items');
+AppendSection($state, 'items', 'B');
+FinishRewrite($state);
+Check(join(',', ReadList($state->{layers})) eq 'B', 'rewrite snapshot covers all lower layers');
+Check(!exists $state->{layers}[0]{items}, 'third-layer factory entry stays a factory entry');
+$state = {layers => [{}, {items => '@deleted'}, {items => 'B'}]};
+Check(!ReadList($state->{layers}), 'lower marker ends the factory view');
+
+# Delete by value: no index, both copies of a legacy local duplicate go.
+$state = {layers => [{items => 'A,C'}, {items => 'A,B'}]};
+Check(join(',', ReadList($state->{layers})) eq 'A,B,C', 'legacy local copy is merged once');
+Check(DeleteByValue($state, 'items', 'A') == 2, 'factory entry and local copy deleted');
+Check(join(',', ReadList($state->{layers})) eq 'B,C', 'deleted entry stays hidden');
+Check(!DeleteByValue($state, 'items', 'X'), 'no match reports failure');
+Check(DeleteByValue($state, 'items', 'C') == 1, 'local entry deleted');
+Check(join(',', ReadList($state->{layers})) eq 'B', 'local entry removed physically');
+
+# Replace keeps factory entries as factory entries.
+$state = {layers => [{}, {items => 'A,B,C'}]};
+ReplaceList($state, 'items', 'C', 'A', 'D');
+Check(join(',', ReadList($state->{layers})) eq 'A,C,D', 'replace: factory order first, then local');
+Check($state->{layers}[0]{'items.disabled'} eq 'B', 'replace disables unpassed factory entries');
+Check($state->{layers}[0]{items} eq 'D', 'replace stores only new entries locally');
+$state->{layers}[1]{items} = 'A,B,C,E';
+Check(join(',', ReadList($state->{layers})) eq 'A,C,E,D', 'later factory additions still appear');
+
+# Explicitly empty lists are present, unlike deleted keys.
+$state = {layers => [{}, {items => 'A,B'}]};
+ReplaceList($state, 'items');
+Check(!ReadList($state->{layers}) && ListExists($state->{layers}, 'items'),
+      'empty replace with factory list: present, no entries');
+DeleteKey($state->{layers}, 'items');
+Check(!ListExists($state->{layers}, 'items'), 'deleted key reads as missing');
+$state = {layers => [{'items.disabled' => 'Z'}]};
+ReplaceList($state, 'items');
+Check(!ReadList($state->{layers}) && ListExists($state->{layers}, 'items')
+      && !exists $state->{layers}[0]{'items.disabled'},
+      'empty replace without factory list: empty value, stale sidecar dropped');
+$state = {layers => [{}, {items => 'A,B'}]};
+ReplaceList($state, 'items');
+ReplaceList($state, 'items', 'B');
+Check(join(',', ReadList($state->{layers})) eq 'B', 'replace after empty restores factory entry');
+
+# Reset returns to the factory list.
+$state = {layers => [{items => 'D', 'items.disabled' => 'A'}, {items => 'A,B'}]};
+ResetList($state, 'items');
+Check(join(',', ReadList($state->{layers})) eq 'A,B', 'reset restores the factory list');
+$state = {layers => [{items => '@deleted'}, {items => 'A'}]};
+ResetList($state, 'items');
+Check(join(',', ReadList($state->{layers})) eq 'A', 'reset removes a whole-key marker');
 
 print "PASS: $checks host-side contract checks (GEOS assembly not executed)\n";

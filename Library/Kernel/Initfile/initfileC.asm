@@ -966,6 +966,128 @@ INITFILEDELETESTRINGSECTION	endp
 
 COMMENT @----------------------------------------------------------------------
 
+C FUNCTION:	InitFileReadStringSectionListBuffer
+
+C DECLARATION:	extern Boolean	/* true if error */
+		    _far _pascal InitFileReadStringSectionListBuffer(
+					const char _far *category,
+					const char _far *key,
+					char _far *buffer,
+					word flagsAndBufSize,
+					word _far *dataSize);
+
+------------------------------------------------------------------------------@
+INITFILEREADSTRINGSECTIONLISTBUFFER	proc	far
+	call	InitFileBufferCommon
+	call	InitFileReadStringSectionList
+	retn				; return to InitFileBufferCommon
+INITFILEREADSTRINGSECTIONLISTBUFFER	endp
+
+COMMENT @----------------------------------------------------------------------
+
+C FUNCTION:	InitFileReadStringSectionListBlock
+
+C DECLARATION:	extern Boolean	/* true if error */
+		    _far _pascal InitFileReadStringSectionListBlock(
+					const char _far *category,
+					const char _far *key,
+					MemHandle _far *block,
+					word flags, word _far *dataSize);
+
+------------------------------------------------------------------------------@
+INITFILEREADSTRINGSECTIONLISTBLOCK	proc	far
+	call	InitFileBlockCommon
+	call	InitFileReadStringSectionList
+	retn				; return to InitFileBlockCommon
+INITFILEREADSTRINGSECTIONLISTBLOCK	endp
+
+COMMENT @----------------------------------------------------------------------
+
+C FUNCTION:	InitFileDeleteStringSectionByValue
+
+C DECLARATION:	extern Boolean	/* true if no entry matched */
+		    _far _pascal InitFileDeleteStringSectionByValue(
+					const char _far *category,
+					const char _far *key,
+					const char _far *entry);
+
+------------------------------------------------------------------------------@
+INITFILEDELETESTRINGSECTIONBYVALUE	proc	far	category:fptr.char,
+						key:fptr.char, entry:fptr.char
+				uses di, si, ds, es
+	.enter
+
+	lds	si, category
+	les	di, entry
+	mov	cx, key.segment
+	mov	dx, key.offset
+	call	InitFileDeleteStringSectionByValue
+	mov	ax, 0
+	jnc	done
+	dec	ax
+done:
+	.leave
+	ret
+
+INITFILEDELETESTRINGSECTIONBYVALUE	endp
+
+COMMENT @----------------------------------------------------------------------
+
+C FUNCTION:	InitFileReplaceStringSectionList
+
+C DECLARATION:	extern Boolean	/* true if error */
+		    _far _pascal InitFileReplaceStringSectionList(
+					const char _far *category,
+					const char _far *key,
+					const char _far *list);
+
+------------------------------------------------------------------------------@
+INITFILEREPLACESTRINGSECTIONLIST	proc	far	category:fptr.char,
+						key:fptr.char, list:fptr.char
+				uses di, si, ds, es
+	.enter
+
+	lds	si, category
+	les	di, list
+	mov	cx, key.segment
+	mov	dx, key.offset
+	call	InitFileReplaceStringSectionList
+	mov	ax, 0
+	jnc	done
+	dec	ax
+done:
+	.leave
+	ret
+
+INITFILEREPLACESTRINGSECTIONLIST	endp
+
+COMMENT @----------------------------------------------------------------------
+
+C FUNCTION:	InitFileResetStringSection
+
+C DECLARATION:	extern void
+		    _far _pascal InitFileResetStringSection(
+					const char _far *category,
+					const char _far *key);
+
+------------------------------------------------------------------------------@
+INITFILERESETSTRINGSECTION	proc	far	category:fptr.char,
+						key:fptr.char
+				uses si, ds
+	.enter
+
+	lds	si, category
+	mov	cx, key.segment
+	mov	dx, key.offset
+	call	InitFileResetStringSection
+
+	.leave
+	ret
+
+INITFILERESETSTRINGSECTION	endp
+
+COMMENT @----------------------------------------------------------------------
+
 C FUNCTION:	InitFileDeleteEntry
 
 C DECLARATION:	extern void
