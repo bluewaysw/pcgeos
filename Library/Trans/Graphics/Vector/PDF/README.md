@@ -179,7 +179,7 @@ most 32,760 bytes. Limits produce errors instead of overflowing 16-bit blocks.
   with native GEOS APIs before serialization into physical page coordinates.
   Object transforms change path geometry. Only the page transform scales
   stroke widths and dash lengths, as in native GEOS drawing. Ordinary strokes
-  restore the object matrix after path construction. Boolean union fills and clips
+  transform their path points before serialization. Boolean union fills and clips
   use native regions on the printer's 300 dpi grid, in translated page strips.
   Other paths retain vector curves.
 * Mono, indexed 4-/8-bit and RGB24 bitmaps, uncompacted or using native

@@ -895,13 +895,17 @@ static Boolean _pascal RasterNeeded(PdfDocument *p, GStateHandle gs,
 }
 
 /* Null-window playback rejects these primitives before their pen setter.
- * Mirror the recorded GString's setter after playback. For relative arcs the
- * kernel's recording branch also calls the absolute setter last. */
-static void _pascal arcToPen(GStateHandle gs, const byte *b)
+ * Restore the final point of validated curve/spline records after playback.
+ * For relative arcs, the recording branch calls the absolute setter last. */
+static void _pascal UpdatePlaybackPen(GStateHandle gs, const byte *b, word size)
 {
-    if ((b[0] == GR_DRAW_ARC_3POINT_TO || b[0] == GR_FILL_ARC_3POINT_TO ||
-         b[0] == GR_DRAW_REL_ARC_3POINT_TO) && u16(b+1))
+    if (b[0] == GR_DRAW_CURVE || b[0] == GR_DRAW_CURVE_TO ||
+        b[0] == GR_DRAW_SPLINE || b[0] == GR_DRAW_SPLINE_TO) {
+        GrMoveTo(gs, s16(b+size-4), s16(b+size-2));
+    } else if ((b[0] == GR_DRAW_ARC_3POINT_TO || b[0] == GR_FILL_ARC_3POINT_TO ||
+                b[0] == GR_DRAW_REL_ARC_3POINT_TO) && u16(b+1)) {
         GrMoveToWWFixed(gs, operandFixed(b+11), operandFixed(b+15));
+    }
 }
 
 static void _pascal fixedPoint(PdfDocument *p, PdfFixed x, PdfFixed y, const char *op)
@@ -1154,8 +1158,8 @@ static void _pascal devicePaint(PdfDocument *p, GStateHandle gs, GStateHandle st
     }
 }
 
-/* Use the kernel to map captured path points into physical page coordinates.
- * The object matrix changes geometry, but does not scale GEOS line widths. */
+/* Apply the object matrix to path points. Captured fills and clips also
+ * use a page matrix; ordinary strokes keep that matrix in the PDF state. */
 static void _pascal transformPathPoint(void *context, PdfFixed *xP, PdfFixed *yP)
 {
     PdfDocument *p = context;
@@ -1166,7 +1170,7 @@ static void _pascal transformPathPoint(void *context, PdfFixed *xP, PdfFixed *yP
     v.PDF_y.DWF_int = *yP >> 16;
     v.PDF_y.DWF_frac = (word)*yP;
     GrTransformDWFixed(p->pathStateH, &v);
-    GrTransformDWFixed(p->deviceH, &v);
+    if (p->pathPageH) GrTransformDWFixed(p->pathPageH, &v);
     if (v.PDF_x.DWF_int < -32768L || v.PDF_x.DWF_int > 32767L ||
         v.PDF_y.DWF_int < -32768L || v.PDF_y.DWF_int > 32767L) {
             p->error = PDF_LIMIT_ERROR;
@@ -1235,20 +1239,23 @@ static void output(PdfDocument *p, GStateHandle gs, const byte *b, word size,
             return;
         }
 
-        attributes(p, gs, fill, op >= GR_DRAW_CHAR && op <= GR_DRAW_TEXT_FIELD, TRUE);
         if (!fill && !(op >= GR_DRAW_CHAR && op <= GR_DRAW_TEXT_FIELD)) {
-            /* PDF retains the current path across Q. Build geometry with the
-             * object matrix, then stroke with only the page matrix. GEOS line
-             * widths and dash lengths do not scale with the object matrix. */
+            /* Transform geometry before serialization. Keep the page matrix
+             * unchanged through construction and stroking, so object scaling
+             * changes neither line widths nor dash lengths. */
+            attributes(p, gs, FALSE, FALSE, FALSE);
+            PdfApplyPageMatrix(p);
+            p->pathStateH = gs;
+            p->pathPageH = 0;
+            p->pathTransform = transformPathPoint;
             GrGetCurPosWWFixed(gs, &textPen);
             fixedPoint(p, fixed(textPen.PF_x), fixed(textPen.PF_y), "m\n");
             output(p, gs, b, size, TRUE, &textPen);
-            PdfRaw(p, "Q\n");
-            attributes(p, gs, FALSE, FALSE, FALSE);
-            PdfApplyPageMatrix(p);
+            p->pathTransform = (void*)0;
             PdfRaw(p, "S\nQ\nQ\n");
             return;
         }
+        attributes(p, gs, fill, op >= GR_DRAW_CHAR && op <= GR_DRAW_TEXT_FIELD, TRUE);
     }
 
     /* Every record length is checked before its operands are decoded. */
@@ -1973,6 +1980,7 @@ replay:
                 GrGetTransform(playback, &transform);
                 if (matrix(p, &transform, values)) {
                     p->pathStateH = playback;
+                    p->pathPageH = p->deviceH;
                     p->pathTransform = transformPathPoint;
                     changed = !matrixKnown;
                     for (i = 0; i < 6; ++i) {
@@ -2022,7 +2030,7 @@ replay:
 
             if (!p->error) {
                 result = GrDrawGStringAtCP(playback, source, GSC_ONE, &last);
-                arcToPen(playback, elementP);
+                UpdatePlaybackPen(playback, elementP, size);
             }
             if (op == GR_MOVE_TO || op == GR_REL_MOVE_TO || op == GR_MOVE_TO_WWFIXED) {
                 GrGetCurPosWWFixed(playback, &pen);
@@ -2611,7 +2619,7 @@ word _pascal _export PDFGSTRING(MemHandle h, GStateHandle string, word flags)
         result = GrDrawGStringAtCP(gs, string, GSC_ONE, &last);
         if (element) {
             if (!definingPath) {
-                arcToPen(gs, b);
+                UpdatePlaybackPen(gs, b, size);
             }
             MemFree(element);
             element = 0;

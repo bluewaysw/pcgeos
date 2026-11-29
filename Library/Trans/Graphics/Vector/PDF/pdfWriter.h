@@ -61,7 +61,7 @@ typedef struct {
     PdfWord error, pages, inPage, finished, transformed, width, height, used, imageOpen;
     PdfDWord position, contentStart;
     PdfFixed pageMatrix[6];
-    PdfWord deviceH, pathStateH;
+    PdfWord deviceH, pathStateH, pathPageH;
     PdfPointTransform *pathTransform;
     PdfDWord offsets[PDF_MAX_OBJECTS];
     unsigned char buffer[PDF_BUFFER_SIZE];
