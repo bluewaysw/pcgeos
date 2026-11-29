@@ -1111,7 +1111,8 @@ char GfxFontFindChar(GfxFont *this, unsigned char ch)
  *
  * RETURNS:       word                  GEOS char, 0 if there is none.
  *
- * STRATEGY:      Linear search in geosCharMap (locked only during the search).
+ * STRATEGY:      ASCII (0x20-0x7F) without the table, else a linear search in
+ *                geosCharMap (locked only during the search).
  *
  * REVISION HISTORY:
  *      Date      Name      Description
@@ -1128,6 +1129,11 @@ word GfxUnicodeToGeosChar(word unicodeVal)
     {
         return 0;
     }
+
+    /* ASCII: same value, not in the table */
+    if (unicodeVal >= C_SPACE && unicodeVal < MIN_GEOS_CHAR)
+        return unicodeVal;
+
     MemLock(OptrToHandle(@geosCharMap));
     mapP = LMemDeref(@geosCharMap);
     EC_ERROR_IF(LMemGetChunkSize(@geosCharMap) !=
@@ -1164,8 +1170,14 @@ word GfxGeosCharToUnicode(byte ch)
 {
     word result;
 
-    if (ch < MIN_GEOS_CHAR ||
-        (word)GEOS_CHAR_INDEX(ch) >= (word)NUM_CHARMAPENTRIES)
+    if (ch < C_SPACE)
+        return 0;
+
+    /* ASCII: same value, not in the table */
+    if (ch < MIN_GEOS_CHAR)
+        return ch;
+
+    if ((word)GEOS_CHAR_INDEX(ch) >= (word)NUM_CHARMAPENTRIES)
     {
         return 0;
     }
