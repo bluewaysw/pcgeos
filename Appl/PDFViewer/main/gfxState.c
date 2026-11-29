@@ -50,6 +50,13 @@ static void GfxColorSpaceSetMode(GfxColorSpace *this, Obj *colorSpace,
 GBool GfxParseType2Function(Obj *funcObj, XRef *xref,
     gdouble c0[4], gdouble c1[4], gdouble *n);
 
+/*
+ * Color spaces and image color maps have an own resource: they do not call
+ * the state and matrix code below, and the state code does not call them.
+ * Thus the split adds no calls between resources.
+ */
+#pragma code_seg("GfxColor")
+
 /********************************************************************
  *                      GfxColorSetCMYK
  ********************************************************************
@@ -1026,6 +1033,9 @@ void GfxImageColorMapGetColor(GfxImageColorMap *this, Guchar x[4],
         }
     }
 }
+
+/* State and matrix code: back in the default resource of this file */
+#pragma code_seg()
 
 /********************************************************************
  *                      GfxStateInit
