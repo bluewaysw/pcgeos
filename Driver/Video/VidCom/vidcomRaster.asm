@@ -39,9 +39,9 @@ DESCRIPTION:
 	This is the source for the common video raster routines
 
 	This file is included in each video driver
-		
-	The complete specification for screen drivers can be found on the 
-	system in the pcgeos spec directory (/usr/pcgeos/Spec/video.doc).  
+
+	The complete specification for screen drivers can be found on the
+	system in the pcgeos spec directory (/usr/pcgeos/Spec/video.doc).
 	The raster primitives are specified in usr/pcgeos/Spec/bitmap.doc
 
 	$Id: vidcomRaster.asm,v 1.1 97/04/18 11:41:52 newdeal Exp $
@@ -86,16 +86,16 @@ PSEUDO CODE/STRATEGY:
 		actions taken:
 
 		source LEFT of dest:	copy bytes from RIGHT side of source
-					to RIGHT side of destination first, 
+					to RIGHT side of destination first,
 					then DECREASE x position.
 		source RIGHT of dest:	copy bytes from LEFT side of source
-					to LEFT side of destination first, 
+					to LEFT side of destination first,
 					then INCREASE x position.
 		source ABOVE dest:	copy bytes from BOTTOM side of source
-					to BOTTOM side of destination first, 
+					to BOTTOM side of destination first,
 					then DECREASE y position.
 		source BELOW dest:	copy bytes from TOP side of source
-					to TOP side of destination first, 
+					to TOP side of destination first,
 					then INCREASE y position.
 
 KNOWN BUGS/SIDE EFFECTS/IDEAS:
@@ -188,7 +188,7 @@ VBB_xset:
 		jg	VBB_yset		;  and dx = max (ax,cx)
 		xchg	dx, bx
 VBB_yset:
-		add	dx, bp			; add in height 
+		add	dx, bp			; add in height
 		dec	dx
 
 		; check for collision with pointer and save under area
@@ -198,7 +198,7 @@ NMEM <		call	CheckCollisions					>
 		; set up segment registers
 
 		push	es			; save window & gr state segs
-		push	ds				
+		push	ds
 		segmov	ds, es			; ds -> Window structure
 		SetBuffer	es, dx		; es -> screen memory
 ifdef	IS_VGALIKE
@@ -284,7 +284,7 @@ COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 		BltQuick
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-SYNOPSIS:	Faster bitblt routine when source and dest are on same 
+SYNOPSIS:	Faster bitblt routine when source and dest are on same
 		x position
 
 CALLED BY:	INTERNAL
@@ -295,13 +295,13 @@ PASS:		d_x1src	- source x position
 		d_y2	- dest y position
 		si	- width of copy		(also in d_dx)
 		bp	- # scan lines to copy 	(also in d_dy)
-		
+
 RETURN:		nothing
 
 DESTROYED:	ax,bx,cx,dx,si,di,bp,ds,es
 
 PSEUDO CODE/STRATEGY:
-		for each scan 
+		for each scan
 		   for each byte in line
 		      read latches
 		      build the mask for the destination block
@@ -323,11 +323,11 @@ BQ_up:
 		dec	bx			;  of block
 		add	dx, bp			; same for destination
 		dec	dx
-		mov	cs:[BQ_storejmp], offset BQU_loop - offset BQ_loopjmp 
+		mov	cs:[BQ_storejmp], offset BQU_loop - offset BQ_loopjmp
 		jmp	BQ_calc
 
 ;------------------------------------------------------------------------
-		
+
 BltQuick	proc	near
 
 		; first set up ptrs into frame buffer: es:si->src, es:di->dst
@@ -338,9 +338,9 @@ BltQuick	proc	near
 		mov	dx, ss:[d_y2]		; restore dest start
 		cmp	bx, dx			; see if going up or down
 		jl	BQ_up			;  up, handle as special caase
-		mov	cs:[BQ_storejmp], offset BQ_loop - offset BQ_loopjmp 
+		mov	cs:[BQ_storejmp], offset BQ_loop - offset BQ_loopjmp
 BQ_calc		label	near
-		mov	bp, dx			; save dest scan line 
+		mov	bp, dx			; save dest scan line
 		mov	cx, bx			; save source scan line too
 		clr	si			; clear source address register
 ifdef	IS_VGA8
@@ -385,11 +385,11 @@ MEM <		NextScanSrc	si					>
 NMEM <		NextScan	si					>
 endif
 
-MEM <		tst	ss:[bm_scansNextSrc]				> 
-MEM <		js	done						> 
+MEM <		tst	ss:[bm_scansNextSrc]				>
+MEM <		js	done						>
 		NextScan	di
-MEM <		tst	ss:[bm_scansNext]				> 
-MEM <		js	done						> 
+MEM <		tst	ss:[bm_scansNext]				>
+MEM <		js	done						>
 
 		; make sure that clip info is correct
 BQ_start:
@@ -444,11 +444,11 @@ MEM <		PrevScanSrc	si					>
 NMEM <		PrevScan	si					>
 endif
 
-MEM <		tst	ss:[bm_scansPrevSrc]				> 
-MEM <		js	done						> 
+MEM <		tst	ss:[bm_scansPrevSrc]				>
+MEM <		js	done						>
 		PrevScan	di
-MEM <		tst	ss:[bm_scansPrev]				> 
-MEM <		js	done						> 
+MEM <		tst	ss:[bm_scansPrev]				>
+MEM <		js	done						>
 		jmp	BQ_start
 
 		; special case: must reset clipping region
@@ -467,7 +467,7 @@ BQ_setClip:
 		; not simple region
 		; Now, there are sections to this complex clip thing.
 		; They are rectangles, sitting side by side.  We have to
-		; process them in the right order -- left to right if 
+		; process them in the right order -- left to right if
 		; we are bltting to the left, and right to left if we
 		; are bltting to the right.  Go look at d_x1 and d_x1src
 		; to figure out which way we're going.
@@ -512,7 +512,7 @@ BQ_notSimpleR:
 		mov	dx, si			; save ptr to beg of scan
 		mov	si, ds:W_maskReg	; get ptr to region
 		mov	si, ds:[si]		; get real pointer
-		add	si, ds:[W_clipPtr]	; get pointer into the region 
+		add	si, ds:[W_clipPtr]	; get pointer into the region
 		mov	bx, si			; save ptr to start
 
 		add	si, 8			; we know there are at least
@@ -533,7 +533,7 @@ backLoop:
 		push	bx			;  no, save region ptr
 		mov	ax, ds:[si+2]		; get right side
 		cmp	ax, ss:[d_x1]		; before left side of blt ?
-		jl	BQ_next2		;  yes, all done with this 
+		jl	BQ_next2		;  yes, all done with this
 		mov	bx, ds:[si]		;  no, get left side of region
 		cmp	bx, ss:[d_x2]		; after right side of blt ?
 		jg	nextRLsection		;  yes, skip this sub-rect
@@ -585,7 +585,7 @@ BltLineSetup	proc	near
 		cmp	bx, cx			; use max(leftBlt,leftRegion)
 		jge	PLS_10
 		mov	bx, cx			; bx = max(leftBlt,leftRegion)
-PLS_10:					
+PLS_10:
 		mov	ss:[bmLeft], bx
 		mov	cx, ss:[d_x2]
 		cmp	ax, cx			; min(rightBlt/rightRegion)
@@ -707,9 +707,9 @@ VidGetBits	proc	far
 		mov	cl, al
 		and	cl, 7			; get shift amount
 ifdef	BIT_CLR4
-		and	cl, 1			; only low bit needed 	
-		shl	cl, 1			;  but it's 4 bits 	
-		shl	cl, 1						
+		and	cl, 1			; only low bit needed
+		shl	cl, 1			;  but it's 4 bits
+		shl	cl, 1
 endif
 		mov	ss:[shiftCount], cl	; re-use char variable
 
@@ -725,7 +725,7 @@ elifdef	IS_VGA24
 		CalcScanLineSrc	si, cx, ds	; ds:si -> frame buffer offset
 else
 		CalcScanLine	si, cx, ds	; ds:si -> frame buffer offset
-endif	
+endif
 		mov	cx, ss:[unitCount]	; pass buffer size
 		sub	cx, size Bitmap		; minus some for header
 
@@ -804,14 +804,14 @@ PASS:		ax 	- x position, destination
 
 				PutBitsArgs	struct
 				    PBA_bm    Bitmap <>	; bitmap hdr
-				    PBA_flags PutBitsFlags ; options 
+				    PBA_flags PutBitsFlags ; options
 				    PBA_data  fptr	; fptr to data
 				    PBA_size  word	; #bytes per scan line
-				    PBA_pal   fptr	; fptr to palette 
+				    PBA_pal   fptr	; fptr to palette
 				PutBitsArgs	ends
 
 				PutBitsFlags	record
-				    :14,	
+				    :14,
 				    PBF_FILL_MASK:1,	     ; for GrFillBitmap
 				    PBF_PAL_TYPE BMPalType:1 ; palette type
 				PutBitsFlags	end
@@ -835,14 +835,14 @@ PSEUDO CODE/STRATEGY:
 		header includes the information about the size/format of the
 		bitmap.
 
-		The height of the bitmap to draw could be negative.  
-		This means that you should draw the bitmap's first scan 
-		line at the passed position, the second scan line at 
-		(passed position -1), etc, instead of increasing the 
+		The height of the bitmap to draw could be negative.
+		This means that you should draw the bitmap's first scan
+		line at the passed position, the second scan line at
+		(passed position -1), etc, instead of increasing the
 		position for each scan line.
 
 KNOWN BUGS/SIDE EFFECTS/IDEAS:
-		
+
 		This routine does not even look at the compaction flag int
 		the bitmap structure (it assumes it is uncompacted).
 
@@ -856,7 +856,7 @@ REVISION HISTORY:
 VidPutBits	proc	far
 bm		local	PutBitsArgs
 		mov	ss:[saveBP], bp
-		.enter			; we are on a diff stack, so alloc 
+		.enter			; we are on a diff stack, so alloc
 					; space even though we've "inherited"
 					; the structure.
 
@@ -869,8 +869,8 @@ MEM <		mov	ss:[bmScan], bx					>
 		; set up any dithering and masking required, based on whether
 		; we are FILLING or DRAWING
 
-		mov	dl, ds:[GS_mixMode]		; get draw mode 
-		mov	ss:[currentDrawMode], dl			
+		mov	dl, ds:[GS_mixMode]		; get draw mode
+		mov	ss:[currentDrawMode], dl
 EGA <		mov	dh, ds:[GS_areaAttr].CA_colorIndex		>
 EGA <		call	SetEGAClrModeFar				>
 NIKEC <		mov	dh, ds:[GS_areaAttr].CA_colorIndex		>
@@ -879,9 +879,9 @@ NIKEC <		call	SetNikeClrModeFar				>
 		call	SetResetColorFar		; setup some vars
 		CopyMask	<ds:[GS_areaAttr.CA_mask]>,ax, ss
 
-		; since we have switched stacks upon entering the video 
+		; since we have switched stacks upon entering the video
 		; driver, we need to copy the PutBitsArgs structure to ourr
-		; stack so we can access it 
+		; stack so we can access it
 
 		mov	ss:[saveDS], ds		; save these for later
 		mov	ds, ss:[saveSS]		; get old stack segment
@@ -900,7 +900,7 @@ NIKEC <		call	SetNikeClrModeFar				>
 		pop	es
 
 		; we've had some problems with bizarre palettes showing up,
-		; probably due to the BMT_PALETTE bit set and a screwed up 
+		; probably due to the BMT_PALETTE bit set and a screwed up
 		; PBA_pal pointer.  If the pointer segment is zero, make sure
 		; the bit is reset.  Or catch in in the EC version.
 NEC <		test	bm.PBA_bm.B_type, mask BMT_PALETTE		>
@@ -943,7 +943,7 @@ calcRightBottom:
 		LONG jns checkCursor
 farExit:
 		jmp	exit
-	
+
 		; this is a convenient place to put this, since there's a jump
 		; right above us...
 setBitmapDither:
@@ -956,7 +956,7 @@ handleNormalBitmap:
 		add	dx, bx			; do the same to calc bottom
 		dec	dx
 		mov	ss:[d_y2], dx
-		js	farExit			; if negative, quit now
+LONG 		js	farExit			; if negative, quit now
 
 		; check for collision with pointer and save under area
 		; before checking, ensure top/bottom coords are sorted
@@ -994,14 +994,14 @@ endif
 		jz	haveMaskSize
 		mov	ax, bm.PBA_bm.B_width	; calc mask size
 		add	ax, 7			; round up
-		shr	ax, 1			; divide by 8 to get bytes 
+		shr	ax, 1			; divide by 8 to get bytes
 		shr	ax, 1
 		shr	ax, 1
 haveMaskSize:
 		mov	ss:[bmMaskSize], ax	; save it
 
 		; if there is a palette, store the address
-		
+
 		mov	ss:[bmPalette].segment, ss		; init no pal
 ifndef IS_CMYK
 ifndef IS_CLR24
@@ -1013,7 +1013,7 @@ else
 		mov	ss:[bmPalette].offset, offset currentPalette
 endif
 		test	bl,  mask BMT_PALETTE	; check for palette
-		jz	getScanRoutine		
+		jz	getScanRoutine
 		mov	ax, bm.PBA_pal.offset	; copy pointer
 		mov	ss:[bmPalette].offset, ax
 		mov	ax, bm.PBA_pal.segment
@@ -1027,9 +1027,9 @@ ifndef IS_DIRECT_COLOR
 		call	CalcPalette		; convert 8-bit palette to RGB
 endif
 endif
-		and	bl, mask BMT_FORMAT or mask BMT_MASK 
+		and	bl, mask BMT_FORMAT or mask BMT_MASK
 
-		; for the purposes of looking the proper routine up in the 
+		; for the purposes of looking the proper routine up in the
 		; table, we use the BMT_COMPLEX bit to distinguish between
 		; FILL and DRAW...
 
@@ -1067,7 +1067,7 @@ CMYK <		call	CMYKColorBitmapInit				>
 
 		segmov	ds, es, dx		; ds -> Window structure
 		SetBuffer es, dx		; es -> screen memory
-		call	PutBitsSimple		; draw the bitmap 
+		call	PutBitsSimple		; draw the bitmap
 		segmov	es, ds, dx		; restore window seg
 
 		; cleanup after CMYK stuff
@@ -1207,18 +1207,18 @@ bm		local	PutBitsArgs
 havePointer:
 		tst	ss:[d_dy]		; are we drawing up ?
 		js	drawingUp		;  no, continue
-		mov	cs:[loopModification],offset downLoop-offset afterLoop 
+		mov	cs:[loopModification],offset downLoop-offset afterLoop
 		tst	ss:[d_y1]		; negative starting position ?
 		js	negStartLine
 
 		; do some work to calc offset to frame buffer and bump values
 calcScanLine	label	near
 		mov	di, ss:[d_y1]		; calc offset to scan line
-		mov	bx, di			; keep a copy of scan line 
+		mov	bx, di			; keep a copy of scan line
 		clr	ax			; offset to start of scan line
 ifdef	IS_VGA8
 		CalcScanLineBoth di, ax, es, es	; es:di -  start of dest scan
-elifdef	IS_VGA24	
+elifdef	IS_VGA24
 		CalcScanLineBoth di, ax, es, es	; es:di -  start of dest scan
 else
 NMEM <		CalcScanLine	di, ax		; es:di -  start of dest scan >
@@ -1298,22 +1298,22 @@ MONO <		mov	al, byte ptr ss:ditherMatrix[bx] ; get pattern too  >
 MONO <		mov	ss:linePatt, al		; store pattern 	  >
 
 ifdef	BIT_CLR4
-		shl	bx, 1			; one word/scan		
-		and	bx, 6			; one of 4 scan lines	
-		mov	bx, {word} ss:ditherMatrix[bx]			
-		mov	ss:ditherScan, bx				
+		shl	bx, 1			; one word/scan
+		and	bx, 6			; one of 4 scan lines
+		mov	bx, {word} ss:ditherMatrix[bx]
+		mov	ss:ditherScan, bx
 endif
 
 ifdef	BIT_CLR2
-		shl	bx, 1			; one word/scan		
-		and	bx, 6			; one of 4 scan lines	
-		mov	bx, {word} ss:ditherMatrix[bx]			
-		mov	ss:ditherScan, bx				
+		shl	bx, 1			; one word/scan
+		and	bx, 6			; one of 4 scan lines
+		mov	bx, {word} ss:ditherMatrix[bx]
+		mov	ss:ditherScan, bx
 endif
 		test	ah, mask WGF_CLIP_SIMPLE
 		LONG jz	PBS_notSimple
 
-		mov	bx,ds:[W_clipRect].R_left ; Clip left and right to 
+		mov	bx,ds:[W_clipRect].R_left ; Clip left and right to
 		mov	ax,ds:[W_clipRect].R_right ;  window
 		cmp	bx, ss:[d_x2]		; see if to left
 		jg	PBS_next
@@ -1329,7 +1329,7 @@ MEM <		mov	bx, ss:[bmScan]		;   ..and scan line	>
 ifdef IS_CMYK
 		test	bm.PBA_flags, mask PBF_FILL_MASK
 		jz	colorDither
-		call	CalcDitherIndices	; calc dither 
+		call	CalcDitherIndices	; calc dither
 ditherDone:
 else
 MEM <		call	CalcDitherIndices	; calc dither 		>
@@ -1337,7 +1337,7 @@ endif
 MEM <		pop	ax, bx						>
 endif
 		push	si,di,ds,bp		; save source/dest pointers
-		mov	ds, bm.PBA_data.segment	; set up ds -> bitmap 
+		mov	ds, bm.PBA_data.segment	; set up ds -> bitmap
 bitmapRoutine	equ	(this word) + 1
 		call	PutBWScan		; call right scan line routine
 bitmapRelocLabel label	near
@@ -1370,7 +1370,7 @@ PBS_setClip:
 		push	si,di
 		call	WinValClipLine
 		pop	si,di
-		mov	bx,ds:[W_clipRect].R_left ; Clip left and right to 
+		mov	bx,ds:[W_clipRect].R_left ; Clip left and right to
 		mov	ax,ds:[W_clipRect].R_right ;  window
 		call	PutLineSetup		; setup masks, etc...
 		pop	bx			; restore scan line number
@@ -1408,7 +1408,7 @@ MEM <		mov	bx, ss:[bmScan]		;   ..and scan line	>
 ifdef IS_CMYK
 		test	bm.PBA_flags, mask PBF_FILL_MASK
 		jz	colorDither2
-		call	CalcDitherIndices	; calc dither 
+		call	CalcDitherIndices	; calc dither
 ditherDone2:
 else
 MEM <		call	CalcDitherIndices	; calc dither 		>
@@ -1417,7 +1417,7 @@ MEM <		pop	ax, bx						>
 endif
 		push	si,di,cx,ds
 		mov	si, cx
-		mov	ds, bm.PBA_data.segment	; set up ds -> bitmap 
+		mov	ds, bm.PBA_data.segment	; set up ds -> bitmap
 clippedBitmapRoutine equ (this word) + 1
 		call	PutBWScan		; call correct transfer routine
 bitmapReloc2	label	near
@@ -1478,18 +1478,18 @@ REVISION HISTORY:
 PutLineSetup	proc	near
 		uses	ax,bx,cx,dx
 bm		local	PutBitsArgs
-		.enter	inherit			
+		.enter	inherit
 		ForceRef bm
 
 		mov	cx, ss:[d_x1]
 		cmp	bx, cx			; use max(leftImage,leftRegion)
 		jge	PLS_10
 		mov	bx, cx			; bx = max(leftImage,leftReg)
-PLS_10:					
+PLS_10:
 		mov	ss:[bmLeft], bx
 		and	cl, 07h			; calc shift while we have
 		mov	ss:[bmShift], cl
-		mov	ch, bl			; see if we need to pre-load 
+		mov	ch, bl			; see if we need to pre-load
 		and	ch, 7
 		sub	ch, cl			; if this <0, then preload
 		mov	ss:[bmPreload], ch
@@ -1500,7 +1500,7 @@ PLS_10:
 
 		; build out left and right side masks
 PLS_20:						; ax=min(rightImage,rightReg)
-		mov	ss:[bmRight], ax	
+		mov	ss:[bmRight], ax
 ifdef BIT_CLR4
 		mov	dl, ss:bmType
 		and	dl, mask BMT_FORMAT
@@ -1514,7 +1514,7 @@ ifdef BIT_CLR4
 
 		test	bm.PBA_bm.B_type, mask BMT_MASK
 		jz	notMono
-		test	bm.PBA_flags, mask PBF_FILL_MASK ; filling mask ? 
+		test	bm.PBA_flags, mask PBF_FILL_MASK ; filling mask ?
 		jnz	doMono
 notMono:
 		mov	dx, 0xffff		; assume full mask

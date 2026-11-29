@@ -20,8 +20,6 @@ static char bootPath[MAX_PATH_CHARS + 1];
 static char gfsText[600];
 
 static const char batchName[] = "gsetup.bat";
-/* BASEBOX host file system driver (EC, then non-EC name), see WriteGfsIni */
-static const char *const hostfsNames[] = { "HOSTFSEC.GEO", "HOSTFS.GEO", 0 };
 static const char slashC[] = "/C ";
 static const char msgError[] = "GSETUP launcher failed.\r\n";
 
@@ -200,6 +198,10 @@ static int _pascal CreateTempFile(char *pathP, int *fileHP)
  *
  * STRATEGY:    Validate the paths, write and close a local temporary file,
  *              then replace GFS.INI with a backup for rollback.
+ *              [system] fs lists only MegaFile, which needs the image
+ *              settings below. Other file system drivers, such as the
+ *              BASEBOX host file system driver, are declared in NET.INI;
+ *              the kernel merges both lists and loads MegaFile first.
  *
  * REVISION HISTORY:
  *      Name          Date        Description
@@ -220,8 +222,6 @@ static int _pascal WriteGfsIni(const char *iniNameP)
     unsigned closeError;
     int fileH;
     int haveOld;
-    int i;
-    const char *hostfsP;
 
     if (_fullpath(bootPath, launcherDir, sizeof(bootPath)) == (void*)0 ||
         _fullpath(cwdPath, ".", sizeof(cwdPath)) == (void*)0 ||
@@ -272,35 +272,12 @@ static int _pascal WriteGfsIni(const char *iniNameP)
         }
     }
 
-    /*
-     * The BASEBOX host file system driver is loaded after MegaFile when
-     * the build has it next to MegaFile. It stays loaded only under
-     * pcgeos-basebox with [hostfs] drives configured, else it unloads
-     * itself again.
-     */
-    hostfsP = 0;
-    for (i = 0; hostfsNames[i] != 0 && hostfsP == 0; i++) {
-        ownPath[0] = '\0';
-        if (appendText(ownPath, sizeof(ownPath), bootPath) &&
-            appendText(ownPath, sizeof(ownPath), "\\SYSTEM\\FS\\") &&
-            appendText(ownPath, sizeof(ownPath), hostfsNames[i]) &&
-            _dos_getfileattr(ownPath, &attributes) == 0 &&
-            !(attributes & _A_SUBDIR)) {
-            hostfsP = hostfsNames[i];
-        }
-    }
-
     /* A BOOT path of at most 58 characters keeps this below 600 bytes. */
     strcpy(gfsText,
         "; Do not change this file by hand.\r\n"
         "; An update will overwrite changes.\r\n\r\n");
     length = strlen(gfsText);
-    if (hostfsP != 0) {
-        sprintf(gfsText + length, "[system]\r\nfs = {\r\nMEGAFILE.GEO\r\n%s\r\n}\r\n\r\n",
-            hostfsP);
-    } else {
-        strcpy(gfsText + length, "[system]\r\nfs = MEGAFILE.GEO\r\n\r\n");
-    }
+    strcpy(gfsText + length, "[system]\r\nfs = MEGAFILE.GEO\r\n\r\n");
     length = strlen(gfsText);
     sprintf(gfsText + length,
         "[paths]\r\ntop = %s GFS:\\FG\r\nini = %s\\%s\r\n\r\n"
