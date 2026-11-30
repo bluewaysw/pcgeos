@@ -1756,14 +1756,9 @@ errorClose:
 }
 
 /*
- * PDFSetupGState and PDFGetPageGString used to be defined here.
- * Both moved into the PDF engine (main/pdfEngine.goc) as part of
- * PdfDrawPage and PdfDecodePage respectively -- see pdfEngine.h.
- * The busy-cursor and page-decode progress dialog bracket around the
- * whole PdfDecodePage call is still ours to do (there's none of that
- * here in MSG_VIS_DRAW since it doesn't matter for a cache hit); the
- * per-image progress dialog that gfx.goc puts up mid-decode now goes
- * through PDFDocProgressCallback below, registered once in
+ * PdfDecodePage reports page begin/end only for a cache miss. The callbacks
+ * keep the page progress dialog open for the full decode, including a retry.
+ * Page and image progress use PDFDocProgressCallback below, registered in
  * MSG_GEN_DOCUMENT_PHYSICAL_OPEN.
  */
 
@@ -1808,6 +1803,7 @@ void
 PDFDismissProgress(void)
 {
     @call PDFImageProgressDialog::MSG_GEN_GUP_INTERACTION_COMMAND(IC_DISMISS);
+    @call PDFPageProgressDialog::MSG_GEN_GUP_INTERACTION_COMMAND(IC_DISMISS);
 }
 
 void
@@ -1869,6 +1865,15 @@ void
 PDFDocProgressCallback(dword kind, dword current, dword total, void *userData)
 {
     switch (kind) {
+    case PDF_PROGRESS_PAGE_BEGIN:
+        @send ppValue::MSG_GEN_VALUE_SET_VALUE(0, FALSE);
+        @call PDFPageProgressDialog::MSG_GEN_INTERACTION_INITIATE();
+        break;
+
+    case PDF_PROGRESS_PAGE_END:
+        PDFDismissProgress();
+        break;
+
     case PDF_PROGRESS_PAGE:
         @send ppValue::MSG_GEN_VALUE_SET_VALUE(
             PDFProgressFraction(current, total), FALSE);

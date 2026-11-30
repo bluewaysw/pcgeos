@@ -131,8 +131,16 @@ PdfError PdfDrawPage(PdfDocHandle doc, word pageNum, GStateHandle target,
 #define PDF_PROGRESS_IMAGE_UPDATE   2   /* that image's decode progress */
 #define PDF_PROGRESS_IMAGE_END      3
 
+/* A cache miss, including a retry. End is sent on all decode exit paths. */
+#define PDF_PROGRESS_PAGE_BEGIN     4
+#define PDF_PROGRESS_PAGE_END       5
+
 typedef void(*PdfProgressCallback)(dword kind, dword current, dword total,
     void *userData);
+
+/* Typed call gate for the movable callback. Keep all counters 32-bit. */
+typedef dword (_cdecl *PdfProgressCaller)(PdfProgressCallback callback,
+    dword kind, dword current, dword total, void *userData);
 
 /* Set progress callback. */
 void PdfSetProgressCallback(PdfDocHandle doc, PdfProgressCallback callback,
