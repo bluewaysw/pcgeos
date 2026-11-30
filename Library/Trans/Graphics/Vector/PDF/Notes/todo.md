@@ -9,8 +9,7 @@
 ## Text
 
 - Add DBCS text decoding and PDF character mappings.
-- Add font embedding/subsetting and text mappings for searchable output
-  from native glyph fallback.
+- Add font subsetting and searchable text mappings for native glyph fallback.
 - Support bitmap-only fonts in painted or clipped text paths.
 - Support raw C_GRAPHIC bytes in saved text fields with the required
   graphic callback/data.
@@ -28,7 +27,7 @@
 
 ## Output size and limits
 
-- Add PDF 1.1-compatible output compression and reusable image XObjects.
+- Add PDF output compression and reusable image XObjects.
 - Replace the fixed object-offset table to support more than 256 pages.
 - Extend the 31-level saved-state limit, 32760-byte output-record limit
   and 32-byte native glyph-command limit.

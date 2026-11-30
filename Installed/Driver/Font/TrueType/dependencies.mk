@@ -85,7 +85,8 @@ ttcharmapper.eobj: Adapter/ttcharmapper.h geos.h FreeType/freetype.h \
                 Adapter/../FreeType/tttables.h \
                 Adapter/../FreeType/ttcmap.h Adapter/../FreeType/ttcalc.h \
                 FreeType/ttmemory.h FreeType/ttconfig.h \
-                FreeType/tttypes.h Ansi/string.h geode.h unicode.h
+                FreeType/tttypes.h Ansi/string.h geode.h unicode.h \
+                Internal/geosUnicode.h
 ttadapter.obj \
 ttadapter.eobj: Adapter/ttadapter.h geos.h ec.h fontID.h file.h graphics.h \
                 font.h color.h Adapter/../FreeType/freetype.h \

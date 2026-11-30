@@ -1603,13 +1603,15 @@ errorClose:
 /********************************************************************
  *      MSG_GEN_DOCUMENT_ATTACH_UI_TO_DOCUMENT for PDFDocumentClass
  ********************************************************************
- * SYNOPSIS:      Set the view color for files outside the GEOS tree on a TV.
+ * SYNOPSIS:      Set the page size and view color before attaching the view.
  *
  * PARAMETERS:    none
  *
  * RETURNS:       void
  *
- * STRATEGY:      The gray level comes from the INI file.
+ * STRATEGY:      Set the page size before the superclass connects the view.
+ *                The gray level for files outside the GEOS tree on a TV comes
+ *                from the INI file.
  *
  * REVISION HISTORY:
  *      Date      Name      Description
@@ -1618,17 +1620,28 @@ errorClose:
  *******************************************************************/
 @method PDFDocumentClass, MSG_GEN_DOCUMENT_ATTACH_UI_TO_DOCUMENT
 {
-    GenFilePath *ppath = ObjVarFindData(oself, ATTR_GEN_PATH_DATA);
+    GenFilePath *ppath;
+    optr view;
+    Point size;
     word gray;
 
+    view = @call @genParent::MSG_GEN_DOCUMENT_GROUP_GET_VIEW();
+    pself = ObjDerefGen(oself);
+    view = ConstructOptr(pself->GDI_display, OptrToChunk(view));
+
+    /* Set the size before drawing: a size change can cause another draw. */
+    if (PdfGetPageSize(pself->PDFDoc_engine, pself->PDFDoc_pageNum,
+        &size) == PDF_OK) {
+        pself->PDFDoc_bounds = size;
+        @call view::MSG_GEN_VIEW_SET_DOC_BOUNDS(size.P_y, size.P_x, 0, 0);
+    }
+
+    ppath = ObjVarFindData(oself, ATTR_GEN_PATH_DATA);
     if (onTV && ppath != NULL && FileComparePaths(NULL, SP_TOP, 
         ppath->GFP_path, ppath->GFP_disk) > PCT_SUBDIR)
     {
         if (!InitFileReadInteger(INIT_FILE_CATEGORY, INIT_FILE_KEY_VIEW_COLOR, &gray))
         {
-            optr view = @call @genParent::MSG_GEN_DOCUMENT_GROUP_GET_VIEW();
-            view = ConstructOptr(pself->GDI_display, 
-                OptrToChunk(view));
             @call view::MSG_GEN_VIEW_SET_COLOR(gray, CF_RGB, (gray << 8) | gray);
         }
     }
@@ -1743,14 +1756,9 @@ errorClose:
 }
 
 /*
- * PDFSetupGState and PDFGetPageGString used to be defined here.
- * Both moved into the PDF engine (main/pdfEngine.goc) as part of
- * PdfDrawPage and PdfDecodePage respectively -- see pdfEngine.h.
- * The busy-cursor and page-decode progress dialog bracket around the
- * whole PdfDecodePage call is still ours to do (there's none of that
- * here in MSG_VIS_DRAW since it doesn't matter for a cache hit); the
- * per-image progress dialog that gfx.goc puts up mid-decode now goes
- * through PDFDocProgressCallback below, registered once in
+ * PdfDecodePage reports page begin/end only for a cache miss. The callbacks
+ * keep the page progress dialog open for the full decode, including a retry.
+ * Page and image progress use PDFDocProgressCallback below, registered in
  * MSG_GEN_DOCUMENT_PHYSICAL_OPEN.
  */
 
@@ -1795,6 +1803,7 @@ void
 PDFDismissProgress(void)
 {
     @call PDFImageProgressDialog::MSG_GEN_GUP_INTERACTION_COMMAND(IC_DISMISS);
+    @call PDFPageProgressDialog::MSG_GEN_GUP_INTERACTION_COMMAND(IC_DISMISS);
 }
 
 void
@@ -1856,6 +1865,15 @@ void
 PDFDocProgressCallback(dword kind, dword current, dword total, void *userData)
 {
     switch (kind) {
+    case PDF_PROGRESS_PAGE_BEGIN:
+        @send ppValue::MSG_GEN_VALUE_SET_VALUE(0, FALSE);
+        @call PDFPageProgressDialog::MSG_GEN_INTERACTION_INITIATE();
+        break;
+
+    case PDF_PROGRESS_PAGE_END:
+        PDFDismissProgress();
+        break;
+
     case PDF_PROGRESS_PAGE:
         @send ppValue::MSG_GEN_VALUE_SET_VALUE(
             PDFProgressFraction(current, total), FALSE);
@@ -2130,6 +2148,7 @@ PDFDocProgressCallback(dword kind, dword current, dword total, void *userData)
 @method PDFDocumentClass, MSG_META_PAGED_OBJECT_GOTO_PAGE
 {
     optr view;
+    Point size;
     word numPages = PdfGetPageCount(pself->PDFDoc_engine);
 
     if (numPages == 0) {
@@ -2148,6 +2167,15 @@ PDFDocProgressCallback(dword kind, dword current, dword total, void *userData)
     }
 
     @call view::MSG_GEN_VIEW_SUSPEND_UPDATE();
+    pself = ObjDerefGen(oself);
+
+    /* Apply the new size and origin together, before the next draw. */
+    if (PdfGetPageSize(pself->PDFDoc_engine, page, &size) == PDF_OK &&
+        (size.P_x != pself->PDFDoc_bounds.P_x ||
+        size.P_y != pself->PDFDoc_bounds.P_y)) {
+        pself->PDFDoc_bounds = size;
+        @call view::MSG_GEN_VIEW_SET_DOC_BOUNDS(size.P_y, size.P_x, 0, 0);
+    }
     @call view::MSG_GEN_VIEW_SCROLL_TOP();
     @call view::MSG_GEN_VIEW_REDRAW_CONTENT();
     @call view::MSG_GEN_VIEW_UNSUSPEND_UPDATE();

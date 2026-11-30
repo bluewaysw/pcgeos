@@ -34,6 +34,7 @@
 #include "gfx.h"
 #include "gmem.h"
 #include <geode.h>
+#include <resource.h>
 #include <lmem.h>
 #include <hugearr.h>
 #include <vm.h>
@@ -1361,6 +1362,14 @@ PdfError PdfDecodePage(PdfDocHandle doc, word pageNum)
 
     if (!pageData)
     {
+        /* Open progress only for work that is absent from the cache. */
+        if (pdoc->progressCallback)
+        {
+            ((PdfProgressCaller)ProcCallFixedOrMovable_cdecl)(
+                pdoc->progressCallback, PDF_PROGRESS_PAGE_BEGIN, 0, 0,
+                pdoc->progressUserData);
+        }
+
         err = PdfDecodePageContent(pdoc, pageNum, &pageData);
 
         /* Out of memory is often temporary (fragmented heap): retry once */
@@ -1372,6 +1381,15 @@ PdfError PdfDecodePage(PdfDocHandle doc, word pageNum)
             GMemClearError();
             err = PdfDecodePageContent(pdoc, pageNum, &pageData);
         }
+
+        /* Close progress on success, error or cancellation, after any retry. */
+        if (pdoc->progressCallback)
+        {
+            ((PdfProgressCaller)ProcCallFixedOrMovable_cdecl)(
+                pdoc->progressCallback, PDF_PROGRESS_PAGE_END, 0, 0,
+                pdoc->progressUserData);
+        }
+
         if (err != PDF_OK)
         {
             PdfUnlockDoc(doc);

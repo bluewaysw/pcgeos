@@ -173,6 +173,8 @@ void StreamInit(Stream *stream)
     stream->ref = 1;
     stream->rawLine = NULL;
     stream->pixLine = NULL;
+    stream->unreadP = NULL;
+    stream->unreadCount = 0;
 }
 
 /********************************************************************
@@ -199,6 +201,7 @@ void StreamFree(Stream *str)
 
     gfree(str->rawLine);
     gfree(str->pixLine);
+    gfree(str->unreadP);
 
     switch (str->kind)
     {
@@ -302,6 +305,8 @@ FileHandle StreamGetFile(Stream *str)
  *******************************************************************/
 short StreamGetChar(Stream *str)
 {
+    if (str->unreadCount)
+        return str->unreadP[--str->unreadCount];
 
     switch (str->kind)
     {
@@ -375,6 +380,14 @@ word StreamRead(Stream *str, Guchar *buf, word size)
     if (size == 0)
     {
         return 0;
+    }
+
+    if (str->unreadCount)
+    {
+        for (n = 0; n < size && str->unreadCount; ++n)
+            buf[n] = str->unreadP[--str->unreadCount];
+
+        return n + StreamRead(str, buf + n, size - n);
     }
 
     if (str->kind == strFlate)
@@ -529,9 +542,14 @@ void StreamSkipLookedChar(Stream *str)
 {
     EC(ECCheckBounds(str));
 
-    while (str->kind == strSubStream)
+    while (str->kind == strSubStream && !str->unreadCount)
     {
         str = str->str;
+    }
+    if (str->unreadCount)
+    {
+        --str->unreadCount;
+        return;
     }
     if (str->kind == strFlate)
     {
@@ -568,6 +586,8 @@ void StreamSkipLookedChar(Stream *str)
  *******************************************************************/
 short StreamLookChar(Stream *str)
 {
+    if (str->unreadCount)
+        return str->unreadP[str->unreadCount - 1];
 
     switch (str->kind)
     {
@@ -727,6 +747,10 @@ Dict *StreamGetDict(Stream *str)
     return StreamGetDict(str->str);
 }
 
+/* Stream setup and input recovery share the existing StreamSetup resource.
+ * Keep the byte-reading code in stream_TEXT. */
+#pragma code_seg("StreamSetup")
+
 /********************************************************************
  *                      StreamReset
  ********************************************************************
@@ -748,6 +772,7 @@ void StreamReset(Stream *str)
 {
 
     EC(ECCheckBounds(str));
+    str->unreadCount = 0;
 
     switch (str->kind)
     {
@@ -853,7 +878,7 @@ long StreamGetPos(Stream *str)
 
     if (str->kind == strFile)
     {
-        return FStreamGetPos(str);
+        return FStreamGetPos(str) - str->unreadCount;
     }
 
     return StreamGetPos(str->str);
@@ -881,6 +906,7 @@ void StreamSetPos(Stream *str, long pos1)
 {
 
     EC(ECCheckBounds(str));
+    str->unreadCount = 0;
 
     if (str->kind == strFile)
     {
@@ -891,6 +917,9 @@ void StreamSetPos(Stream *str, long pos1)
         StreamSetPos(str->str, pos1);
     }
 }
+
+/* Keep line input with StreamGetChar to avoid one resource call per byte. */
+#pragma code_seg()
 
 /********************************************************************
  *                      StreamGetLine
@@ -940,12 +969,33 @@ void StreamGetLine(Stream *str, char *buf, word size)
     buf[i] = '\0';
 }
 
-/*
- * Setup code: it runs once for each stream or image, not for each byte.
- * It has an own resource, thus stream_TEXT keeps only the code that reads
- * the data. StreamGetLine stays in stream_TEXT: it reads each char.
- */
 #pragma code_seg("StreamSetup")
+
+/* Keep returned bytes in reverse order so that new input is read first. */
+void _pascal StreamUnread(Stream *str, const Guchar *dataP, word size)
+{
+    Guchar *newP;
+    word i;
+
+    if (!size)
+        return;
+
+    if ((dword)str->unreadCount + size > 65535UL) {
+        GMemSetError();
+        return;
+    }
+
+    newP = grealloc(str->unreadP, (long)str->unreadCount + size);
+    if (!newP)
+        return;
+
+    str->unreadP = newP;
+    for (i = 0; i < size; ++i)
+        newP[str->unreadCount + i] = dataP[size - i - 1];
+
+    str->unreadCount += size;
+}
+
 
 /********************************************************************
  *                      StreamResetImage
@@ -4490,6 +4540,13 @@ static word FlateStreamReadRaw(Stream *str, Guchar *out, word size)
     size -= (word)zs->avail_out;
     if (fd->eof)
     {
+        /* Return PDF commands read past the end of an inline image. */
+        if (str->str->kind == strSubStream && zs->avail_in)
+        {
+            StreamUnread(str->str->str, zs->next_in, (word)zs->avail_in);
+            zs->avail_in = 0;
+        }
+
         /* done with this pass: give the window back right away */
         FlateStreamEndZlib(fd);
     }

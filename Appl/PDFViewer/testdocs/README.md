@@ -69,3 +69,41 @@ documents by hand; change the generator and make them again.
 - pdftoppm (poppler) shows the full MediaBox. Thus document 07, page 7
   also shows the red frame outside the crop box. Use the option -cropbox
   to see only the crop box.
+
+## Local outline fonts
+
+The viewer can select an installed outline family for supported nonsymbolic
+simple Type1 and TrueType fonts. It first uses FontFamily, then BaseFont and
+a family name without a recognized terminal style. A subset prefix must have
+six uppercase letters followed by '+'. Styles are removed only after '-' or
+'_', so Times New Roman cannot select an unrelated Times New family.
+
+The lookup uses the GEOS font registry. It does not read FontMapping or use
+FontIDs supplied by a PDF. Case differences and separators can be normalized
+only when the complete resulting family name has one registry match. The
+requested physical bold/italic style must exist. Missing or ambiguous matches
+keep the existing generic substitution. Normalized enumeration uses at most
+8 KB; direct name lookup still works with a larger registry.
+
+A local family/style match does not establish that the installed font file
+equals an external embedded font. PDF advances and horizontal scaling remain
+in use. The substitute-font width correction is disabled for local matches.
+Embedded FontFile2 data is not installed or loaded into the font driver.
+
+The TrueType driver's character mapping is unchanged. The viewer's legacy
+Unicode map differs at C6/D7. Local TrueType matches retain Symbol fallback
+for those legacy Increment/Lozenge characters. Existing Symbol substitutions
+remain active. No font files or font license flags are changed.
+
+Run `python3 Appl/PDFViewer/Test/local.py` from the repository root for Watcom
+host checks of the actual selector. The tests cover names, case, subset tags,
+physical styles, generated/different FontIDs, missing and ambiguous families,
+allocation failure, enumeration limits and character fallback. Temporary
+compiler output is removed after the run. The Test directory is excluded from
+mkmf through NO_MKMF.
+
+GEOS runtime checks remain open. Check PDFs from the native printer with
+Century 59, URW Gothic, URW Palladio, Cooper* Black and an installed user font.
+Compare regular, bold, italic and bold-italic where physical faces exist.
+Also check the existing external PDF samples, missing fonts, clipped/rotated
+text and Symbol fallback. Keep GEOS stopped during development.

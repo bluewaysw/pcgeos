@@ -50,22 +50,60 @@ library zlib
 library ijgjpeg
 
 
-resource DisplayUI   object shared read-only
-resource AppResource ui-object
-resource Interface   ui-object
-resource DocumentUI  object
-
-# set_error_handler (JpegErr/jpegerrManager.asm) must be fixed, see there
+# Keep all existing resource IDs. Append new resources after this list.
+nosort
+# JPEG error recovery requires this fixed code resource.
 resource ASM_FIXED code read-only shared fixed
-
+resource catalog_TEXT code read-only shared
+resource xref_TEXT code read-only shared
+resource XRefStrm code read-only shared
+resource XRefOpen code read-only shared
+resource pdfEngine_TEXT code read-only shared
+resource PdfLink code read-only shared
+resource gfxState_TEXT code read-only shared
+resource GfxColor code read-only shared
+resource page_TEXT code read-only shared
+resource parser_TEXT code read-only shared
+resource lexer_TEXT code read-only shared
+resource obj_TEXT code read-only shared
+resource dctStream_TEXT code read-only shared
+resource dict_TEXT code read-only shared
+resource array_TEXT code read-only shared
+resource CIDFont code read-only shared
+resource GFXPath code read-only shared
+resource GFXImage code read-only shared
+resource GFXText code read-only shared
+resource GFXShade code read-only shared
+resource GFXCore code read-only shared
+resource stream_TEXT code read-only shared
+resource FlateStream code read-only shared
+resource stream code read-only shared
+resource CCITTFaxStream code read-only shared
+resource RunLengthStream code read-only shared
+resource LZWStream code read-only shared
+resource ASCIIHexStream code read-only shared
+resource StreamSetup code read-only shared
+resource gfxFont_TEXT code read-only shared
+resource PdfText code read-only shared
+resource crypt_TEXT code read-only shared
+resource pdfvu_TEXT code read-only shared
+resource gstr_TEXT code read-only shared
+resource gmem_TEXT code read-only shared
+resource OPTABLE lmem read-only shared
+resource FAXCODES lmem read-only shared
 resource ENCODINGS lmem read-only shared
-resource OPTABLE   lmem read-only shared
-resource FAXCODES  lmem read-only shared
-
+resource ENCODINGNAMES lmem read-only shared
+resource WIDTHS lmem
+resource CRYPTDATA lmem read-only shared
 resource AppSCIconResource lmem read-only shared
 resource AppTCIconResource lmem read-only shared
-resource CRYPTDATA lmem read-only shared
-resource ENCODINGNAMES lmem read-only shared
+resource AppResource ui-object
+resource Interface ui-object
+resource DocumentUI object
+resource DisplayUI object shared read-only
+resource StringResource lmem
+
+resource GFXSupport code read-only shared
 
 
 export PDFDocumentClass

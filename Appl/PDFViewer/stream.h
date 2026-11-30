@@ -60,6 +60,10 @@ short StreamGetChar(Stream *str);
 extern
 word StreamRead(Stream *str, Guchar *buf, word size);
 
+/* Return unused decoder input to the stream, in its original order. */
+extern
+void _pascal StreamUnread(Stream *str, const Guchar *dataP, word size);
+
 /* Process stream look char. */
 extern
 short StreamLookChar(Stream *str);
