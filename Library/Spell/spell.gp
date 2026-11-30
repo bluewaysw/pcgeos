@@ -27,14 +27,14 @@ name spell.lib
 #
 # Long name
 #
-longname "Rechtschreibbibliothek"
+longname "Spell Check Library"
 #
 # DB Token
 #
 tokenchars "SPLL"
 tokenid 0
 
-usernotes	"OpenSpellGEOS OLX2 experimental 0.17 reference index"
+usernotes	""
 #
 # Specify geode type
 #

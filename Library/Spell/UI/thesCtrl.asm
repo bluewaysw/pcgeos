@@ -624,10 +624,10 @@ grammarLookupTable	word	\
 	offset	unknownGrammarString	; optional POS in open linguistic data
 
 ThesStrings	segment	lmem	LMEM_TYPE_GENERAL
-LocalDefString	adjectiveString 	<'(Adj) ',0>
-LocalDefString	nounString		<'(N) ',0>
-LocalDefString	adverbString		<'(Adv) ',0>
-LocalDefString	verbString		<'(V) ',0>
+LocalDefString	adjectiveString 	<'(adj) ',0>
+LocalDefString	nounString		<'(n) ',0>
+LocalDefString	adverbString		<'(adv) ',0>
+LocalDefString	verbString		<'(v) ',0>
 LocalDefString	unknownGrammarString	<'(?) ',0>
 ThesStrings	ends
 
@@ -1067,9 +1067,9 @@ endif
 ThesControlLookup	endm
 
 ThesStrings	segment	lmem	LMEM_TYPE_GENERAL
-LocalDefString lookingUpString		<'Wird gesucht...',0>
-LocalDefString wordNotFoundString 	<'Das Wort wurde nicht gefunden. Pr\x9ffen Sie die Schreibweise.',0>
-LocalDefString lookupErrorString	<'Fehler bei der Synonymsuche. Die ausgew\x8ahlte .THS-Datei im Ordner DICTS k\x9annte fehlen oder fehlerhaft sein.\\\r\\\rFehlercode: TH-02',0>
+LocalDefString lookingUpString		<'Looking up...',0>
+LocalDefString wordNotFoundString 	<'The word was not found. Check for misspellings.',0>
+LocalDefString lookupErrorString	<'An error occurred while looking for synonyms. The selected .THS file in DICTS may be missing or contain errors. You may need to reinstall the software.\\\r\\\rError Code: TH-02',0>
 ThesStrings	ends
 
 
@@ -1434,7 +1434,7 @@ error:
 ThesControlMeaningSelected	endm
 
 ThesStrings	segment	lmem	LMEM_TYPE_GENERAL
-LocalDefString synonymErrorString	<'Bei der Synonymsuche ist ein Fehler aufgetreten.\\\r\\\rFehlercode: TH-01', 0>
+LocalDefString synonymErrorString	<'There was an error while searching for synonyms.\\\r\\\rError Code: TH-01', 0>
 ThesStrings	ends
 
 
@@ -2661,7 +2661,7 @@ noMemoryError:
 ThesControlCreateBackupStrings	endp
 
 ThesStrings	segment	lmem	LMEM_TYPE_GENERAL
-LocalDefString NoMemoryString	<'Nicht genug Speicher',0>
+LocalDefString NoMemoryString	<'Out of memory',0>
 ThesStrings	ends
 
 
