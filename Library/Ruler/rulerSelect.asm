@@ -280,7 +280,11 @@ checkShowGrid:
 saveOpts:
 	push	ax					;save GridOptions
 
-	mov	cx, size RulerGridNotificationBlock
+	;
+	; AllocNotifyBlock takes the size in BX and returns the block handle
+	; in BX. Allocate space for both grid spacing and grid options.
+	;
+		mov	bx, size RulerGridNotificationBlock
 	call	AllocNotifyBlock
 
 	pop	cx					;cl <- GridOptions
