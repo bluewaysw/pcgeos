@@ -19,4 +19,12 @@ GOCFLAGS    += -DCOPY_PAGE
 CCOMFLAGS   += -DCOPY_PAGE
 
 
+# Keep the existing object order when mkmf sorts source names.
+OBJS = JpegErr.obj catalog.obj xref.obj pdfEngine.obj gfxState.obj page.obj \
+       parser.obj lexer.obj obj.obj dctStream.obj dict.obj array.obj \
+       cidFont.obj gfx.obj stream.obj gfxFont.obj crypt.obj pdfvu.obj \
+       gstr.obj gmem.obj
+EOBJS := $(OBJS:S,.obj$,.eobj,g)
+GOBJS := $(OBJS:S,.obj$,.gobj,g)
+
 #include <$(SYSMAKEFILE)>
