@@ -138,7 +138,9 @@ static boolean _pascal _export DCTSrcFill(j_decompress_ptr cinfo)
     DCTDecoder *dec = (DCTDecoder *)cinfo;
     word n;
 
-    n = StreamRead(dec->in, dec->inBuf, DCT_IN_BUF_SIZE);
+    /* Inline images share the page stream: do not read past them. */
+    n = StreamRead(dec->in, dec->inBuf,
+        dec->in->kind == strSubStream ? 1 : DCT_IN_BUF_SIZE);
     if (n == 0)
     {
         /* End of data: fake EOI; DCTStreamFill stops after these rows */

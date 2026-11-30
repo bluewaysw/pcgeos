@@ -5278,9 +5278,9 @@ static void GfxReadNumArray(Obj *arrObj, gdouble *out, short n, XRef *xref)
  *
  * RETURNS:       void
  *
- * STRATEGY:      Called through opBeginImageDispatch. After the image the data
- *                up to "EI" is skipped. The stream is on the heap: StreamFree
- *                may free it.
+ * STRATEGY:      Called through opBeginImageDispatch. Finish the image filters,
+ *                then find "EI" in the page content, outside the image data.
+ *                StreamFree releases the filters, but not the page stream.
  *
  * REVISION HISTORY:
  *      Date      Name      Description
@@ -5314,8 +5314,18 @@ static void opBeginImage(Gfx *gfx, Obj args[], int numArgs)
 
     GfxDoImage(gfx, str, gTrue);
 
-    /* Find the EI operator */
-    while ((c = StreamGetChar(str)) != EOF)
+    /* Finish the filters before reading the PDF operator after the image. */
+    if (str->kind != strSubStream)
+    {
+        while (StreamGetChar(str) != EOF)
+            ;
+    }
+
+    StreamFree(str);
+    gfree(str);
+
+    /* EI belongs to the page content, not to the decoded image pixels. */
+    while ((c = LexerGetChar(gfx->parser->lexer)) != EOF)
     {
         if (prev == 'E' && c == 'I')
             break;
@@ -5325,9 +5335,6 @@ static void opBeginImage(Gfx *gfx, Obj args[], int numArgs)
 
     if (c == EOF)
         EC_WARNING(-1);
-
-    StreamFree(str);
-    gfree(str);
 }
 
 /********************************************************************

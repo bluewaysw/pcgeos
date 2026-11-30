@@ -4451,7 +4451,9 @@ static word FlateStreamReadRaw(Stream *str, Guchar *out, word size)
         if (zs->avail_in == 0 && !fd->inEof)
         {
             zs->next_in = fd->inBuf;
-            zs->avail_in = StreamRead(str->str, fd->inBuf, flateInBufSize);
+            /* Inline images share the page stream: do not read past them. */
+            zs->avail_in = StreamRead(str->str, fd->inBuf,
+                str->str->kind == strSubStream ? 1 : flateInBufSize);
             if (zs->avail_in == 0)
             {
                 fd->inEof = gTrue;
