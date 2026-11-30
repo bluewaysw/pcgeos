@@ -558,6 +558,9 @@ typedef struct Stream
         struct PredictorData *pred;
     } u;
 
+    Guchar *unreadP; /* returned input bytes, last byte is read first */
+    word unreadCount;
+
 } Stream;
 
 typedef struct FStream

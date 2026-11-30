@@ -5290,6 +5290,7 @@ static void GfxReadNumArray(Obj *arrObj, gdouble *out, short n, XRef *xref)
 static void opBeginImage(Gfx *gfx, Obj args[], int numArgs)
 {
     Stream *str;
+    Guchar discard[256];
     short c, prev = 0;
 
     (void)args;
@@ -5314,10 +5315,10 @@ static void opBeginImage(Gfx *gfx, Obj args[], int numArgs)
 
     GfxDoImage(gfx, str, gTrue);
 
-    /* Finish the filters before reading the PDF operator after the image. */
+    /* Finish filters in blocks: a byte read can cross a code resource. */
     if (str->kind != strSubStream)
     {
-        while (StreamGetChar(str) != EOF)
+        while (StreamRead(str, discard, sizeof(discard)) != 0)
             ;
     }
 
