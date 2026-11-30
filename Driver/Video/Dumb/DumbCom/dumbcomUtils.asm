@@ -17,7 +17,7 @@ REVISION HISTORY:
 
 DESCRIPTION:
 	These are a set of utility routines used by the bitmap driver.
-	
+
 	$Id: dumbcomUtils.asm,v 1.1 97/04/18 11:42:27 newdeal Exp $
 
 -------------------------------------------------------------------------------@
@@ -67,7 +67,7 @@ SetDither	proc		far
 	.enter
 
 	; if we are clustered dither, then the traditional window offset
-	; doesn't mean didly.  Compute a new pattern offset based on the 
+	; doesn't mean didly.  Compute a new pattern offset based on the
 	; size of the clustered dither pattern.
 
 	mov	ax, es:[W_pattPos]		; get patt ref point
@@ -80,12 +80,12 @@ ifdef	MEM_MONO
 	mov	bx, MONO_DITHER_HEIGHT 		; bx = divisor
 	idiv	bx
 	mov	ah, dl				; dl = remainder
-	mov	al, es:[W_pattPos].low 
+	mov	al, es:[W_pattPos].low
 	pop	dx
 havePattPos:
 endif
 	; get the values of the color components we are building the
-	; matrix for.  
+	; matrix for.
 
 	mov	cl, ds:[si].CA_colorRGB.RGB_red
 	mov	ch, ds:[si].CA_colorRGB.RGB_green
@@ -94,7 +94,7 @@ endif
 ifdef 	MEM_MONO
 	tst	bl				; check for black
 	jnz	notBlack
-	jcxz	itsBlack			; do it quick.
+LONG	jcxz	itsBlack		; do it quick.
 notBlack:
 endif
 	; check to see if we really need to re-create it.  If the color
@@ -106,7 +106,7 @@ endif
 	jne	setNewDither
 	cmp	bl, cs:[ditherColor].RGB_blue
 	jne	setNewDither
-		
+
 	; also need to check the map mode, as GrMapColorToGrey uses this
 	; information
 
@@ -160,7 +160,7 @@ done:
 ifdef	MEM_MONO
 clustered:
 	call	SetDitherClustered
-	jmp	done	
+	jmp	done
 
 		; if the color is black, do the quick fill.
 itsBlack:
@@ -217,7 +217,7 @@ ShiftPattern	proc		near
 		; store new shift value
 
 		mov	[bp-2], ax			; [bp-2]=xshift,[bp-1]=y
- 
+
 		; first get bytes into registers (can fit all but one)
 
 		mov	ah, {byte} cs:[ditherMatrix+1]	; use all regs but cl
@@ -244,7 +244,7 @@ ShiftPattern	proc		near
 		ror	dl, cl
 
 		; now shuffle bytes in y
-SP_Xshifted:		
+SP_Xshifted:
 		mov	cl, [bp-1]			; get count in cl
 		tst	cl				; see if negative
 		js	SP_absY				;  yes, shuffle up
@@ -273,7 +273,7 @@ SP_done:
 		ret
 
 SP_absX:
-		neg	cl			
+		neg	cl
 		rol	byte ptr cs:[ditherMatrix], cl	; shift all 8 bytes
 		rol	ah, cl
 		rol	al, cl

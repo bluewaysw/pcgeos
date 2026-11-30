@@ -336,6 +336,49 @@ ReloadContents	proc	near
 		ret
 ReloadContents	endp
 
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		CheckEntryCategoryUsed
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	See whether the category of an access point ID still has
+		a name in any INI file.
+
+		Deleting an access point removes its category only from
+		the primary INI file; a factory category stays in the
+		lower file. A new access point must not reuse such an
+		ID, or it would inherit the old factory properties.
+
+CALLED BY:	AccessPointCreateEntry
+
+PASS:		ax	- access point ID
+RETURN:		carry set if [accessPointNNNN] name exists
+DESTROYED:	nothing
+
+REVISION HISTORY:
+	Name	Date		Description
+	----	----		-----------
+	Claude	11/29/26	Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+CheckEntryCategoryUsed	proc	near
+	uses	ax, bx, cx, dx, si, bp, ds
+	.enter
+	call	BuildEntryCategory		; ds:si = category
+	mov	cx, cs
+	mov	dx, offset standardName
+	clr	bp				; allocate a block
+	call	InitFileReadString		; bx = block
+	cmc
+	jnc	done				; missing: unused
+	call	MemFree
+	stc
+done:
+	.leave
+	ret
+CheckEntryCategoryUsed	endp
+
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 		AccessPointEnumCallback

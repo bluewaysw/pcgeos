@@ -31,9 +31,6 @@ export IFDocumentControlClass
 # Dieses Objekt ist gleichzeitig das Top-Level-Objekt im UI-tree
 appobj IFApp
 
-# make the program downward compatible as possible
-platform geos20
-
 # Token for the GeoManager
 tokenchars "IstF"
 tokenid    16480

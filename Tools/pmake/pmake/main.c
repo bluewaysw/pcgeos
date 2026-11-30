@@ -108,6 +108,7 @@ extern int errno;
 
 #if defined(_WIN32)
 #    include <windows.h>
+#    include <errno.h>
 #endif /* defined(_WIN32) */
 
 int    idfile;
@@ -146,7 +147,7 @@ Boolean	    	    	noExecute;  	/* -n flag */
 Boolean	    	    	keepgoing;  	/* -k flag */
 Boolean			queryFlag;  	/* -q flag */
 Boolean			touchFlag;  	/* -t flag */
-#if defined(unix) || defined(_LINUX)
+#if defined(unix) || defined(_WIN32) || defined(_LINUX)
 Boolean			usePipes;   	/* !-P flag */
 #endif /* defined(unix) */
 Boolean			backwards;  	/* -B flag */
@@ -187,6 +188,11 @@ static char 	    *help[] = {
 "-L<num>	Specify maximum local concurrency.",
 "-M		Be Make as closely as possible.",
 "-P		Don't use pipes to catch the output of jobs, use files.",
+#endif
+#ifdef _WIN32
+"-J<num>\tMaximum jobs in this pmake process (1 through 63; default 1).",
+"-L<num>\tMaximum local jobs (1 through 63; default 1).",
+"-P\t\tPrint each target's output together after it finishes.",
 #endif
 "-S	    	Turn off the -k flag (see below).",
 #ifndef POSIX
@@ -288,6 +294,25 @@ HeapDump()
  *	given
  *----------------------------------------------------------------------
  */
+#if defined(_WIN32)
+static int
+MainJobLimit(char *value)
+{
+    char *end;
+    long limit;
+
+    errno = 0;
+    limit = strtol(value, &end, 10);
+    if (*value < '0' || *value > '9' || *end != '\0' ||
+        errno == ERANGE || limit < 1 || limit > NT_MAX_JOBS) {
+        fprintf(stderr, "pmake: -J and -L require a decimal value from 1 to %d: %s\n",
+                NT_MAX_JOBS, value);
+        exit(2);
+    }
+    return (int)limit;
+}
+#endif
+
 static void
 MainParseArgs (int argc, char** argv)
 {
@@ -322,17 +347,27 @@ MainParseArgs (int argc, char** argv)
 		amMake = TRUE;
 		Var_Append(MAKEFLAGS, "-M", VAR_GLOBAL);
 		break;
-#if defined(unix) || defined(_LINUX)
+#if defined(unix) || defined(_LINUX) || defined(_WIN32)
 	    case 'J':
+#ifdef _WIN32
+                maxJobs = MainJobLimit(optarg);
+#else
 		maxJobs = atoi(optarg);
+#endif
 		Var_Append(MAKEFLAGS, "-J", VAR_GLOBAL);
 		Var_Append(MAKEFLAGS, optarg, VAR_GLOBAL);
 		break;
 	    case 'L':
+#ifdef _WIN32
+                maxLocal = MainJobLimit(optarg);
+#else
 		maxLocal = atoi(optarg);
+#endif
 		Var_Append(MAKEFLAGS, "-L", VAR_GLOBAL);
 		Var_Append(MAKEFLAGS, optarg, VAR_GLOBAL);
 		break;
+#endif
+#if defined(unix) || defined(_WIN32) || defined(_LINUX)
 	    case 'P':
 		usePipes = FALSE;
 		Var_Append(MAKEFLAGS, "-P", VAR_GLOBAL);
@@ -618,8 +653,8 @@ main (int argc, char** argv)
     queryFlag = FALSE;	      	/* This is not just a check-run */
     noBuiltins = FALSE;	      	/* Read the built-in rules */
     touchFlag = FALSE;	      	/* Actually update targets */
-#if defined(unix) || defined(_LINUX)
-    usePipes = TRUE;	      	/* Catch child output in pipes */
+#if defined(unix) || defined(_WIN32) || defined(_LINUX)
+    usePipes = TRUE;	      	/* Live output; use files with -P */
 #endif /* defined(unix) */
 #ifndef DONT_LOCK
     noLocking = FALSE;	      	/* Lock the current directory against other
@@ -974,6 +1009,29 @@ main (int argc, char** argv)
 	targs = Targ_FindList (create, TARG_CREATE);
     }
 
+#if defined(_WIN32)
+    /* An outer capture must also retain unfinished recursive output. */
+    if (!usePipes && !amMake) {
+        if (getenv("PMAKE_OUTPUT_CAPTURED") != NULL) {
+            usePipes = TRUE;
+        } else if (!SetEnvironmentVariable("PMAKE_OUTPUT_CAPTURED", "1")) {
+            Punt("Cannot mark grouped output (Windows error %lu)", GetLastError());
+        }
+    }
+#endif
+
+#if defined(_WIN32) || defined(_LINUX)
+    if (!queryFlag && !noExecute) {
+        /* Report the final limits, including inherited options. */
+        fprintf(stderr, "pmake: %s (-J %d -L %d%s)\n",
+                (!amMake && maxJobs > 1 &&
+                 (maxLocal == -1 || maxLocal > 1)) ?
+                    "parallel enabled" : "serial",
+                maxJobs, maxLocal == -1 ? maxJobs : maxLocal,
+                amMake ? "; -M" : "");
+    }
+#endif
+
 #if !defined(_MSDOS)
     if (!amMake) {
 	/*
@@ -1299,7 +1357,7 @@ DieHorribly(void)
 #if defined(unix)
     exit (2);			/* Not 1, so -q can distinguish error */
 #elif defined(_WIN32)
-    ExitProcess(2);
+    exit(2);
 #endif /* defined(unix) */
 }
 
