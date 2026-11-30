@@ -30,6 +30,7 @@
 
 #include <geos.h>
 #include <file.h>
+#include <fontID.h>
 #include "gtypes.h"
 
 /*
@@ -438,6 +439,8 @@ typedef struct GfxFont
      */
     short charRise;
     /* Widths are computed inline; charNames[256] is no longer needed. */
+    FontID localFontID; /* FID_INVALID unless family and physical style match */
+    word localFontStyle; /* verified TS_BOLD/TS_ITALIC bits */
 
 } GfxFont;
 
@@ -554,6 +557,9 @@ typedef struct Stream
         struct RC4Data *rc4;
         struct PredictorData *pred;
     } u;
+
+    Guchar *unreadP; /* returned input bytes, last byte is read first */
+    word unreadCount;
 
 } Stream;
 

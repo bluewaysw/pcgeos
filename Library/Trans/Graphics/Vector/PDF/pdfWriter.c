@@ -19,7 +19,7 @@ REVISION HISTORY:
     Codex/MeyerK    11/07/26    Add GeoWorks-style module header.
 
 DESCRIPTION:
-    Write PDF 1.1 objects and page streams without seeking.
+    Write PDF 1.5 objects and page streams without seeking.
     Buffer only small output chunks and retain object offsets.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%*/
@@ -29,6 +29,7 @@ DESCRIPTION:
  * each page then owns content, indirect length, page dictionary, in that order.
  */
 #include "pdfWriter.h"
+#include "pdfFont.h"
 #ifndef PDF_HOST_TEST
 #include <resource.h>
 #pragma Code ("PdfCode")
@@ -69,6 +70,13 @@ void PdfRaw(PdfDocument *p, const char *s)
     while (*s && !p->error) {
         byteOut(p, (unsigned char)*s++);
     }
+}
+
+void PdfWriteBytes(PdfDocument *p, const void *data, PdfWord size)
+{
+    const unsigned char *dataP = data;
+
+    while (size-- && !p->error) byteOut(p, *dataP++);
 }
 
 void PdfUnsigned(PdfDocument *p, PdfDWord v)
@@ -125,7 +133,7 @@ void PdfNumber(PdfDocument *p, PdfFixed v)
 }
 
 /* Xref offsets are recorded at object start, before any buffered bytes. */
-static void object(PdfDocument *p, PdfWord id)
+void PdfObject(PdfDocument *p, PdfWord id)
 {
     if (id >= PDF_MAX_OBJECTS) {
         p->error = PDF_LIMIT_ERROR;
@@ -137,7 +145,7 @@ static void object(PdfDocument *p, PdfWord id)
     PdfRaw(p, " 0 obj\n");
 }
 
-static void reference(PdfDocument *p, PdfWord id)
+void PdfReference(PdfDocument *p, PdfWord id)
 {
     PdfUnsigned(p, id);
     PdfRaw(p, " 0 R ");
@@ -208,13 +216,13 @@ void PdfBegin(PdfDocument *p)
         return;
     }
 
-    PdfRaw(p, "%PDF-1.1\n%\200\201\202\203\n");
-    object(p, 1);
+    PdfRaw(p, "%PDF-1.5\n%\200\201\202\203\n");
+    PdfObject(p, 1);
     PdfRaw(p, "<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
 
     /* Standard Type 1 font objects are shared by every page. */
     for (i = 0; i < PDF_FONT_COUNT; ++i) {
-        object(p, (PdfWord)(3 + i));
+        PdfObject(p, (PdfWord)(3 + i));
         PdfRaw(p, "<< /Type /Font /Subtype /Type1 /BaseFont /");
         if (i < 4) {
             PdfRaw(p, "Helvetica");
@@ -278,9 +286,9 @@ void PdfBeginPage(PdfDocument *p)
     }
 
     id = (PdfWord)(PDF_FIRST_PAGE_OBJECT + 3 * p->pages);
-    object(p, id);
+    PdfObject(p, id);
     PdfRaw(p, "<< /Length ");
-    reference(p, (PdfWord)(id + 1));
+    PdfReference(p, (PdfWord)(id + 1));
     PdfRaw(p, ">>\nstream\n");
     p->contentStart = p->position;
 
@@ -363,10 +371,10 @@ void PdfEndPage(PdfDocument *p)
     PdfRaw(p, "Q\n");
     size = p->position - p->contentStart;
     PdfRaw(p, "endstream\nendobj\n");
-    object(p, (PdfWord)(id + 1));
+    PdfObject(p, (PdfWord)(id + 1));
     PdfUnsigned(p, size);
     PdfRaw(p, "\nendobj\n");
-    object(p, (PdfWord)(id + 2));
+    PdfObject(p, (PdfWord)(id + 2));
     PdfRaw(p, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ");
     PdfUnsigned(p, p->width);
     PdfRaw(p, " ");
@@ -376,14 +384,16 @@ void PdfEndPage(PdfDocument *p)
         PdfRaw(p, "/F");
         PdfUnsigned(p, i);
         PdfRaw(p, " ");
-        reference(p, (PdfWord)(3 + i));
+        PdfReference(p, (PdfWord)(3 + i));
     }
 
+    PdfFontResources(p);
     PdfRaw(p, ">> >> /Contents ");
-    reference(p, id);
+    PdfReference(p, id);
     PdfRaw(p, ">>\nendobj\n");
     ++p->pages;
     p->inPage = 0;
+    PdfFontWritePending(p);
     PdfFlush(p); /* Bound latency and detect a failed stream at each page. */
 }
 
@@ -408,7 +418,8 @@ void PdfEndPage(PdfDocument *p)
 void PdfFinish(PdfDocument *p)
 {
     PdfWord i, total;
-    PdfDWord xref, divisor;
+    PdfDWord xref, divisor, offset;
+    PdfWord nextFree, j;
 
     if (p->error) {
         return;
@@ -418,24 +429,37 @@ void PdfFinish(PdfDocument *p)
         return;
     }
 
-    object(p, 2);
+    PdfObject(p, 2);
     PdfRaw(p, "<< /Type /Pages /Count ");
     PdfUnsigned(p, p->pages);
     PdfRaw(p, " /Kids [");
     for (i = 0; i < p->pages; ++i)
-        reference(p, (PdfWord)(PDF_FIRST_PAGE_OBJECT + 3 * i + 2));
+        PdfReference(p, (PdfWord)(PDF_FIRST_PAGE_OBJECT + 3 * i + 2));
     PdfRaw(p, "] >>\nendobj\n");
 
     /* Xref offsets refer to the serialized stream, not buffer positions. */
     xref = p->position;
     total = (PdfWord)(PDF_FIRST_PAGE_OBJECT + 3 * p->pages);
+    if (p->fontCount) total = PDF_FIRST_FONT_OBJECT + 4 * p->fontCount;
     PdfRaw(p, "xref\n0 ");
     PdfUnsigned(p, total);
-    PdfRaw(p, "\n0000000000 65535 f \n");
-    for (i = 1; i < total; ++i) {
+    PdfRaw(p, "\n");
+    for (i = 0; i < total; ++i) {
+        offset = p->offsets[i];
+        if (!offset) {
+            nextFree = 0;
+            for (j = i + 1; j < total; ++j) {
+                if (!p->offsets[j]) {
+                    nextFree = j;
+                    break;
+                }
+            }
+            offset = nextFree;
+        }
         for (divisor = 1000000000UL; divisor; divisor /= 10)
-            byteOut(p, (unsigned char)('0' + p->offsets[i] / divisor % 10));
-        PdfRaw(p, " 00000 n \n");
+            byteOut(p, (unsigned char)('0' + offset / divisor % 10));
+        PdfRaw(p, i == 0 ? " 65535 f \n" :
+               p->offsets[i] ? " 00000 n \n" : " 00000 f \n");
     }
 
     PdfRaw(p, "trailer\n<< /Size ");
@@ -459,16 +483,23 @@ void PdfColor(PdfDocument *p, PdfDWord rgb, int stroke)
     PdfRaw(p, stroke ? "RG\n" : "rg\n");
 }
 
-void PdfText(PdfDocument *p, PdfFixed x, PdfFixed y, PdfFixed size,
-             PdfWord font, const unsigned char *s, PdfWord count)
+void _pascal PdfTextFont(PdfDocument *p, PdfFixed size, PdfWord font)
 {
-    PdfWord i;
-    unsigned char c;
-    PdfRaw(p, "BT /F");
+    PdfRaw(p, "/F");
     PdfUnsigned(p, font);
     PdfRaw(p, " ");
     PdfNumber(p, size);
-    PdfRaw(p, "Tf 1 0 0 -1 ");
+    PdfRaw(p, "Tf\n");
+}
+
+/* Keep absolute glyph positions; no PDF font-width table is needed. */
+void PdfText(PdfDocument *p, PdfFixed x, PdfFixed y,
+             const unsigned char *s, PdfWord count)
+{
+    PdfWord i;
+    unsigned char c;
+
+    PdfRaw(p, "1 0 0 -1 ");
     PdfNumber(p, x);
     PdfNumber(p, y);
     PdfRaw(p, "Tm (");
@@ -486,5 +517,5 @@ void PdfText(PdfDocument *p, PdfFixed x, PdfFixed y, PdfFixed size,
         } else byteOut(p, c);
     }
 
-    PdfRaw(p, ") Tj ET\n");
+    PdfRaw(p, ") Tj\n");
 }

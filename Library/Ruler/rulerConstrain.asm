@@ -116,9 +116,12 @@ VisRulerClearConstrainTransform	method dynamic	VisRulerClass,
 	.enter
 
 	;
-	;	Destory our gstate, if any
+	; Clear the stored handle before destruction. Zero means that no
+	; transform GState exists, so later clear or set messages are safe.
 	;
-	mov	di, ds:[di].VRI_transformGState
+		clr	ax
+		xchg	ax, ds:[di].VRI_transformGState
+		mov	di, ax			;DI = GState handle to destroy
 	tst	di
 	jz	done
 

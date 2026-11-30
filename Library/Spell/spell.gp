@@ -11,6 +11,12 @@
 #
 # Parameters file for: spell.geo
 #
+# OpenSpell keeps the legacy Spell entry points for applications. Its C
+# routines live in separately linked resources. OpenReadCode is fixed for
+# reader callbacks, while lookup, suggestions, morphology and packed data
+# have their own movable code resources. Keep these names in step with the
+# compiler segment pragmas in Open/.
+#
 #	$Id: spell.gp,v 1.1 97/04/07 11:07:32 newdeal Exp $
 #
 ##############################################################################
@@ -148,6 +154,8 @@ endif
 # Class structures resource
 #
 resource SpellClassStructures	fixed read-only shared
+resource OpenMorphCode	code read-only shared
+resource OpenPackedCode	code read-only shared
 
 #
 # Special segment aliases for MetaWare library code. We want their contents

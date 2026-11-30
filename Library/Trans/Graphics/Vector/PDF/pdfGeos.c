@@ -48,10 +48,12 @@ DESCRIPTION:
 #include <font.h>
 #include <fontID.h>
 #include <char.h>
+#include <Ansi/string.h>
 #endif
 
 #include "pdfWriter.h"
 #include "pdfBitmap.h"
+#include "pdfFont.h"
 #pragma Code ("PdfCode")
 
 extern word _pascal PDFSTREAMWRITE(word token, void (*strategy)(void),
@@ -267,6 +269,7 @@ word _pascal _export PDFDESTROY(MemHandle h)
     EC_WARNING(0x504c); /* Report finalization before freeing the context. */
 #endif
     error = p->error;
+    PdfFontDestroy(p);
     if (p->deviceH) {
         GrDestroyState(p->deviceH);
     }
@@ -399,6 +402,55 @@ static void attributes(PdfDocument *p, GStateHandle gs, Boolean fill,
     }
 }
 
+/* Return the regular PDF face, or 0xffff if native outlines are required.
+ * FontMapping can assign a standard ID to another family. Check the
+ * registered name before substituting a mapped TrueType family. */
+static word _pascal Base14Font(FontID fontID)
+{
+    char name[FID_NAME_LEN];
+    const char *familyP;
+    word font;
+
+    switch (fontID) {
+    case FID_PS_HELVETICA:
+    case FID_DTC_URW_SANS:
+        return 0;
+    case FID_PS_TIMES_ROMAN:
+    case FID_DTC_URW_ROMAN:
+        return 4;
+    case FID_PS_COURIER:
+    case FID_DTC_URW_MONO:
+        return 8;
+    case FID_PS_SYMBOL:
+    case FID_DTC_URW_SYMBOLPS:
+        return PDF_FONT_SYMBOL;
+    case FID_PS_DINGBATS:
+    case FID_PS_ZAPF_DINGBATS:
+        return PDF_FONT_DINGBATS;
+    case FM_TRUETYPE | (FID_DTC_URW_SANS & 0x0fff):
+        familyP = "Nimbus Sans";
+        font = 0;
+        break;
+    case FM_TRUETYPE | (FID_DTC_URW_ROMAN & 0x0fff):
+        familyP = "Nimbus Roman";
+        font = 4;
+        break;
+    case FM_TRUETYPE | (FID_DTC_URW_MONO & 0x0fff):
+        familyP = "Nimbus Mono";
+        font = 8;
+        break;
+    case FM_TRUETYPE | (FID_DTC_URW_SYMBOLPS & 0x0fff):
+        familyP = "Standard Symbols PS";
+        font = PDF_FONT_SYMBOL;
+        break;
+    default:
+        return 0xffff;
+    }
+
+    if (!GrGetFontName(fontID, name) || strcmp(name, familyP)) return 0xffff;
+    return font;
+}
+
 /* GEOS mathematical characters absent from PDF MacRomanEncoding. The
  * Symbol byte values are the existing EPS greekMapTab mapping. */
 static word _pascal textCharacter(byte source, byte *encodedP, word font)
@@ -492,6 +544,7 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
 {
     WWFixedAsDWord size;
     word style, font, i, drawMask, fontID, glyphFont, patternSize, mode;
+    word textFont = 0xffff;
     Boolean nativeFont, nativeGlyphs;
     MemHandle patternH;
     word pattern;
@@ -519,13 +572,15 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
     nativeFont = visible && PDFFONTISOUTLINE(gs);
     fontID = GrGetFont(gs, &size);
     style = GrGetTextStyle(gs);
+    font = Base14Font(fontID);
     nativeGlyphs = nativeFont && ((style & TS_OUTLINE) ||
         GrGetFontWidth(gs) != FWI_MEDIUM || GrGetFontWeight(gs) != FW_NORMAL ||
-        (fontID != FID_PS_TIMES_ROMAN && fontID != FID_DTC_URW_ROMAN &&
-         fontID != FID_PS_HELVETICA && fontID != FID_DTC_URW_SANS &&
-         fontID != FID_PS_COURIER && fontID != FID_DTC_URW_MONO &&
-         fontID != FID_PS_SYMBOL && fontID != FID_DTC_URW_SYMBOLPS &&
-         fontID != FID_PS_DINGBATS && fontID != FID_PS_ZAPF_DINGBATS));
+        font == 0xffff);
+    if (nativeFont && !path && font == 0xffff && !(style & TS_OUTLINE) &&
+        GrGetFontWidth(gs) == FWI_MEDIUM && GrGetFontWeight(gs) == FW_NORMAL) {
+        font = PdfFontRegister(p, gs, fontID, style);
+        if (font != 0xffff) nativeGlyphs = FALSE;
+    }
     if (visible && (style & ~(TS_OUTLINE | TS_BOLD | TS_ITALIC | TS_UNDERLINE | TS_STRIKE_THRU |
                               TS_SUPERSCRIPT | TS_SUBSCRIPT))) {
         p->error = PDF_UNSUPPORTED;
@@ -554,26 +609,8 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
         size /= 2;
     }
 
-    font = (style & TS_BOLD ? 1 : 0) + (style & TS_ITALIC ? 2 : 0);
-    switch (fontID & 0x0e00) {
-    case FG_SERIF:
-        font += 4;
-        break;
-    case FG_MONO:
-        font += 8;
-        break;
-    case FG_SYMBOL:
-        if ((fontID & 0x0fff) == (FID_PS_SYMBOL & 0x0fff)) {
-            font = PDF_FONT_SYMBOL;
-        } else if ((fontID & 0x0fff) == 0x0801 || (fontID & 0x0fff) == 0x0802)
-            font = PDF_FONT_DINGBATS;
-        else if (visible && !path && !nativeGlyphs) {
-            p->error = PDF_UNSUPPORTED;
-            return 0;
-        }
-
-        break;
-    }
+    if (font < PDF_FONT_SYMBOL)
+        font += (style & TS_BOLD ? 1 : 0) + (style & TS_ITALIC ? 2 : 0);
 
     if (visible && !path) {
         PdfColor(p, GrGetTextColor(gs), 0);
@@ -655,7 +692,10 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
         if (!addFixed(p, advance, kern, &advance) ||
             !addFixed(p, x, advance, &origin)) break;
         if (visible && drawGlyph) {
-            glyphFont = textCharacter(glyph, &encoded, font);
+            if (font >= PDF_FONT_COUNT && font != 0xffff) {
+                encoded = glyph == C_NONBRKHYPHEN ? '-' : glyph;
+                glyphFont = PdfFontCharacter(p, font, encoded) ? font : 0xffff;
+            } else glyphFont = textCharacter(glyph, &encoded, font);
             if (glyphFont == 0xffff && !path && !nativeFont) {
                 p->error = PDF_UNSUPPORTED;
                 break;
@@ -675,9 +715,20 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
             if (!addFixed(p, width, -offset, &offset) ||
                 !addFixed(p, origin, offset, &origin)) break;
             if (path || nativeGlyphs || (nativeFont && glyphFont == 0xffff)) {
+                /* Paths must be outside an open text object. */
+                if (textFont != 0xffff) {
+                    PdfRaw(p, "ET\n");
+                    textFont = 0xffff;
+                }
                 glyphPath(p, gs, glyph == C_NONBRKHYPHEN ? '-' : glyph, origin, glyphY);
             } else {
-                PdfText(p, origin, glyphY, (PdfFixed)size, glyphFont, &encoded, 1);
+                /* One text object per run; Symbol fallback can change font. */
+                if (textFont == 0xffff) PdfRaw(p, "BT\n");
+                if (textFont != glyphFont) {
+                    PdfTextFont(p, (PdfFixed)size, glyphFont);
+                    textFont = glyphFont;
+                }
+                PdfText(p, origin, glyphY, &encoded, 1);
             }
         }
 
@@ -686,6 +737,8 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
         }
         previous = width;
     }
+
+    if (textFont != 0xffff) PdfRaw(p, "ET\n");
 
     if (visible && !p->error && advance > 0 &&
         (style & (TS_UNDERLINE | TS_STRIKE_THRU))) {

@@ -120,6 +120,10 @@ DESCRIPTION:
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
 
+; The Standard GPC dialog uses the unknown-word notification to populate its
+; replacement field immediately. The embedded list receives the active client
+; and original spelling together. Both are available during synchronous
+; dispatch, before requests for the popup's row labels need to read dialog text.
 SpellClassStructures	segment	resource
 	SpellControlClass	
 SpellClassStructures	ends
@@ -2348,6 +2352,10 @@ REVISION HISTORY:
 	atw	2/ 6/91		Initial version
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+; For an embedded suggestion list, pass the active ICBuff and the spelling
+; already on this caller's stack to MSG_SUGGEST_LIST_FIRST_ALTERNATE. AX is
+; the alternative count. On zero, use the original spelling for manual entry.
+; The separate suggestions dialog keeps its own generation and selection path.
 SpellControlUnknownWordFound	method	dynamic SpellControlClass,
 					MSG_SC_UNKNOWN_WORD_FOUND
 
@@ -2439,8 +2447,63 @@ endif
 
 	call	DisableReplaceTriggers
 
+ifdef GPC_SPELL
+	; Fill the replacement field once. On an empty list or in a control
+	; without suggestions, retain the typed word for manual correction.
+	push	bx, si, bp
+	call	GetFeaturesAndChildBlock
+	test	ax, mask SF_SUGGESTIONS
+	jz	useTypedWord
+	test	ax, mask SF_SIMPLE_MODAL_BOX
+	jnz	simpleSuggestions
+	push	bx
+	call	SpellGetICBuff
+	mov	cx, bx
+	pop	bx
+	mov	dx, ss
+	mov	si, offset SpellSuggestList
+	mov	ax, MSG_SUGGEST_LIST_FIRST_ALTERNATE
+	call	ObjMessageCallFixupDS
+	pop	bx, si, bp
+	tst	ax
+	jnz	haveReplaceText
+	jmp	setTypedWord
+simpleSuggestions:
+	mov	si, offset SpellSeparateSuggestList
+	push	bx, si
+	mov	ax, MSG_SUGGEST_LIST_GENERATE_SUGGESTIONS
+	call	ObjMessageCallFixupDS
+	pop	bx, si
+	push	bx, si
+	mov	ax, MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION
+	clr	cx, dx
+	call	ObjMessageCallFixupDS
+	pop	bx, si
+	; Each new word needs its own first-edit notification to enable Replace.
+	; The automatic selection is a user modification of the replacement.
+	push	bx, si
+	mov	si, offset SpellReplaceText
+	mov	ax, MSG_VIS_TEXT_SET_NOT_USER_MODIFIED
+	call	ObjMessageCallFixupDS
+	pop	bx, si
+	mov	ax, MSG_SUGGEST_LIST_SELECT_ENTRY
+	call	ObjMessageCallFixupDS
+	pop	bx, si, bp
+	push	bx
+	call	SpellGetICBuff
+	call	ICGetNumAlts
+	pop	bx
+	tst	ax
+	jnz	haveReplaceText
+	jmp	setTypedWord
+useTypedWord:
+	pop	bx, si, bp
+setTypedWord:
+endif
+
 	push	si
 	mov	ax, MSG_VIS_TEXT_REPLACE_ALL_PTR
+
 	mov	dx, ss			;DX:BP <- replacement text
 	clr	cx
 	mov	si, offset SpellReplaceText
@@ -2451,6 +2514,10 @@ endif
 	mov	ax, MSG_META_GRAB_FOCUS_EXCL
 	call	ObjMessageFixupDS
 	pop	si
+
+ifdef GPC_SPELL
+haveReplaceText:
+endif
 
 	mov	dx, offset AutoSuggestKey	;
 	call	CheckIfFlagActive		;Returns AX nonzero if

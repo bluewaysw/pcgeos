@@ -448,6 +448,14 @@ static void DCTStreamEnd(DCTData *d)
     if (!dec)
         return;
 
+    /* Keep unread JPEG trailer bytes and PDF commands for the parser. */
+    if (dec->in->kind == strSubStream && !dec->inputEnded)
+    {
+        StreamUnread(dec->in->str, dec->src.next_input_byte,
+            (word)dec->src.bytes_in_buffer);
+        dec->src.bytes_in_buffer = 0;
+    }
+
     if (dec->created)
     {
         /* safe after error_exit too: libjpeg checks cinfo->mem */
