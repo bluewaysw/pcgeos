@@ -1488,7 +1488,7 @@ impdoc	: 	Installed/Library/Breadbox/ImpDoc
 Installed/Library/Breadbox/ImpDoc:		ui ansic MAKELIB
 
 pdfvu	: 	Installed/Appl/PDFViewer
-Installed/Appl/PDFViewer:			ui ansic spool borlandc watcomc \
+Installed/Appl/PDFViewer:			ui ansic spool borlandc watcomc ijgjpeg \
 						MAKEAPPL
 
 #wavplay	: Installed/Appl/WavPlay
