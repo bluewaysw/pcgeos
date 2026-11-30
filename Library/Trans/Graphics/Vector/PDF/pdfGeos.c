@@ -544,6 +544,7 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
 {
     WWFixedAsDWord size;
     word style, font, i, drawMask, fontID, glyphFont, patternSize, mode;
+    word textFont = 0xffff;
     Boolean nativeFont, nativeGlyphs;
     MemHandle patternH;
     word pattern;
@@ -714,9 +715,20 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
             if (!addFixed(p, width, -offset, &offset) ||
                 !addFixed(p, origin, offset, &origin)) break;
             if (path || nativeGlyphs || (nativeFont && glyphFont == 0xffff)) {
+                /* Paths must be outside an open text object. */
+                if (textFont != 0xffff) {
+                    PdfRaw(p, "ET\n");
+                    textFont = 0xffff;
+                }
                 glyphPath(p, gs, glyph == C_NONBRKHYPHEN ? '-' : glyph, origin, glyphY);
             } else {
-                PdfText(p, origin, glyphY, (PdfFixed)size, glyphFont, &encoded, 1);
+                /* One text object per run; Symbol fallback can change font. */
+                if (textFont == 0xffff) PdfRaw(p, "BT\n");
+                if (textFont != glyphFont) {
+                    PdfTextFont(p, (PdfFixed)size, glyphFont);
+                    textFont = glyphFont;
+                }
+                PdfText(p, origin, glyphY, &encoded, 1);
             }
         }
 
@@ -725,6 +737,8 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
         }
         previous = width;
     }
+
+    if (textFont != 0xffff) PdfRaw(p, "ET\n");
 
     if (visible && !p->error && advance > 0 &&
         (style & (TS_UNDERLINE | TS_STRIKE_THRU))) {

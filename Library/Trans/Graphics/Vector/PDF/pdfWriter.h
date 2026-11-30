@@ -102,6 +102,8 @@ void PdfArc(PdfDocument *pdf, int x1, int y1, int x2, int y2,
 void PdfThreePointArc(PdfDocument *pdf, const PdfFixed *pointsP, PdfWord close, int fill);
 void PdfBrushSegment(PdfDocument *pdf, PdfFixed x1, PdfFixed y1,
                       PdfFixed x2, PdfFixed y2, PdfWord width, PdfWord height);
-void PdfText(PdfDocument *pdf, PdfFixed x, PdfFixed y, PdfFixed size,
-             PdfWord font, const unsigned char *text, PdfWord count);
+/* The caller opens BT, selects a font, writes positioned text, then closes ET. */
+void _pascal PdfTextFont(PdfDocument *pdf, PdfFixed size, PdfWord font);
+void PdfText(PdfDocument *pdf, PdfFixed x, PdfFixed y,
+             const unsigned char *text, PdfWord count);
 #endif

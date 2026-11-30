@@ -483,16 +483,23 @@ void PdfColor(PdfDocument *p, PdfDWord rgb, int stroke)
     PdfRaw(p, stroke ? "RG\n" : "rg\n");
 }
 
-void PdfText(PdfDocument *p, PdfFixed x, PdfFixed y, PdfFixed size,
-             PdfWord font, const unsigned char *s, PdfWord count)
+void _pascal PdfTextFont(PdfDocument *p, PdfFixed size, PdfWord font)
 {
-    PdfWord i;
-    unsigned char c;
-    PdfRaw(p, "BT /F");
+    PdfRaw(p, "/F");
     PdfUnsigned(p, font);
     PdfRaw(p, " ");
     PdfNumber(p, size);
-    PdfRaw(p, "Tf 1 0 0 -1 ");
+    PdfRaw(p, "Tf\n");
+}
+
+/* Keep absolute glyph positions; no PDF font-width table is needed. */
+void PdfText(PdfDocument *p, PdfFixed x, PdfFixed y,
+             const unsigned char *s, PdfWord count)
+{
+    PdfWord i;
+    unsigned char c;
+
+    PdfRaw(p, "1 0 0 -1 ");
     PdfNumber(p, x);
     PdfNumber(p, y);
     PdfRaw(p, "Tm (");
@@ -510,5 +517,5 @@ void PdfText(PdfDocument *p, PdfFixed x, PdfFixed y, PdfFixed size,
         } else byteOut(p, c);
     }
 
-    PdfRaw(p, ") Tj ET\n");
+    PdfRaw(p, ") Tj\n");
 }

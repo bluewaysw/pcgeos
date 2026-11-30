@@ -4353,7 +4353,8 @@ static void setTextTransform(Gfx *gfx)
         widthFactor = GrMulWWFixed(widthFactor,
             GfxStateGetHorizScaling(gfx->state));
 
-        GrSetFontWidth(gstring, IntegerOf(widthFactor * 100));
+        if (GrGetFontWidth(gstring) != IntegerOf(widthFactor * 100))
+            GrSetFontWidth(gstring, IntegerOf(widthFactor * 100));
     }
 
     GrSaveTransform(gstring);
@@ -4696,6 +4697,7 @@ static void GfxUpdateFont(Gfx *gfx)
     GfxFont *font = gfx->state->font;
     FontID fontID;
     TextStyle style = 0;
+    WWFixedAsDWord pointSize, currentSize;
 
     if (font->localFontID != FID_INVALID)
     {
@@ -4731,13 +4733,15 @@ static void GfxUpdateFont(Gfx *gfx)
         style |= TS_BOLD;
     }
 
-    GrSetFont(state->gstring,
-        fontID,
-        GdoubleToWWFixed(FONT_SCALING_FACTOR *GfxStateGetFontSize(state)));
+    /* Read the GState so q/Q restoration needs no separate font cache. */
+    pointSize = GdoubleToWWFixed(
+        FONT_SCALING_FACTOR * GfxStateGetFontSize(state));
+    if (GrGetFont(state->gstring, &currentSize) != fontID ||
+        currentSize != pointSize)
+        GrSetFont(state->gstring, fontID, pointSize);
 
-    GrSetTextStyle(state->gstring,
-        style,
-        ~style);
+    if (GrGetTextStyle(state->gstring) != style)
+        GrSetTextStyle(state->gstring, style, ~style);
 }
 
 #ifdef __BORLANDC__

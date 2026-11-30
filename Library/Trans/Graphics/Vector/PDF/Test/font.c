@@ -125,13 +125,15 @@ int main(int argc, char **argv)
         font = PdfFontRegister(&pdf, 0, 0x5221, 0);
         assert(font == PDF_FONT_COUNT && pdf.fontCount == 1);
         assert(PdfFontRegister(&pdf, 0, 0x5221, 0) == font);
+        PdfRaw(&pdf, "BT\n");
+        PdfTextFont(&pdf, 14L * 65536L, font);
         for (i = 32; i < 256; ++i) {
             ch = (byte)i;
             if (PdfFontCharacter(&pdf, font, ch))
                 PdfText(&pdf, (30L + ((i - 32) % 16) * 32L) * 65536L,
-                    (40L + ((i - 32) / 16) * 25L) * 65536L,
-                    14L * 65536L, font, &ch, 1);
+                    (40L + ((i - 32) / 16) * 25L) * 65536L, &ch, 1);
         }
+        PdfRaw(&pdf, "ET\n");
         PdfEndPage(&pdf);
         assert(!pdf.error);
         for (i = 1; i < 64; ++i) assert(!files[i]);
