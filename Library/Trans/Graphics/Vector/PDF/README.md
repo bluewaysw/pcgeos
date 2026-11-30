@@ -30,6 +30,9 @@ context handle; job state is not shared through globals.
 - [pdfGeos.c](pdfGeos.c) owns GString playback, native state, transforms,
   clipping and text. Known standard faces use PDF fonts; other outline fonts
   and unmapped characters use native glyph paths. Paths are not searchable text.
+  Mapped TrueType Nimbus Roman, Sans and Mono families also use standard PDF
+  faces. Standard Symbols PS uses PDF Symbol. Each mapped ID must have the
+  expected registered family name; a configured ID alone is not sufficient.
 - [pdfRaster.c](pdfRaster.c) uses native 300 dpi tiles for drawing masks,
   system hatches, bitmap fonts and outline text. These tiles also have no
   searchable text.
@@ -92,3 +95,31 @@ Use the matching kernel, spooler, TrueType and memory video driver changes.
 The PDF path depends on corrected C getters and path/region handling,
 TrueType outline width/weight and script-height handling, empty-span guards,
 and spooler output-format and EndJob error handling.
+
+## Base-14 font checks
+
+Run the host selector test with `python3 Test/base14.py` from this directory.
+It uses the installed Open Watcom compiler, the actual selector and character
+converter, and the repository font IDs. It checks every 16-bit FontID against
+valid, incorrect, similar and missing registered family names. Temporary test
+files are removed after the run. The test does not run GEOS or measure native
+glyph positions.
+
+Keep GEOS stopped during development. Before accepting the Base-14 change,
+the user must print the same multipage GEOS document with the old and new
+backend and supply both PDFs. Include Nimbus Roman, Sans and Mono in regular,
+bold, italic and bold-italic, German umlauts and sharp s, mathematical symbols,
+kerning, space padding, scripts and decorations. Also include another TrueType
+family, nonstandard width and weight, rotated text and clipped text.
+
+Check that ordinary Nimbus text is searchable, that all physical styles and
+glyph positions are correct, and that outline fallback still works. Record
+the effective IDs, family names, styles, width, weight and path status for a
+small sample if a runtime trace is available. The expected mapped IDs are
+0x5000 (Roman), 0x5200 (Sans), 0x5a00 (Mono) and 0x5800 (Symbols). Verify that
+an unrelated family assigned one of these IDs still uses native outlines.
+
+Use `pdffonts`, `pdftotext` and `pdftoppm` on both PDFs. Use `qpdf --check`
+when available. Compare file sizes only for the same document and print
+settings. The Base-14 change must pass this manual runtime gate before work
+on font embedding starts. Host tests and EC/NC builds do not pass this gate.

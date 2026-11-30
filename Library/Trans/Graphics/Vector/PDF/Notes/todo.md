@@ -9,8 +9,10 @@
 ## Text
 
 - Add DBCS text decoding and PDF character mappings.
-- Add font embedding/subsetting and text mappings for searchable output
-  from native glyph fallback.
+- Add full TrueType font embedding with permission checks and Unicode maps.
+  Mapped standard Nimbus families already use Base-14 text, with registered
+  family-name checks. Other outline fonts still use native glyph paths.
+- Add font subsetting and searchable text mappings for native glyph fallback.
 - Support bitmap-only fonts in painted or clipped text paths.
 - Support raw C_GRAPHIC bytes in saved text fields with the required
   graphic callback/data.
