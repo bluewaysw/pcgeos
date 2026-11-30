@@ -1061,24 +1061,32 @@ static void AdjustTransMatrix( TransformMatrix* transMatrix, FontMatrix* windowM
 
 static Boolean IsRegionNeeded( TransformMatrix* transMatrix, FontBuf* fontBuf )
 {
-        sword param1;
-        sword param2;
+        sdword param1;
+        sdword param2;
+        WWFixedAsDWord height;
 
 
-        param1 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.xx, WORD_TO_WWFIXEDASDWORD( fontBuf->FB_pixHeight ) ) );
-        param2 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.yx, WORD_TO_WWFIXEDASDWORD( fontBuf->FB_pixHeight ) ) );
+        /* FB_pixHeight is already transformed and can be zero at 90 degrees.
+         * Apply the glyph matrix once to the original font height. */
+        height = WBFIXED_TO_WWFIXEDASDWORD( fontBuf->FB_height );
+        param1 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.xx, height ) );
+        param2 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.yx, height ) );
         if( ( ABS( param1 ) + ABS( param2 ) ) > MAX_BITMAP_SIZE )
                 return TRUE;
 
-        param1 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.xy, WORD_TO_WWFIXEDASDWORD( fontBuf->FB_pixHeight ) ) );
-        param2 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.yy, WORD_TO_WWFIXEDASDWORD( fontBuf->FB_pixHeight ) ) );
+        param1 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.xy, height ) );
+        param2 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.yy, height ) );
         if( ( ABS( param1 ) + ABS( param2 ) ) > MAX_BITMAP_SIZE )
                 return TRUE;
 
-        if( transMatrix->TM_heightX + transMatrix->TM_scriptX > MAX_BITMAP_SIZE )
+        /* Bitmap offsets are signed bytes. Check both directions and use
+         * 32-bit values so that -32768 and the sum cannot overflow. */
+        if( ABS( (sdword)transMatrix->TM_heightX ) +
+            ABS( (sdword)transMatrix->TM_scriptX ) > MAX_BITMAP_SIZE )
                 return TRUE;
 
-        if( transMatrix->TM_heightY + transMatrix->TM_scriptY > MAX_BITMAP_SIZE )
+        if( ABS( (sdword)transMatrix->TM_heightY ) +
+            ABS( (sdword)transMatrix->TM_scriptY ) > MAX_BITMAP_SIZE )
                 return TRUE;
 
         return FALSE;

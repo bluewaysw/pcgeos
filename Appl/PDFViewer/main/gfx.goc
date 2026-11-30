@@ -432,6 +432,12 @@ static void _near GfxObjFree(Obj *obj)
 }
 
 /* Load a dictionary into an already initialized resource level. */
+/*
+ * Helpers use a separate movable resource. Operator dispatch and all
+ * _near handlers stay in GFXCore. Use ObjFree here; GfxObjFree is near.
+ */
+#pragma code_seg("GFXSupport")
+
 static void GfxResourcesLoad(GfxResources *res, Dict *resDict, XRef *xref)
 {
     Obj fontObj;
@@ -443,7 +449,7 @@ static void GfxResourcesLoad(GfxResources *res, Dict *resDict, XRef *xref)
         if (res->fonts)
             GfxFontDictInit(res->fonts, getDict(&fontObj), xref);
     }
-    GfxObjFree(&fontObj);
+    ObjFree(&fontObj);
 
     DictLookup(resDict, "XObject", &res->xObjDict, xref);
     DictLookup(resDict, "ColorSpace", &res->colorSpaceDict, xref);
@@ -604,11 +610,11 @@ static void GfxResourcesFree(GfxResources *this)
         GfxFontDictFree(this->fonts);
         gfree(this->fonts);
     }
-    GfxObjFree(&this->xObjDict);
-    GfxObjFree(&this->colorSpaceDict);
-    GfxObjFree(&this->extGStateDict);
-    GfxObjFree(&this->patternDict);
-    GfxObjFree(&this->shadingDict);
+    ObjFree(&this->xObjDict);
+    ObjFree(&this->colorSpaceDict);
+    ObjFree(&this->extGStateDict);
+    ObjFree(&this->patternDict);
+    ObjFree(&this->shadingDict);
 }
 
 /********************************************************************
@@ -651,11 +657,11 @@ GBool GfxDisplay(Gfx *this, Obj *obj)
             if (!isStream(&obj2))
             {
                 EC_WARNING(-1);
-                GfxObjFree(&obj2);
+                ObjFree(&obj2);
                 return gFalse;
             }
 
-            GfxObjFree(&obj2);
+            ObjFree(&obj2);
         }
     }
     else if (!isStream(obj))
@@ -693,6 +699,8 @@ GBool GfxDisplay(Gfx *this, Obj *obj)
 
     return goRetval;
 }
+
+#pragma code_seg("GFXCore")
 
 /********************************************************************
  *                      GfxGo
@@ -1000,6 +1008,8 @@ static GfxFont *GfxLookupFont(Gfx *this, char *name)
  *      ----      ----      -----------
  *      08/22/26  JK        Initial Revision
  *******************************************************************/
+#pragma code_seg("GFXSupport")
+
 static GBool GfxLookupXObject(Gfx *this, char *name, Obj *obj)
 {
     GfxResources *resPtr;
@@ -1013,7 +1023,7 @@ static GBool GfxLookupXObject(Gfx *this, char *name, Obj *obj)
             {
                 return gTrue;
             }
-            GfxObjFree(obj);
+            ObjFree(obj);
         }
     }
     EC_WARNING(-1);
@@ -1053,7 +1063,7 @@ static void GfxLookupColorSpace(Gfx *this, char *name, Obj *obj)
             {
                 return;
             }
-            GfxObjFree(obj);
+            ObjFree(obj);
         }
     }
     initNull(obj);
@@ -1091,7 +1101,7 @@ static void GfxLookupExtGState(Gfx *this, char *name, Obj *obj)
             {
                 return;
             }
-            GfxObjFree(obj);
+            ObjFree(obj);
         }
     }
     initNull(obj);
@@ -1132,7 +1142,7 @@ static void GfxLookupResource(Gfx *this, word which, char *name, Obj *obj)
             {
                 return;
             }
-            GfxObjFree(obj);
+            ObjFree(obj);
         }
     }
     initNull(obj);
@@ -1346,6 +1356,8 @@ static WWFixedAsDWord GfxApproxLength(sdword dx, sdword dy)
         ((dx > dy ? dx : dy) >> 1));
 }
 
+#pragma code_seg("GFXCore")
+
 /********************************************************************
  *                      opSave
  ********************************************************************
@@ -1397,6 +1409,8 @@ static void _near opSave(Gfx *gfx, Obj args[], int numArgs)
  *      ----      ----      -----------
  *      08/22/26  JK        Initial Revision
  *******************************************************************/
+#pragma code_seg("GFXSupport")
+
 static void GfxDisplayNested(Gfx *gfx, Obj *obj)
 {
     word outerDepth = gfx->saveDepth;
@@ -1414,6 +1428,8 @@ static void GfxDisplayNested(Gfx *gfx, Obj *obj)
     gfx->saveDepth = outerDepth;
     gfx->skippedSaves = outerSkipped;
 }
+
+#pragma code_seg("GFXCore")
 
 /********************************************************************
  *                      opRestore
@@ -1878,6 +1894,8 @@ static void _near GfxExtGStateLineParams(Gfx *gfx, Dict *gs)
  *      ----      ----      -----------
  *      08/22/26  JK        Initial Revision
  *******************************************************************/
+#pragma code_seg("GFXSupport")
+
 static word GfxAlphaMask(gdouble alpha)
 {
     /* 64 dither steps from transparent to opaque */
@@ -1928,6 +1946,8 @@ static void GfxSetStrokeRGB(Gfx *gfx, sword r, sword g, sword b)
 {
     GrSetLineColor(gfx->state->gstring, CF_RGB, r, g, b);
 }
+
+#pragma code_seg("GFXCore")
 
 /********************************************************************
  *                      opSetFillGray
@@ -2150,6 +2170,8 @@ static void _near opSetStrokeRGBColor(Gfx *gfx, Obj args[], int numArgs)
  *      ----      ----      -----------
  *      08/22/26  JK        Initial Revision
  *******************************************************************/
+#pragma code_seg("GFXSupport")
+
 static void
 GfxApplyColorArray(Gfx *gfx, GfxColorSpace *cs, short x[4], GBool stroke)
 {
@@ -2213,6 +2235,8 @@ GfxApplyColorN(Gfx *gfx, GfxColorSpace *cs, Obj args[], int numArgs, GBool strok
 
     GfxApplyColorArray(gfx, cs, x, stroke);
 }
+
+#pragma code_seg("GFXCore")
 
 /********************************************************************
  *                      opSetFillColorSpace
@@ -2462,6 +2486,8 @@ static void _near opSetStrokeColor(Gfx *gfx, Obj args[], int numArgs)
  *      ----      ----      -----------
  *      08/22/26  JK        Initial Revision
  *******************************************************************/
+#pragma code_seg("GFXSupport")
+
 static GBool GfxIsPatternSpace(Gfx *gfx, Obj *obj, GfxColorSpace *base)
 {
     Obj first;
@@ -2525,9 +2551,11 @@ static GBool GfxPatternMidColor(Gfx *gfx, char *name, GfxColor *col)
         ok = GfxShadingMidColor(gfx, &shObj, col);
         ObjFree(&shObj);
     }
-    GfxObjFree(&patObj);
+    ObjFree(&patObj);
     return ok;
 }
+
+#pragma code_seg("GFXCore")
 
 /********************************************************************
  *                      opSetFillColorN
@@ -2832,9 +2860,9 @@ static void _near opCurveTo2(Gfx *gfx, Obj args[], int numArgs)
  *
  * RETURNS:       void
  *
- * STRATEGY:      GrDrawRect includes the far edge: it is moved back by one
- *                unit. The path buffer gets the exact closed outline for
- *                strokes.
+ * STRATEGY:      Keep the exact corners for the GEOS path and stroke buffer.
+ *                GEOS transforms path corners before it fills the region.
+ *                A one-unit edge can cover many pixels after scaling.
  *
  * REVISION HISTORY:
  *      Date      Name      Description
@@ -2874,24 +2902,6 @@ static void _near opRectangle(Gfx *gfx, Obj args[], int numArgs)
     GfxPathAdd(gfx, GFX_SEG_LINE, x2, y2);
     GfxPathAdd(gfx, GFX_SEG_LINE, x, y2);
     GfxPathAdd(gfx, GFX_SEG_CLOSE, x, y);
-
-    if (w0 > 0)
-    {
-        --x2;
-    }
-    else if (w0 < 0)
-    {
-        ++x2;
-    }
-
-    if (h0 > 0)
-    {
-        --y2;
-    }
-    else if (h0 < 0)
-    {
-        ++y2;
-    }
 
     GrDrawRect(gstring, x, y, x2, y2);
 
@@ -3026,6 +3036,8 @@ static void _near opCloseStroke(Gfx *gfx, Obj args[], int numArgs)
  *      ----      ----      -----------
  *      08/22/26  JK        Initial Revision
  *******************************************************************/
+#pragma code_seg("GFXSupport")
+
 static GBool
 GfxFillWithMinThickness(Gfx *gfx, RegionFillRule rule)
 {
@@ -3093,6 +3105,8 @@ static void GfxFillPath(Gfx *gfx, RegionFillRule rule)
     /* Patterns are not painted: the color comes from scn */
     GrFillPath(gfx->state->gstring, rule);
 }
+
+#pragma code_seg("GFXCore")
 
 /*
  * Shading replacement colors in their own segment (GFXCore size).
@@ -3548,6 +3562,8 @@ static void _near opCloseEOFillStroke(Gfx *gfx, Obj args[], int numArgs)
  *      ----      ----      -----------
  *      08/22/26  JK        Initial Revision
  *******************************************************************/
+#pragma code_seg("GFXSupport")
+
 static void
 GfxUpdatePathBounds(GfxState *state, gdouble x, gdouble y)
 {
@@ -3661,6 +3677,8 @@ static GBool doEndPath(GfxState *state)
     state->pathType = PATH_NONE;
     return gFalse;
 }
+
+#pragma code_seg("GFXCore")
 
 /********************************************************************
  *                      opClip
