@@ -53,6 +53,7 @@ DESCRIPTION:
 
 #include "pdfWriter.h"
 #include "pdfBitmap.h"
+#include "pdfFont.h"
 #pragma Code ("PdfCode")
 
 extern word _pascal PDFSTREAMWRITE(word token, void (*strategy)(void),
@@ -268,6 +269,7 @@ word _pascal _export PDFDESTROY(MemHandle h)
     EC_WARNING(0x504c); /* Report finalization before freeing the context. */
 #endif
     error = p->error;
+    PdfFontDestroy(p);
     if (p->deviceH) {
         GrDestroyState(p->deviceH);
     }
@@ -573,6 +575,11 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
     nativeGlyphs = nativeFont && ((style & TS_OUTLINE) ||
         GrGetFontWidth(gs) != FWI_MEDIUM || GrGetFontWeight(gs) != FW_NORMAL ||
         font == 0xffff);
+    if (nativeFont && !path && font == 0xffff && !(style & TS_OUTLINE) &&
+        GrGetFontWidth(gs) == FWI_MEDIUM && GrGetFontWeight(gs) == FW_NORMAL) {
+        font = PdfFontRegister(p, gs, fontID, style);
+        if (font != 0xffff) nativeGlyphs = FALSE;
+    }
     if (visible && (style & ~(TS_OUTLINE | TS_BOLD | TS_ITALIC | TS_UNDERLINE | TS_STRIKE_THRU |
                               TS_SUPERSCRIPT | TS_SUBSCRIPT))) {
         p->error = PDF_UNSUPPORTED;
@@ -684,7 +691,10 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
         if (!addFixed(p, advance, kern, &advance) ||
             !addFixed(p, x, advance, &origin)) break;
         if (visible && drawGlyph) {
-            glyphFont = textCharacter(glyph, &encoded, font);
+            if (font >= PDF_FONT_COUNT && font != 0xffff) {
+                encoded = glyph == C_NONBRKHYPHEN ? '-' : glyph;
+                glyphFont = PdfFontCharacter(p, font, encoded) ? font : 0xffff;
+            } else glyphFont = textCharacter(glyph, &encoded, font);
             if (glyphFont == 0xffff && !path && !nativeFont) {
                 p->error = PDF_UNSUPPORTED;
                 break;

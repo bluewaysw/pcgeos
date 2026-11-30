@@ -6,11 +6,11 @@
 GEODE           = pdf
 ASM_TO_OBJS     = pdfStream.asm
 UI_TO_RDFS      =
-SRCS            = pdfStream.asm pdfBitmap.c pdfGeos.c pdfImage.c pdfShape.c\
-                  pdfWriter.c pdfRaster.c pdfBitmap.h pdfImage.h\
-                  pdfWriter.h
+SRCS            = pdfStream.asm pdfBitmap.c pdfGeos.c pdfImage.c\
+                  pdfRaster.c pdfShape.c pdfWriter.c pdfFont.c pdfBitmap.h\
+                  pdfImage.h pdfWriter.h pdfFont.h
 OBJS            = pdfStream.obj pdfBitmap.obj pdfGeos.obj pdfImage.obj\
-                  pdfShape.obj pdfWriter.obj pdfRaster.obj
+                  pdfRaster.obj pdfShape.obj pdfWriter.obj pdfFont.obj
 LOBJS           =
 LIBOBJ          = $(DEVEL_DIR)/Include/$(GEODE).ldf
 LIBNAME         = pdf

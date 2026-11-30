@@ -12,7 +12,7 @@
 #     Codex/MeyerK    11/07/26    Add GeoWorks-style module header.
 #
 # DESCRIPTION:
-#     Geode parameters for the streaming PDF 1.1 translation library.
+#     Geode parameters for the streaming PDF 1.5 translation library.
 #     Exported symbol order forms the stable C/assembly library ABI.
 #
 ##############################################################################
@@ -36,3 +36,6 @@ export PDFENDPAGE
 export PDFDESTROY
 
 resource pdfRaster_TEXT code read-only shared
+resource pdfFont_TEXT code read-only shared
+resource pdfFontInfo_TEXT code read-only shared
+resource pdfFontWrite_TEXT code read-only shared

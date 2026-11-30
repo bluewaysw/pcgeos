@@ -9,9 +9,6 @@
 ## Text
 
 - Add DBCS text decoding and PDF character mappings.
-- Add full TrueType font embedding with permission checks and Unicode maps.
-  Mapped standard Nimbus families already use Base-14 text, with registered
-  family-name checks. Other outline fonts still use native glyph paths.
 - Add font subsetting and searchable text mappings for native glyph fallback.
 - Support bitmap-only fonts in painted or clipped text paths.
 - Support raw C_GRAPHIC bytes in saved text fields with the required
@@ -30,7 +27,7 @@
 
 ## Output size and limits
 
-- Add PDF 1.1-compatible output compression and reusable image XObjects.
+- Add PDF output compression and reusable image XObjects.
 - Replace the fixed object-offset table to support more than 256 pages.
 - Extend the 31-level saved-state limit, 32760-byte output-record limit
   and 32-byte native glyph-command limit.

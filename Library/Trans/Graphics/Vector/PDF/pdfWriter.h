@@ -22,7 +22,7 @@ DESCRIPTION:
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%*/
 
-/* Native PDF 1.1 writer. No page buffer, seek, stdio or host service. */
+/* Native PDF 1.5 writer. No page buffer, seek, stdio or host service. */
 #ifndef PDF_WRITER_H
 #define PDF_WRITER_H
 #ifdef PDF_HOST_TEST
@@ -45,7 +45,9 @@ typedef sdword PdfFixed;
 #define PDF_FONT_SYMBOL 12
 #define PDF_FONT_DINGBATS 13
 #define PDF_FIRST_PAGE_OBJECT (3 + PDF_FONT_COUNT)
-#define PDF_MAX_OBJECTS (PDF_FIRST_PAGE_OBJECT + 3 * PDF_MAX_PAGES)
+#define PDF_FIRST_FONT_OBJECT (PDF_FIRST_PAGE_OBJECT + 3 * PDF_MAX_PAGES)
+#define PDF_MAX_EMBEDDED_FONTS 32
+#define PDF_MAX_OBJECTS (PDF_FIRST_FONT_OBJECT + 4 * PDF_MAX_EMBEDDED_FONTS)
 #define PDF_BUFFER_SIZE 512
 #define PDF_DEVICE_DPI 300
 #define PDF_OK 0
@@ -63,12 +65,17 @@ typedef struct {
     PdfFixed pageMatrix[6];
     PdfWord deviceH, pathStateH, pathPageH;
     PdfPointTransform *pathTransform;
+    PdfWord fontCount, fontH[PDF_MAX_EMBEDDED_FONTS];
+    PdfWord lastFontID, lastFontStyle, lastFontResult, lastFontValid;
     PdfDWord offsets[PDF_MAX_OBJECTS];
     unsigned char buffer[PDF_BUFFER_SIZE];
 } PdfDocument;
 /* Platform adapter: return zero ONLY if all bytes were written. */
 PdfWord PdfSink(PdfDocument *pdf, const void *data, PdfWord size);
 void PdfRaw(PdfDocument *pdf, const char *text);
+void PdfWriteBytes(PdfDocument *pdf, const void *data, PdfWord size);
+void PdfObject(PdfDocument *pdf, PdfWord id);
+void PdfReference(PdfDocument *pdf, PdfWord id);
 void PdfUnsigned(PdfDocument *pdf, PdfDWord value);
 void PdfNumber(PdfDocument *pdf, PdfFixed value);
 void PdfInteger(PdfDocument *pdf, PdfFixed value);

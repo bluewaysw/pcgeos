@@ -51,6 +51,7 @@ global PDFATTACHWINDOW:far
 global PDFFONTISOUTLINE:far
 global PDFGENCHAR:far
 global PDFSCRIPTY:far
+global PDFGETTTFFACE:far
 PdfCode segment public 'CODE'
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -388,6 +389,73 @@ done:
 	.leave
 		ret
 PDFGENCHAR endp
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+                PDFGETTTFFACE
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:       Copy the selected TrueType face into caller-owned storage.
+PASS:           gstate, face on stack (PdfFontFace in pdfFont.h)
+RETURN:         AX = nonzero if the selected maker is TrueType
+DESTROYED:      See saved registers
+
+REVISION HISTORY:
+        Codex/MeyerK    11/30/26    Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+PDFGETTTFFACE proc far gstate:hptr, face:fptr
+	uses	bx, cx, dx, si, di, ds, es
+	.enter
+		mov	bx, gstate
+		call	MemLock
+		mov	ds, ax
+	; Resolve the effective font and release its font semaphore.
+		push	bx
+		call	FontDrLockFont
+		call	FontDrUnlockFont
+		pop	bx
+		mov	cx, ds:[GS_fontAttr].FCA_fontID
+		mov	dl, ds:[GS_fontAttr].FCA_textStyle
+		call	MemUnlock
+		call	FontDrLockInfoBlock
+		call	FontDrFindFontInfo
+		jnc	noFace
+		cmp	ds:[di].FI_maker, FM_TRUETYPE
+		jne	noFace
+		test	ds:[di].FI_family, mask FA_OUTLINE
+		jz	noFace
+	; Copy the registry family while its information block is locked.
+		push	di
+		lea	si, ds:[di].FI_faceName
+		les	di, face
+		add	di, 42
+		mov	cx, 20
+		rep	movsb
+		mov	es:[di], dl
+		pop	di
+		mov	al, dl
+		mov	bx, ODF_HEADER
+		call	FontDrFindOutlineData
+	; AL contains the styles that the physical face does not provide.
+		les	si, face
+		xor	es:[si+62], al
+		and	al, mask TS_BOLD or mask TS_ITALIC
+		mov	es:[si+63], al
+	; The TrueType header uses a local-memory chunk, not a memory handle.
+		mov	si, ds:[di].OE_handle
+		mov	si, ds:[si]
+		les	di, face
+		mov	cx, 42
+		rep	movsb
+		mov	ax, TRUE
+		jmp	faceDone
+noFace:
+		clr	ax
+faceDone:
+		call	FontDrUnlockInfoBlock
+	.leave
+		ret
+PDFGETTTFFACE endp
 
 PdfCode ends
 end

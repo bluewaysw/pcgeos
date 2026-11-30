@@ -2,7 +2,7 @@
 
 # Native PDF printer
 
-The PDF printer writes PDF 1.1 directly from GEOS GStrings through the
+The PDF printer writes PDF 1.5 directly from GEOS GStrings through the
 standard spooler. It uses no PostScript or host converter. Output is streamed;
 there is no page buffer and no seek on the destination.
 
@@ -29,7 +29,8 @@ context handle; job state is not shared through globals.
 
 - [pdfGeos.c](pdfGeos.c) owns GString playback, native state, transforms,
   clipping and text. Known standard faces use PDF fonts; other outline fonts
-  and unmapped characters use native glyph paths. Paths are not searchable text.
+  use full TrueType embedding when supported. Other fonts and unmapped
+  characters use native glyph paths. Paths are not searchable text.
   Mapped TrueType Nimbus Roman, Sans and Mono families also use standard PDF
   faces. Standard Symbols PS uses PDF Symbol. Each mapped ID must have the
   expected registered family name; a configured ID alone is not sufficient.
@@ -87,7 +88,7 @@ context handle; job state is not shared through globals.
 The implementation supports SBCS. Current ceilings are 256 physical pages,
 31 nested saved states, 32760-byte output records, 32-byte native glyph
 commands and checked 16.16 PDF operands. Out-of-range or unsupported input
-must fail explicitly. Fonts are not embedded, images are inline ASCIIHex,
+must fail explicitly. Images are inline ASCIIHex,
 and dashed hairlines use a 1/16-point scale. See [Notes/todo.md](Notes/todo.md)
 for missing features.
 
@@ -121,5 +122,45 @@ an unrelated family assigned one of these IDs still uses native outlines.
 
 Use `pdffonts`, `pdftotext` and `pdftoppm` on both PDFs. Use `qpdf --check`
 when available. Compare file sizes only for the same document and print
-settings. The Base-14 change must pass this manual runtime gate before work
-on font embedding starts. Host tests and EC/NC builds do not pass this gate.
+settings. Runtime validation remains open for all font changes.
+Host tests and EC/NC builds do not replace these runtime checks.
+
+## TrueType embedding
+
+The exporter embeds complete supported physical faces once per job with
+FontFile2 and ToUnicode. It preserves native per-character positions. The
+font objects follow the page stream that first uses them; no destination seek
+or page buffer is required. Source files are held read-only with write denial
+until their font objects are written, then closed.
+
+The reader supports single-face glyf SFNT files with Microsoft Unicode
+format-4 cmap tables up to 8 KB and ASCII registered family names. It checks
+table extents, counts, metrics and permission fields. It is not a complete
+validator for glyph instruction programs. Collections, CFF, variable fonts,
+symbolic configurations and synthetic bold/italic use native fallback.
+Characters without a reliable simple-font mapping also use native outlines.
+
+The initial ceiling is 32 physical faces per job. Each registry block is
+below 8 KB; font bytes use a 1 KB buffer. Each pending face retains one source
+file handle until the page closes. Additional faces use outlines. A failure
+reading a face after its reference was emitted fails the job. Destroy always
+releases the registry and remaining file handles, including after an error.
+
+Installable and Editable fsType permissions permit full embedding.
+Preview & Print, Restricted, Bitmap-only and invalid permissions use fallback.
+No-subsetting is supported by embedding the complete original bytes. Old OS/2
+versions use their version-specific flag rules. Permissions are never changed.
+
+The bundled license records were checked separately: font_overview.md and
+nimb_gpl.txt identify the URW fonts with AGPL terms; OFL-SIL.txt covers Cooper*,
+Besley and Bodoni; Franklin.txt records MIT terms. These records do not replace
+a font license review for a distributed document. The exporter applies fsType;
+it does not infer a different permission from the license filename. No bundled
+font or license was changed.
+
+Run `python3 Test/font.py` for Watcom tests of bundled faces, malformed metadata,
+permission combinations, allocation/read/write failures, reuse and limits.
+The test verifies raw embedded bytes, stream lengths and free xref chains,
+then uses Poppler to render and extract text. It removes its temporary output.
+The host fixtures do not measure GEOS runtime memory or before/after PDF sizes.
+Compression, font subsetting and DBCS remain outside this change.
