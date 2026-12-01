@@ -92,7 +92,7 @@ Optional: launch the target in 86Box instead. [86Box](https://86box.net) emulate
 
         export USE_86BOX=$HOME/86Box/86Box.AppImage
 
-- optionally select the emulated machine with `TARGET_PLATFORM` (`pm32` = Pentium, default; `pm16`, `rm16` = 286)
+- optionally select the emulated machine with `TARGET_PLATFORM` (`pm32` = Pentium, default; `pm16` = 286 with XMS; `rm16` = 8086 with EMS); all machines have a network card with a DOS packet driver
 - build the SDK tools, the target components and the target environment as described above; with `USE_86BOX` set, `buildbbx` also creates the disk image (FreeDOS is downloaded and verified automatically on first use)
 - `%ROOT_DIR%/bin/target` (or `target -n`) now starts 86Box and swat; swat waits until GEOS has booted on the emulated PC
 - the first start of a new machine needs one BIOS confirmation, see [First Start of a New Machine](TechDocs/Markdown/Tools/ttarget.md#1124-first-start-of-a-new-machine)

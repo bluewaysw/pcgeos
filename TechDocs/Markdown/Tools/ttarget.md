@@ -90,10 +90,12 @@ the 8086 FreeDOS kernel and FreeCOM, as listed in
 `%ROOT_DIR%/bin/86box/freedos.manifest`. The files are fetched over HTTPS 
 and checked against their SHA-256 before use. Alternatively set 
 `FREEDOS_IMG` to a bootable FreeDOS hard disk image of your own. Drivers 
-that the image only carries as packages (CuteMouse, HIMEMX, CD-ROM 
-drivers) are unpacked automatically. Files in a directory given by 
-`FREEDOS_SYSDIR` take precedence (for example a different kernel or 
-driver).
+that the image only carries as packages (CuteMouse, HIMEMX, FDXMS286, 
+CD-ROM drivers) are unpacked automatically. Drivers that FreeDOS does not 
+include (the EMS driver LTEMM and the Crynwr packet drivers NE1000 and 
+NE2000) are downloaded the same way, from fixed versions listed in the 
+manifest. Files in a directory given by `FREEDOS_SYSDIR` take precedence 
+(for example a different kernel or driver).
 
 ### 11.2.2 Setup and Activation
 
@@ -122,26 +124,51 @@ set, the build also creates or updates the disk image.
 | | pm32 (default) | pm16 | rm16 |
 |---|---|---|---|
 | Purpose | 32 bit protected mode | 16 bit protected mode | real mode, pure 16 bit |
-| Machine | Pentium 100, 32 MB | 286 at 12.5 MHz, 8 MB | 286 at 12.5 MHz, 2 MB |
-| Board | ASUS P/I-P55TP4XE (Award BIOS) | Hyundai Solomon 286KP (Award BIOS) | Hyundai Solomon 286KP (Award BIOS) |
-| Video | S3 Trio64 PCI | Cirrus Logic GD5428 ISA | Cirrus Logic GD5428 ISA |
-| Mouse | PS/2 | serial, COM2 | serial, COM2 |
-| Swat link | COM1, 115200 baud | COM1, 57600 baud | COM1, 57600 baud |
-| XMS driver | HIMEMX | none | none |
+| CPU, RAM | Pentium 100, 32 MB | 286 at 12.5 MHz, 8 MB | 8086 at 12 MHz, 640 KB |
+| Board | ASUS P/I-P55TP4XE (Award BIOS) | Hyundai Solomon 286KP (SCAT, Award BIOS) | Compaq Deskpro |
+| Hard disk | on-board IDE | on-board IDE | XT-IDE with XTIDE Universal BIOS |
+| Video | S3 Trio64 PCI | Cirrus Logic GD5428 ISA | Tseng ET4000AX (8 bit ISA) |
+| Extra memory | XMS (HIMEMX) | XMS (FDXMS286) | 2 MB EMS (Lo-tech EMS board, LTEMM) |
+| Mouse | PS/2, CuteMouse | serial on COM2, CuteMouse | serial on COM2, GEOS serial mouse driver |
+| Network | NE2000, I/O 340h, IRQ 5 | NE2000, I/O 340h, IRQ 5 | NE1000 (8 bit), I/O 340h, IRQ 2 |
+| Swat link | COM1, 115200 baud | COM1, 57600 baud | COM1, 38400 baud |
 
-The 286 machines need a FreeDOS image whose MBR and boot code run on a 286 
-(a FAT16 partition and the MBR of FreeDOS FDISK, as in FreeDOS 1.4 
-LiteUSB). The downloaded kernel is the 8086 build, which runs on all 
-machines. HIMEMX is not loaded on the 286 machines, as it needs a 386.
+Notes on the machines:
+
++ The 286 and 8086 machines need a FreeDOS image whose MBR and boot code 
+run on these CPUs (a FAT16 partition and the MBR of FreeDOS FDISK, as in 
+FreeDOS 1.4 LiteUSB). The downloaded kernel is the 8086 build, which runs 
+on all machines.
++ `pm16` uses FDXMS286, the FreeDOS XMS driver for 286 machines, as 
+HIMEMX needs a 386. The SCAT chipset of the board keeps 2 MB of the RAM as 
+chipset EMS by default (BIOS setup, "EMS MEMORY"); set it to 0 there to 
+get all of it as XMS.
++ `rm16` uses a real 8086, so that 186 and 286 instructions are caught. 
+For more speed, a NEC V30 at 16 MHz can be used instead (`cpu_family = 
+necv30` and `cpu_speed = 16000000` in the `[Machine]` section of 
+`%LOCAL_ROOT%/86box_user.rm16.cfg`). The EMS board is driven by LTEMM 
+(page frame E000h, I/O 260h). CuteMouse needs a 286, so the mouse is 
+driven by the GEOS serial mouse driver (msser) directly; the [mouse] 
+settings of the target's NET.INI are changed for this on the disk image.
++ All machines have a network card with a Crynwr packet driver on 
+software interrupt 60h, loaded from AUTOEXEC.BAT. 86Box connects it to 
+the host network through its built-in NAT (SLiRP): the emulated PC gets 
+its address by DHCP (10.0.2.15, gateway 10.0.2.2) and can reach the host 
+and the internet, but cannot be reached from outside. Other 86Box network 
+types (e.g. pcap) can be set in the `[Network]` section of the personal 
+settings.
 
 ### 11.2.4 First Start of a New Machine
 
 + `pm32`: the BIOS reports a CMOS checksum error once; press F1. 86Box 
 keeps the settings.
-+ `pm16`, `rm16`: the Award 286 BIOS cannot detect hard disks. Enter the 
-BIOS setup with Ctrl-Alt-Esc, set Disk 1 to type 49 with the cylinders 
-printed by `target` ("image geometry"), 16 heads and 63 sectors, then save 
-with F10 and F5.
++ `pm16`: the Award 286 BIOS cannot detect hard disks and reports a CMOS 
+error. Enter the BIOS setup with Ctrl-Alt-Esc, set Disk 1 to type 49 with 
+the cylinders printed by `target` ("image geometry"), 16 heads and 63 
+sectors, then save with F10 and F5. If the BIOS then reports a memory 
+size error, enter the setup once more and save again (F10, F5); the setup 
+takes over the detected memory sizes.
++ `rm16`: nothing to do; the XTIDE Universal BIOS detects the disk.
 
 ### 11.2.5 Settings
 
@@ -181,7 +208,10 @@ for one machine
 Later layers override single keys of earlier ones. Personal settings use 
 the configuration file format of 86Box. The `[img86box]` section of these 
 files changes the disk image settings (image size, baud rate, XMS driver, 
-mouse options, GEOS ini settings; see `base.cfg`). Do not change the files 
+mouse options, GEOS ini settings, further DOS drivers; see `base.cfg`). 
+For example, `device = FILE ARGS` adds a `DEVICE=` line to CONFIG.SYS and 
+`load = FILE ARGS` a program to AUTOEXEC.BAT (both may be given several 
+times); FILE is looked up like the FreeDOS files. Do not change the files 
 in `%ROOT_DIR%/bin/86box` for personal settings.
 
 ### 11.2.6 How It Works
@@ -225,7 +255,7 @@ Deleting the directory resets the machine; the next build or start
 creates it again.
 
 **%LOCAL_ROOT%/86box/freedos/**  
-Downloaded FreeDOS files (cache). A `freedos.manifest` in this directory 
+Downloaded FreeDOS files and drivers (cache). A `freedos.manifest` in this directory 
 overrides entries of the one in `%ROOT_DIR%/bin/86box`.
 
 ### 11.2.8 Troubleshooting
@@ -240,8 +270,10 @@ it does. Attach Swat later by hand with
 + After updating the sources, rebuild the SDK tools (`pmake install` in 
 `%ROOT_DIR%/Installed/Tools`), so that `img86box` and Swat match 
 `bin/box86.pl`.
-+ A 286 machine that hangs right after the BIOS has a FreeDOS image whose 
-MBR or boot code needs a 386 (see 11.2.3).
++ A 286 or 8086 machine that hangs right after the BIOS has a FreeDOS 
+image whose MBR or boot code needs a 386 (see 11.2.3).
++ "Invalid Opcode" while DOS starts on `rm16` means a DOS program for 
+286 or later was loaded, for example CuteMouse.
 + If PC/GEOS has no mouse, CuteMouse was not found: put `CTMOUSE.EXE` into 
 the `FREEDOS_SYSDIR` directory.
 

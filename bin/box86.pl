@@ -189,8 +189,10 @@ sub IniSection {
 
 sub IniSet {
     my ($section, $key, $value) = @_;
-    # "ini" entries of [img86box] accumulate, everything else is replaced
-    if (!(lc($section->[0]) eq "img86box" && $key eq "ini")) {
+    # "ini", "device" and "load" entries of [img86box] accumulate,
+    # everything else is replaced
+    if (!(lc($section->[0]) eq "img86box" &&
+	  $key =~ /^(ini|device|load)$/)) {
 	foreach my $kv (@{$section->[1]}) {
 	    if (lc($kv->[0]) eq lc($key)) {
 		$kv->[1] = $value;
@@ -506,9 +508,46 @@ sub ExtractDrivers {
 		next FILE;
 	    }
 	}
+	next FILE if (DownloadDriver(uc($file), $sysdir));
 	print STDERR "box86: warning: $file not found in the FreeDOS image" .
 	    " or its packages (put it into FREEDOS_SYSDIR)\n";
     }
+}
+
+#
+# Drivers that FreeDOS does not carry (EMS board driver, packet drivers)
+# are listed in the manifest under their DOS file name; the member "-"
+# means the download is the file itself.
+#
+sub DownloadDriver {
+    my ($file, $sysdir) = @_;
+    my $m = ReadManifest();
+    my $entry = $m->{$file};
+    return 0 if (!$entry);
+    my $dir = "$LOCAL/86box/freedos/dl";
+    mkpath($dir);
+    my $dl = FetchVerified($entry, "$dir/" . basename($entry->{url}));
+    if ($entry->{member} eq "-") {
+	copy($dl, "$sysdir/$file") || die "box86: cannot copy $dl\n";
+    } else {
+	ExtractMember($dl, $entry->{member}, "$sysdir/$file");
+    }
+    Info("$file downloaded ($entry->{url})");
+    return 1;
+}
+
+#
+# DOS file names used by the "device" and "load" entries of [img86box].
+#
+sub DriverFiles {
+    my ($cfg) = @_;
+    my @files;
+    foreach my $spec (IniGet($cfg, "img86box", "device"),
+		      IniGet($cfg, "img86box", "load")) {
+	my ($file) = split(" ", $spec);
+	push(@files, uc($file)) if ($file);
+    }
+    return @files;
 }
 
 ##############################################################################
@@ -522,8 +561,28 @@ sub Tool {
     return $name;	# from the PATH
 }
 
+#
+# box86.pl relies on features of img86box; catch a stale bin/img86box
+# that was not rebuilt after an update.
+#
+my $IMG86BOX_MIN = "1.2";
+
+sub CheckImg86box {
+    my $tool = Tool("img86box");
+    my $q = $IS_WIN ? '"' : "'";
+    my $out = `$q$tool$q --version 2>&1` || "";
+    my ($ver) = ($out =~ /^img86box (\d+\.\d+)/m);
+    if (!defined($ver) || $ver < $IMG86BOX_MIN) {
+	die "box86: $tool is " . (defined($ver) ? "version $ver" :
+				   "missing or outdated") .
+	    ", $IMG86BOX_MIN or newer is needed.\n" .
+	    "Rebuild it: cd \$ROOT_DIR/Installed/Tools/img86box && pmake install\n";
+    }
+}
+
 sub UpdateImage {
     my ($cfg) = @_;
+    CheckImg86box();
     my $tree = TreeDir();
     my $stub = "$ROOT/" . (IniGet($cfg, "img86box", "stub") ||
 			   "Installed/Tools/swat/Stub/LowMem/swat.exe");
@@ -548,8 +607,13 @@ sub UpdateImage {
 	push(@drivers, IniGet($cfg, "img86box", "xms"));
 	push(@drivers, "UDVD2.SYS", "SHSUCDX.COM")
 	    if (IniGet($cfg, "img86box", "cdrom"));
+	push(@drivers, DriverFiles($cfg));
 	ExtractDrivers($img, $sysdir, @drivers);
 	push(@args, "-f", $img);
+    } elsif ($sysdir) {
+	foreach my $file (DriverFiles($cfg)) {
+	    DownloadDriver($file, $sysdir) if (! -f "$sysdir/$file");
+	}
     }
     push(@args, "-S", $sysdir) if ($sysdir);
     push(@args, "--fresh") if ($fresh);
@@ -567,6 +631,12 @@ sub UpdateImage {
     push(@args, "--cdrom") if (IniGet($cfg, "img86box", "cdrom"));
     foreach my $ini (IniGet($cfg, "img86box", "ini")) {
 	push(@args, "-I", Expand($ini, \%vars));
+    }
+    foreach my $dev (IniGet($cfg, "img86box", "device")) {
+	push(@args, "-D", Expand($dev, \%vars));
+    }
+    foreach my $load (IniGet($cfg, "img86box", "load")) {
+	push(@args, "-L", Expand($load, \%vars));
     }
     foreach my $dir (IniGet($cfg, "img86box", "prune")) {
 	push(@args, "-P", $_) foreach (split(" ", $dir));
@@ -601,6 +671,18 @@ sub FindInPath {
     return undef;
 }
 
+#
+# Split a list of words; "quoted words" may contain blanks.
+#
+sub SplitWords {
+    my ($s) = @_;
+    my @w;
+    while ($s =~ /\G\s*(?:"([^"]*)"|(\S+))/g) {
+	push(@w, defined($1) ? $1 : $2);
+    }
+    return @w;
+}
+
 sub CheckRoms {
     my ($cfg) = @_;
     my @dirs;
@@ -621,7 +703,7 @@ sub CheckRoms {
 	return;
     }
     my @missing;
-    foreach my $rom (split(" ", IniGet($cfg, "img86box", "roms") || "")) {
+    foreach my $rom (SplitWords(IniGet($cfg, "img86box", "roms") || "")) {
 	push(@missing, $rom) if (! -f "$romdir/$rom");
     }
     if (@missing) {

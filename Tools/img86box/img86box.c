@@ -36,7 +36,7 @@
 #include "fatimg.h"
 #include "hostdir.h"
 
-#define IMG86BOX_VERSION    "1.0"
+#define IMG86BOX_VERSION    "1.2"
 
 #define SEC_SIZE	    FATIMG_SECTOR_SIZE
 #define GEO_HEADS	    16
@@ -107,6 +107,10 @@ static const char *iniNames[MAX_LIST];	/* --ini */
 static int	numIniNames = 0;
 static const char *iniSets[MAX_LIST];	/* -I */
 static int	numIniSets = 0;
+static const char *deviceSpecs[MAX_LIST];	/* -D FILE [ARGS] */
+static int	numDeviceSpecs = 0;
+static const char *loadSpecs[MAX_LIST];	/* -L FILE [ARGS] */
+static int	numLoadSpecs = 0;
 static const char *getSpecs[MAX_LIST];	/* --get NAME=HOSTFILE */
 static int	numGetSpecs = 0;
 static int	numPruneDirs = 0;
@@ -1319,10 +1323,63 @@ PatchIniFiles(const char *dir)
 /***********************************************************************
  *		DOS configuration
  ***********************************************************************/
+/*
+ * Split "FILE ARGS" into the file name (upper case) and the arguments.
+ */
+static void
+SplitDriverSpec(const char *spec, char *file, size_t fileSize,
+		const char **args)
+{
+    size_t  len;
+
+    while (*spec == ' ' || *spec == '\t') {
+	spec++;
+    }
+    len = strcspn(spec, " \t");
+    if (len == 0 || len >= fileSize) {
+	Fatal("bad driver specification \"%s\"", spec);
+    }
+    memcpy(file, spec, len);
+    file[len] = '\0';
+    StrUpper(file);
+    spec += len;
+    while (*spec == ' ' || *spec == '\t') {
+	spec++;
+    }
+    *args = spec;
+}
+
+/*
+ * Install the files of -D/-L driver specifications into C:\FDOS and
+ * append their command lines to buf ("DEVICE=" for CONFIG.SYS, nothing
+ * for AUTOEXEC.BAT).
+ */
+static void
+AddDriverLines(const char **specs, int numSpecs, const char *prefix,
+	       char *buf)
+{
+    int	    i;
+    char    file[64], path[96], line[512];
+    const char *args;
+
+    for (i = 0; i < numSpecs; i++) {
+	SplitDriverSpec(specs[i], file, sizeof(file), &args);
+	sprintf(path, "0:/FDOS/%s", file);
+	if (!InstallFreeDosFile(file, path)) {
+	    Warn("%s not found (FreeDOS image or -S directory), not loaded",
+		 file);
+	    continue;
+	}
+	sprintf(line, "%sC:\\FDOS\\%s%s%s\r\n", prefix, file,
+		args[0] ? " " : "", args);
+	strcat(buf, line);
+    }
+}
+
 static void
 InstallDosFiles(int created)
 {
-    char    config[2048], autoexec[4096], line[512];
+    char    config[4096], autoexec[8192], line[512];
     int	    haveXms = 0, haveMouse = 0, haveCd = 0;
 
     f_mkdir("0:/FDOS");
@@ -1367,6 +1424,7 @@ InstallDosFiles(int created)
 	sprintf(line, "DEVICE=C:\\FDOS\\%s\r\nDOS=HIGH\r\n", optXms);
 	strcat(config, line);
     }
+    AddDriverLines(deviceSpecs, numDeviceSpecs, "DEVICE=", config);
     if (haveCd) {
 	strcat(config, "DEVICE=C:\\FDOS\\UDVD2.SYS /D:GEOSCD01\r\n");
     }
@@ -1397,6 +1455,7 @@ InstallDosFiles(int created)
 	sprintf(line, "C:\\FDOS\\CTMOUSE.EXE %s\r\n", optMouse);
 	strcat(autoexec, line);
     }
+    AddDriverLines(loadSpecs, numLoadSpecs, "", autoexec);
     if (haveCd) {
 	strcat(autoexec, "IF EXIST C:\\FDOS\\SHSUCDX.COM "
 	       "C:\\FDOS\\SHSUCDX.COM /D:GEOSCD01,R\r\n");
@@ -1436,6 +1495,10 @@ Usage(void)
 "  -k NAME       FreeDOS kernel file to install as KERNEL.SYS\n"
 "  -x NAME       XMS driver to load from CONFIG.SYS (e.g. HIMEMX.EXE)\n"
 "  -M ARGS       load CTMOUSE.EXE with ARGS (e.g. \"/P\" or \"/S2\")\n"
+"  -D \"FILE ARGS\" load a driver from CONFIG.SYS (DEVICE=), e.g. an EMS\n"
+"                driver; FILE is taken like the FreeDOS files (repeatable)\n"
+"  -L \"FILE ARGS\" run a program from AUTOEXEC.BAT before the start command,\n"
+"                e.g. a packet driver (repeatable)\n"
 "  -w DIR        working directory for the start command (default %s)\n"
 "  -r CMD        start command (default \"%s\")\n"
 "  -a FILE       use FILE as AUTOEXEC.BAT instead of generating it\n"
@@ -1449,6 +1512,7 @@ Usage(void)
 "  --fresh       recreate the image even if it exists\n"
 "  --force       skip the \"image in use\" check\n"
 "  -v            list every file that is copied or deleted\n"
+"  --version     print the version\n"
 "\n"
 "usage: img86box -f FREEDOS_IMAGE --get NAME=HOSTFILE ...\n"
 "  copy files found in the FreeDOS image (e.g. package archives) to the\n"
@@ -1546,6 +1610,16 @@ main(int argc, char **argv)
 		Fatal("too many --ini options");
 	    }
 	    iniNames[numIniNames++] = NeedArg(argc, argv, &i);
+	} else if (!strcmp(a, "-D")) {
+	    if (numDeviceSpecs == MAX_LIST) {
+		Fatal("too many -D options");
+	    }
+	    deviceSpecs[numDeviceSpecs++] = NeedArg(argc, argv, &i);
+	} else if (!strcmp(a, "-L")) {
+	    if (numLoadSpecs == MAX_LIST) {
+		Fatal("too many -L options");
+	    }
+	    loadSpecs[numLoadSpecs++] = NeedArg(argc, argv, &i);
 	} else if (!strcmp(a, "--get")) {
 	    if (numGetSpecs == MAX_LIST) {
 		Fatal("too many --get options");
@@ -1561,6 +1635,9 @@ main(int argc, char **argv)
 	    optForce = 1;
 	} else if (!strcmp(a, "-v")) {
 	    optVerbose = 1;
+	} else if (!strcmp(a, "--version")) {
+	    printf("img86box %s\n", IMG86BOX_VERSION);
+	    return 0;
 	} else if (!strcmp(a, "-h") || !strcmp(a, "--help") ||
 		   !strcmp(a, "-?"))
 	{
