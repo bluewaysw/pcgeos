@@ -35,6 +35,13 @@
 #	                        precedence (KERNEL.SYS, COMMAND.COM, ...)
 #	  GEOS_IMG_SIZE         size of a new disk image in MB
 #	  GEOS_CDROM_DRIVE      ISO image attached as CD-ROM (drive R:)
+#	  SWAT_ATTACH_WAIT      seconds swat waits for GEOS on the emulated
+#	                        PC (read by swat, default 180)
+#
+#	Files: $LOCAL_ROOT/86box/<platform>.<ec|nec>/ holds the machine
+#	(86box.cfg, nvr/, geos.img) and the log box86.log;
+#	$LOCAL_ROOT/86box/freedos/ caches the FreeDOS downloads. See the
+#	README section "Run the target in 86Box".
 #
 ###############################################################################
 use strict;

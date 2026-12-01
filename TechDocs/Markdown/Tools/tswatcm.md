@@ -97,6 +97,28 @@ machine.
 
 **-D**  You will only need to use this flag if debugging Swat.
 
+When the target runs in an emulator instead of on a second PC, Swat does not 
+use a serial port of the development machine but a connection to the 
+emulator's serial port:
+
+**-serialpipe** *pipe*  (Windows) Connect to the serial port of an emulator 
+that provides it as a named pipe, for example 86Box. *pipe* is a full pipe 
+name such as `\\.\pipe\geosswat-pm32-ec` or just the last part of it. 
+Swat waits up to a minute for the emulator to create the pipe.
+
+Without any connection option (and without SWAT_NET set), Swat connects 
+to the serial port of an emulator over TCP (for example 86Box on Linux, whose serial port is 
+forwarded to TCP). The environment variable SWAT_SERIAL_TCP selects the 
+address as *port* or *host:port* (default 127.0.0.1:8079); Swat retries the 
+connection for SWAT_SERIAL_TCP_WAIT seconds (default 60).
+
+With both kinds of connection Swat is usually started together with the 
+emulator, while the emulated PC is still booting. Swat then waits until the 
+stub answers, for at most SWAT_ATTACH_WAIT seconds (default 180).
+
+The `target` script of the SDK sets up these connections; see "Run the 
+target in 86Box" in the README of the repository.
+
 If you have set up your communications incorrectly, Swat will have problems. 
 (Often these problems don't show up when sending or receiving files; Swat 
 demands more from the communications programs than pcsend and pcget.)
