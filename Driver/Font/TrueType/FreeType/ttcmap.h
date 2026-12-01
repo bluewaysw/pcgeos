@@ -83,9 +83,11 @@
   struct  TCMap4_
   {
     UShort  segCountX2;     /* number of segments * 2       */
+#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
     UShort  searchRange;    /* these parameters can be used */
     UShort  entrySelector;  /* for a binary search          */
     UShort  rangeShift;
+#endif
 
     MemHandle      segmentBlock;
     MemHandle      glyphIdBlock;
@@ -158,11 +160,6 @@
 
 
   /* Use character mapping table to perform mapping */
-
-  LOCAL_DEF
-  UShort  CharMap_Index( PCMapTable  cmap,
-                         UShort      charCode );
-
 
   LOCAL_DEF
   TT_Error getCharMap( TT_Face              face, 

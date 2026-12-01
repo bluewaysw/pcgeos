@@ -59,6 +59,7 @@ resource GenAppInterface ui-object
 resource Interface ui-object
 resource PrimaryInterface ui-object
 resource FileOperationUI ui-object
+resource DOSLauncherResource ui-object
 resource MenuMoveUI ui-object
 resource MenuRecoverUI ui-object
 resource MenuCopyUI ui-object
@@ -103,10 +104,12 @@ resource InitDOSSHCMonikerResource1 shared lmem read-only
 resource InitDOSSHCMonikerResource2 shared lmem read-only
 resource InitDOSTHCMonikerResource shared lmem read-only
 
-
+ifdef _ICON_AREA
 resource AppDrivesSCMonikerResource shared lmem read-only
 resource AppDrivesSMMonikerResource shared lmem read-only
 resource AppDrivesSCGAMonikerResource shared lmem read-only
+endif
+
 resource DeskStringsCommon lmem shared read-only
 resource DeskStringsRare lmem shared read-only
 resource DeskTriggerMonikers lmem shared read-only
@@ -148,6 +151,7 @@ export ShellObjectClass
 export DesktopViewClass
 export FolderClass
 export DeskApplicationClass
+export WFileSelectorClass
 export DeskToolClass
 export DirToolClass
 export DriveToolClass

@@ -27,7 +27,6 @@ class GZipProcessClass
 # Dieses Objekt ist gleichzeitig das Top-Level-Objekt im UI-tree
 
 appobj GZipApp
-platform geos20
 
 export GZipDisplayClass
 export GZipDocumentClass
@@ -57,13 +56,10 @@ library ui
 library ansic
 
 library minizip
-exempt minizip
 
 library dirlist
-exempt dirlist
 
 library extui
-exempt extui
 
 # Aufteillung der Applikation in Recourcen
 

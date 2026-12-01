@@ -42,7 +42,6 @@
 #include "tttypes.h"
 #include "ttengine.h"
 #include "ttcalc.h"      /* for TT_MulDiv only */
-
 #include "ttmemory.h"    /* only used to allocate memory on engine init */
 
 
@@ -52,15 +51,9 @@
 extern TEngine_Instance engineInstance;
 #endif  /* __GEOS__ */
 
-/* required by the tracing mode */
-#undef  TT_COMPONENT
-#define TT_COMPONENT      trace_raster
-
 
 /* render pool size */
-#define  RASTER_RENDER_POOL_INITIAL     1
-#define  RASTER_RENDER_POOL_FACTOR    256
-#define  RASTER_RENDER_POOL_MIN_SIZE 1024
+#define  RASTER_RENDER_POOL_SIZE     2048
 
 
 #define Raster_Err_None              TT_Err_Ok
@@ -84,23 +77,9 @@ extern TEngine_Instance engineInstance;
 #define SMulDiv   TT_MulDiv
 
 
-/* Define DEBUG_RASTER if you want to generate a debug version of the  */
-/* rasterizer.  This will progressively draw the glyphs while all the  */
-/* computation are done directly on the graphics screen (the glyphs    */
-/* will be inverted).                                                  */
+static void Lock_Render_Pool( RAS_ARG );
 
-/* Note that DEBUG_RASTER should only be used for debugging with b/w   */
-/* rendering, not with gray levels.                                    */
-
-/* The definition of DEBUG_RASTER should appear in the file            */
-/* "ttconfig.h".                                                       */
-
-#ifdef DEBUG_RASTER
-  extern Char*  Vio;  /* A pointer to VRAM or display buffer */
-#endif
-
-
-#define LOCK_RENDER_POOL    Lock_Render_Pool( RAS_VARS  glyph )
+#define LOCK_RENDER_POOL    Lock_Render_Pool( RAS_VAR )
 #define UNLOCK_RENDER_POOL  MemUnlock( ras.buffer )
 
 
@@ -120,9 +99,11 @@ extern TEngine_Instance engineInstance;
 #define NULL  (void*)0
 #endif
 
-#define MaxBezier  32   /* The maximum number of stacked Bezier curves. */
+#define MaxBezier  16   /* The maximum number of stacked Bezier curves. */
                         /* Setting this constant to more than 32 is a   */
                         /* pure waste of space.                         */
+
+#define MaxBand    12   /* The maximum number of bands used for sub-banding. */
 
 #define Pixel_Bits  6   /* fractional bits of *input* coordinates */
 
@@ -143,18 +124,14 @@ extern TEngine_Instance engineInstance;
 
   struct  TProfile_
   {
-    TT_F26Dot6  X;           /* current coordinate during sweep          */
-    PProfile    link;        /* link to next profile - various purpose   */
-    PStorage    offset;      /* start of profile's data in render pool   */
-    Int         flow;        /* Profile orientation: Asc/Descending      */
-    Short       height;      /* profile's height in scanlines            */
-    Short       start;       /* profile's starting scanline              */
-
-    UShort      countL;      /* number of lines to step before this      */
-                             /* profile becomes drawable                 */
-
-    PProfile    next;        /* next profile in same contour, used       */
-                             /* during drop-out control                  */
+    TT_F26Dot6  X;           /* current coordinate during sweep        */
+    PProfile    link;        /* link to next profile - various purpose */
+    PStorage    offset;      /* start of profile's data in render pool */
+    Int         flow;        /* Profile orientation: Asc/Descending    */
+    Short       height;      /* profile's height in scanlines          */
+    Short       start;       /* profile's starting scanline            */
+    PProfile    next;        /* next profile in same contour, used     */
+                             /* during drop-out control                */
   };
 
   typedef PProfile   TProfileList;
@@ -223,11 +200,6 @@ extern TEngine_Instance engineInstance;
 #define FRAC( x )     ( (x) & (PRECISION - 1) )
 #define SCALED( x )   ( ((x) << PRECISION_SHIFT) - PRECISION_HALF )
 
-#ifdef DEBUG_RASTER
-#define DEBUG_PSET  Pset()
-#else
-#define DEBUG_PSET
-#endif
 
   struct  TPoint_
   {
@@ -245,6 +217,13 @@ extern TEngine_Instance engineInstance;
   struct  TRaster_Instance_
   {
     Int       precision_step;
+    Byte      dropOutControl;       /* current drop_out control method   */
+    Byte      state;                /* rendering state                   */
+    Byte      fresh;                /* signals a fresh new profile which */
+                                    /* 'start' field must be completed   */
+    Byte      joint;                /* signals that the last arc ended   */
+                                    /* exactly on a scanline.  Allows    */
+                                    /* removal of doublets               */
 
     MemHandle buffer;               /* The profiles bufferblock     */
     PStorage  sizeBuff;             /* Render pool size             */
@@ -256,7 +235,6 @@ extern TEngine_Instance engineInstance;
     PByte     flags;                /* current flags table    */
     PUShort   outs;                 /* current outlines table */
 
-    UShort    nPoints;              /* number of points in current glyph   */
     Short     nContours;            /* number of contours in current glyph */
     Int       numTurns;             /* number of Y-turns in outline        */
 
@@ -269,18 +247,13 @@ extern TEngine_Instance engineInstance;
 
     UShort    num_Profs;            /* current number of profiles */
 
-    Bool      fresh;                /* signals a fresh new profile which */
-                                    /* 'start' field must be completed   */
-    Bool      joint;                /* signals that the last arc ended   */
-                                    /* exactly on a scanline.  Allows    */
-                                    /* removal of doublets               */
     PProfile  cProfile;             /* current profile                   */
     PProfile  fProfile;             /* head of linked list of profiles   */
     PProfile  gProfile;             /* contour's first profile in case   */
                                     /* of impact                         */
-    TStates   state;                /* rendering state */
 
-    TT_Raster_Map  target;          /* description of target bit/pixmap */
+    Int       bRows;                /* target bitmap height */
+    Int       bCols;                /* target bitmap bytes per row */
 
     Short     traceOfs;             /* current offset in target bitmap */
     Short     traceOfsLastLine;     /* offset in traget region before line step */
@@ -295,11 +268,8 @@ extern TEngine_Instance engineInstance;
 
     TT_Vector*  coords;
 
-    Byte      dropOutControl;       /* current drop_out control method */
-
-    TPoint    arcs[2 * MaxBezier + 1];      /* The Bezier stack */
-
-    TBand     band_stack[16];       /* band stack used for sub-banding */
+    TPoint    arcs[2 * MaxBezier + 1];  /* The Bezier stack */
+    TBand     band_stack[MaxBand];     /* band stack used for sub-banding */
   };
 
 
@@ -343,26 +313,8 @@ extern TEngine_Instance engineInstance;
       return FAILURE;
     }
 
-    switch ( aState )
-    {
-    case Ascending:
-      ras.cProfile->flow = TT_Flow_Up;
-      break;
-
-    case Descending:
-      ras.cProfile->flow = TT_Flow_Down;
-      break;
-
-    default:
-      ras.error = Raster_Err_Invalid;
-      return FAILURE;
-    }
-
-    ras.cProfile->start  = 0;
-    ras.cProfile->height = 0;
+    ras.cProfile->flow   = ( aState == Ascending ) ? TT_Flow_Up : TT_Flow_Down;
     ras.cProfile->offset = ras.top;
-    ras.cProfile->link   = (PProfile)0;
-    ras.cProfile->next   = (PProfile)0;
 
     if ( !ras.gProfile )
       ras.gProfile = ras.cProfile;
@@ -410,7 +362,6 @@ extern TEngine_Instance engineInstance;
 
       ras.top             += AlignProfileSize;
 
-      ras.cProfile->height = 0;
       ras.cProfile->offset = ras.top;
       oldProfile->next     = ras.cProfile;
       ++ras.num_Profs;
@@ -421,8 +372,6 @@ extern TEngine_Instance engineInstance;
       ras.error = Raster_Err_Overflow;
       return FAILURE;
     }
-
-    ras.joint = FALSE;
 
     return SUCCESS;
   }
@@ -442,40 +391,36 @@ extern TEngine_Instance engineInstance;
   static Bool _near  Insert_Y_Turn( RAS_ARGS  Int  y )
   {
     PStorage  y_turns;
-    Int       y2, n;
+    Int       n;
 
-    n       = ras.numTurns-1;
+    n       = ras.numTurns - 1;
     y_turns = ras.sizeBuff - ras.numTurns;
 
     /* look for first y value that is <= */
     while ( n >= 0 && y < y_turns[n] )
       --n;
 
-    /* if it is <, simply insert it, ignore if == */
-    if ( n >= 0 && y > y_turns[n] )
-      while ( n >= 0 )
-      {
-        y2 = y_turns[n];
-        y_turns[n] = y;
-        y = y2;
-        --n;
-      }
+    /* ignore duplicate y values */
+    if ( n >= 0 && y == y_turns[n] )
+      return SUCCESS;
 
-    if ( n < 0 )
+    if ( ras.maxBuff <= ras.top + 1 )
     {
-      if (ras.maxBuff <= ras.top)
-      {
-        ras.error = Raster_Err_Overflow;
-        return FAILURE;
-      }
-      --ras.maxBuff;
-      ++ras.numTurns;
-      ras.sizeBuff[-ras.numTurns] = y;
+      ras.error = Raster_Err_Overflow;
+      return FAILURE;
     }
 
-    return SUCCESS;
-  }
+    /* Make room for the new turn. The turn table grows downwards */
+    /* from the end of the render pool.                           */
+  if ( n >= 0 )
+    MEM_Move( y_turns - 1, y_turns, (n + 1) * sizeof ( Storage ) );
 
+  --ras.maxBuff;
+  ++ras.numTurns;
+  y_turns[n] = y;
+
+  return SUCCESS;
+}
 
 /****************************************************************************/
 /*                                                                          */
@@ -640,10 +585,9 @@ extern TEngine_Instance engineInstance;
       ++e1;
     }
     else if ( ras.joint )
-      {
-        ras.top--;
-        ras.joint = FALSE;
-      }
+    {
+      ras.top--;
+    }
 
     ras.joint = ( f2 == 0 );
 
@@ -660,11 +604,33 @@ extern TEngine_Instance engineInstance;
       return FAILURE;
     }
 
+    /* A single scanline needs no stepping calculations. */
+    if ( size == 1 )
+    {
+      *ras.top++ = x1;
+      return SUCCESS;
+    }
+
+    /* Calculate quotient and remainder using a positive delta. */
+    /* A negative remainder would prevent the error accumulator */
+    /* from correcting lines with a negative slope.             */
+    Ax = 1;
+
+    if (Dx < 0)
+    {
+      Dx = -Dx;
+      Ax = -1;
+    }
+
     Ix = (PRECISION * Dx) / Dy;
     Rx = (PRECISION * Dx) % Dy;
-    Dx = (Dx > 0) ? 1 : -1;
 
-    Ax  = -Dy;
+    if (Ax < 0)
+      Ix = -Ix;
+
+    Dx = Ax;
+    Ax = -Dy;
+
     top = ras.top;
 
     while ( size-- > 0 )
@@ -754,8 +720,6 @@ extern TEngine_Instance engineInstance;
 
         *top++ = arc[2].x;
 
-        DEBUG_PSET;
-
         e += PRECISION;
       }
     }
@@ -787,7 +751,8 @@ extern TEngine_Instance engineInstance;
       if ( y2 > e )
       {
         y1 = arc[2].y;
-        if ( y2 - y1 >= ras.precision_step )
+        e0 = y2 - y1;
+        if ( e0 >= ras.precision_step )
         {
           Split_Bezier( arc );
           arc += 2;
@@ -796,7 +761,7 @@ extern TEngine_Instance engineInstance;
         {
           *top++ = arc[2].x + FMulDiv( arc[0].x - arc[2].x,
                                        e - y1,
-                                       y2 - y1 );
+                                       e0 );
 
           arc -= 2;
           e   += PRECISION;
@@ -829,7 +794,7 @@ extern TEngine_Instance engineInstance;
 /* Description: Computes the x-coordinates of a descending bezier arc       */
 /*              and stores them in the render pool.                         */
 /*                                                                          */
-/* Input:       None.  Arc is taken from the top of the Bezier stack.       */
+/* Input:       None. Arc is taken from the top of the Bezier stack.        */
 /*                                                                          */
 /* Returns:     SUCCESS on success.                                         */
 /*              FAILURE on Render Pool overflow.                            */
@@ -873,51 +838,36 @@ extern TEngine_Instance engineInstance;
 
   static Bool _near  Line_To( RAS_ARGS Long  x, Long  y )
   {
-    /* First, detect a change of direction */
+    TStates  newState;
 
-    switch ( ras.state )
+
+    /* Horizontal segments don't change the profile and don't */
+    /* contribute any scanline intersections.                 */
+    if ( y != ras.lastY )
     {
-    case Unknown:
-      if ( y > ras.lastY )
+      newState = y > ras.lastY ? Ascending : Descending;
+
+      /* Detect a change of direction. */
+      if ( ras.state != newState )
       {
-        if ( New_Profile( RAS_VARS  Ascending ) ) return FAILURE;
-      } 
-      else if ( y < ras.lastY )
-      {
-          if ( New_Profile( RAS_VARS  Descending ) ) return FAILURE;
+        if ( ras.state != Unknown && End_Profile( RAS_VAR ) )
+          return FAILURE;
+
+        if ( New_Profile( RAS_VARS newState ) )
+          return FAILURE;
       }
-      break;
 
-    case Ascending:
-      if ( y < ras.lastY )
+      /* Compute the line according to its direction. */
+      if ( newState == Ascending )
       {
-        if ( End_Profile( RAS_VAR ) ||
-             New_Profile( RAS_VARS  Descending ) ) return FAILURE;
+        if ( Line_Up( RAS_VARS ras.lastX, ras.lastY, x, y, ras.minY, ras.maxY ) )
+          return FAILURE;
       }
-      break;
-
-    case Descending:
-      if ( y > ras.lastY )
+      else
       {
-        if ( End_Profile( RAS_VAR ) ||
-             New_Profile( RAS_VARS  Ascending ) ) return FAILURE;
+        if ( Line_Down( RAS_VARS ras.lastX, ras.lastY, x, y, ras.minY, ras.maxY ) )
+          return FAILURE;
       }
-      break;
-    }
-
-    /* Then compute the lines */
-
-    if ( ras.state == Ascending )
-    {
-      if ( Line_Up ( RAS_VARS  ras.lastX, ras.lastY,
-                     x, y, ras.minY, ras.maxY ) )
-        return FAILURE;
-    }
-    else if ( ras.state == Descending )
-    {
-      if ( Line_Down( RAS_VARS ras.lastX, ras.lastY,
-                      x, y, ras.minY, ras.maxY ) )
-        return FAILURE;
     }
 
     ras.lastX = x;
@@ -1011,7 +961,7 @@ extern TEngine_Instance engineInstance;
 
         /* compute */
 
-        switch ( ras.state )
+        switch ( state_bez )
         {
         case Ascending:
           if ( Bezier_Up ( RAS_VARS ras.minY, ras.maxY ) )
@@ -1194,8 +1144,6 @@ extern TEngine_Instance engineInstance;
 
 
     ras.fProfile         = NULL;
-    ras.joint            = FALSE;
-    ras.fresh            = FALSE;
     ras.maxBuff          = ras.sizeBuff - AlignProfileSize;
     ras.numTurns         = 0;
     ras.cProfile         = (PProfile)ras.top;
@@ -1232,62 +1180,7 @@ extern TEngine_Instance engineInstance;
     if (Finalize_Profile_Table( RAS_VAR ))
       return FAILURE;
 
-    return (ras.top < ras.maxBuff ? SUCCESS : FAILURE );
-  }
-
-
-/************************************************/
-/*                                              */
-/*  InsNew :                                    */
-/*                                              */
-/*    Inserts a new Profile in a linked list.   */
-/*                                              */
-/************************************************/
-
-  static void _near  InsNew( PProfileList  list,
-                             PProfile      profile )
-  {
-    PProfile* insert_point = list;
-    PProfile  current      = *insert_point;
-
-
-    while (current && current->X < profile->X) {
-        insert_point = &current->link;
-        current = *insert_point;
-    }
-
-    profile->link = current;
-    *insert_point = profile;
-  }
-
-
-/*************************************************/
-/*                                               */
-/*  DelOld :                                     */
-/*                                               */
-/*    Removes an old Profile from a linked list. */
-/*                                               */
-/*************************************************/
-
-  static void _near  DelOld( PProfileList  list,
-                             PProfile      profile )
-  {
-    PProfile* previous = list;
-    PProfile current = *previous;
-
-
-    while (current) {
-        if (current == profile) {
-            *previous = current->link;
-            return;
-        }
-
-        previous = &current->link;
-        current = *previous;
-    }
-
-    /* we should never get there, unless the Profile was not part of */
-    /* the list.                                                     */
+    return SUCCESS;
   }
 
 
@@ -1323,42 +1216,34 @@ extern TEngine_Instance engineInstance;
 
   static void _near  Sort( PProfileList  list )
   {
-    PProfile  *old, current, next;
+    PProfile  *insert, current, next;
 
-
-    /* First, set the new X coordinate of each profile */
+    /* Update each profile exactly once before sorting. */
     Update( *list );
 
-    /* Then sort them */
-    old     = list;
-    current = *old;
-
+    current = *list;
     if ( !current )
       return;
 
-    next = current->link;
-
-    while ( next )
+    while ( (next = current->link) != NULL )
     {
       if ( current->X <= next->X )
       {
-        old     = &current->link;
-        current = *old;
-
-        if ( !current )
-          return;
+        current = next;
       }
       else
       {
-        *old          = next;
+        /* Remove the misplaced profile from behind current. */
         current->link = next->link;
-        next->link    = current;
 
-        old     = list;
-        current = *old;
+        /* current->X > next->X guarantees a stopping point. */
+        insert = list;
+        while ( (*insert)->X <= next->X )
+          insert = &(*insert)->link;
+
+        next->link = *insert;
+        *insert    = next;
       }
-
-      next = current->link;
     }
   }
 
@@ -1374,8 +1259,8 @@ extern TEngine_Instance engineInstance;
 
   static void _near  Vertical_Sweep_Init( RAS_ARGS Short*  min )
   {
-    ras.traceOfs  = ( ras.target.rows - 1 - *min ) * ras.target.cols;
-    ras.traceIncr = -ras.target.cols;
+    ras.traceOfs  = ( ras.bRows - 1 - *min ) * ras.bCols;
+    ras.traceIncr = -ras.bCols;
   }
 
 
@@ -1397,7 +1282,7 @@ extern TEngine_Instance engineInstance;
     if ( x2-x1-PRECISION <= 1 )
       e2 = e1;
     else
-      e2 = TRUNC( FLOOR( x2 ) );
+      e2 = TRUNC( x2 );
 
     if ( e2 >= 0 && e1 < ras.bWidth )
     {
@@ -1538,45 +1423,35 @@ extern TEngine_Instance engineInstance;
 /*                                                                     */
 /***********************************************************************/
 
-  static void _near  Vertical_Region_Sweep_Init( RAS_ARGS Short*  min )
+  static void _near  Null_Sweep_Init( RAS_ARGS Short* min )
   {
-    (void)min;
-
-    ras.traceOfs         = 0;
-    ras.traceIncr        = 0;
-    ras.traceOfsLastLine = -1;
+    (void)raster, (void)min;
   }
 
-  static void _near  Vertical_Region_Sweep_Span( RAS_ARGS Short       y,
-                                                          TT_F26Dot6  x1,
-                                                          TT_F26Dot6  x2 )
+  static void _near  Vertical_Region_Sweep_Span( RAS_ARGS Short  y,
+                                                     TT_F26Dot6  x1,
+                                                     TT_F26Dot6  x2 )
   {
     Short   e1     = TRUNC( CEILING( x1 ) );
-    Short   e2     = TRUNC( FLOOR( x2 ) );
-    PShort  target = ( (PShort)ras.bTarget ) + ras.traceOfs;;
+    Short   e2     = TRUNC( x2 );
+    PShort  target = ( (PShort)ras.bTarget ) + ras.traceOfs;
 
 
-    if ( ras.traceIncr == 0 )
-      target[ras.traceIncr++] = y;
+    (void)y;
 
-    if ( e2 >= 0 && e1 < ras.bWidth )   
+    if ( e2 >= 0 && e1 < ras.bWidth )
     {
       if ( e1 < 0 )           e1 = 0;
       if ( e2 >= ras.bWidth ) e2 = ras.bWidth-1;
+
+      /* A subpixel span can contain no whole pixel after rounding. */
+      if ( e1 > e2 ) return;
 
       target[ras.traceIncr++] = ( Short ) e1;
       target[ras.traceIncr++] = ( Short ) e2;
     }
   }
 
-  static void _near  Vertical_Region_Sweep_Drop( RAS_ARGS Short       y,
-                                                          TT_F26Dot6  x1,
-                                                          TT_F26Dot6  x2,
-                                                          PProfile    left,
-                                                          PProfile    right )
-  {
-    (void)raster, (void)y, (void)x1, (void)x2, (void)left, (void)right;
-  } 
 
   static void _near  Vertical_Region_Sweep_Step( RAS_ARGS Short y )
   {
@@ -1584,14 +1459,9 @@ extern TEngine_Instance engineInstance;
     PShort  targetLastLine = ( (PShort)ras.bTarget ) + ras.traceOfsLastLine;
 
 
-    /* special case: the current line was empty */
-
-    if ( ras.traceIncr == 0 )
-      target[ras.traceIncr++] = y;
-      
-
     /* finish current line */
 
+    target[0] = y;
     target[ras.traceIncr++] = (Short)EOREGREC;
 
 
@@ -1600,8 +1470,8 @@ extern TEngine_Instance engineInstance;
     if ( ( ras.traceOfsLastLine > -1 ) &&
          ( MEM_Cmp( targetLastLine + 1, target + 1, ( ras.traceIncr - 1 ) * sizeof( Short ) ) == 0 ) )
     {
-      *targetLastLine = *target;
-      ras.traceIncr   = 0;
+      *targetLastLine = y;
+      ras.traceIncr   = 1;
       return;
     }   
 
@@ -1610,16 +1480,7 @@ extern TEngine_Instance engineInstance;
 
     ras.traceOfsLastLine = ras.traceOfs;
     ras.traceOfs         += ras.traceIncr;
-    ras.traceIncr        = 0;
-  }
-
-  static void _near  Region_Sweep_Finish( RAS_ARG )
-  {
-    Short*  target = ( (PShort)ras.bTarget ) + ras.traceOfs;
-
-
-    target[ras.traceIncr++] = (Short)EOREGREC;
-    ras.target.size = ( ras.traceOfs + ras.traceIncr ) * sizeof( Short );
+    ras.traceIncr        = 1;
   }
 
 #endif  /* __GEOS__ */
@@ -1634,12 +1495,7 @@ extern TEngine_Instance engineInstance;
 /*                                                                     */
 /***********************************************************************/
 
-  static void _near  Horizontal_Sweep_Init( RAS_ARGS Short*  min )
-  {
-    (void)raster, (void)min;
-  }
-
-
+ 
   static void _near  Horizontal_Sweep_Span( RAS_ARGS Short y,
                                                      TT_F26Dot6  x1,
                                                      TT_F26Dot6  x2 )
@@ -1657,10 +1513,10 @@ extern TEngine_Instance engineInstance;
       {
         e1 = TRUNC( e1 );
 
-        if ( e1 >= 0 && e1 < ras.target.rows )
+        if ( e1 >= 0 && e1 < ras.bRows )
         {
           bits = ras.bTarget + (y >> 3);
-          bits[(ras.target.rows-1 - e1) * ras.target.cols] |= ((Byte)(0x80 >> (y  & 7)));
+          bits[(ras.bRows-1 - e1) * ras.bCols] |= ((Byte)(0x80 >> (y  & 7)));
         }
       }
     }
@@ -1718,10 +1574,10 @@ extern TEngine_Instance engineInstance;
 
           bits = ras.bTarget + (y >> 3);
 
-          bits += (ras.target.rows-1-e1) * ras.target.cols;
+          bits += (ras.bRows-1-e1) * ras.bCols;
 
-          if ( e1 >= 0              &&
-               e1 < ras.target.rows &&
+          if ( e1 >= 0        &&
+               e1 < ras.bRows &&
                *bits & ((Byte)(0x80 >> (y &  7))) )
             return;
 
@@ -1744,8 +1600,8 @@ extern TEngine_Instance engineInstance;
 
     e1 = TRUNC( e1 );
 
-    if ( e1 >= 0 && e1 < ras.target.rows )
-        bits[(ras.target.rows-1-e1) * ras.target.cols] |= (Byte)(0x80 >> (y  & 7));
+    if ( e1 >= 0 && e1 < ras.bRows )
+        bits[(ras.bRows-1-e1) * ras.bCols] |= (Byte)(0x80 >> (y  & 7));
   }
 
 
@@ -1960,11 +1816,9 @@ extern TEngine_Instance engineInstance;
 
   static Bool _near  Draw_Sweep( RAS_ARG )
   {
-    Short  y, y_change, y_height;
-
+    Short     y, y_change;
     PProfile  P, Q, P_Left, P_Right;
-
-    Short  min_Y, bottom, dropouts;
+    Short     min_Y, dropouts;
 
 #ifdef TT_CONFIG_OPTION_GRAY_SCALING
     Short  max_Y, top;
@@ -1984,24 +1838,21 @@ extern TEngine_Instance engineInstance;
 #ifdef TT_CONFIG_OPTION_GRAY_SCALING
     max_Y = (short)TRUNC( ras.minY );
 #endif
-    min_Y = (short)TRUNC( ras.maxY );
 
     while ( P )
     {
       Q = P->link;
 
-      bottom = P->start;
 #ifdef TT_CONFIG_OPTION_GRAY_SCALING
       top    = P->start + P->height-1;
 #endif
 
-      if ( min_Y > bottom ) min_Y = bottom;
 #ifdef TT_CONFIG_OPTION_GRAY_SCALING
       if ( max_Y < top    ) max_Y = top;
 #endif
 
-      P->X = 0;
-      InsNew( &wait, P );
+      P->link = wait;
+      wait    = P;
 
       P = Q;
     }
@@ -2013,6 +1864,10 @@ extern TEngine_Instance engineInstance;
       return FAILURE;
     }
 
+    /* The Y-turn table is sorted in ascending order. */
+
+    min_Y = (Short)ras.sizeBuff[-ras.numTurns--];
+
     /* Now inits the sweep */
 
 #ifdef TT_CONFIG_OPTION_GRAY_SCALING
@@ -2021,47 +1876,41 @@ extern TEngine_Instance engineInstance;
     ras.Proc_Sweep_Init( RAS_VARS  &min_Y );
 #endif
 
-    /* Then compute the distance of each profile from min_Y */
-
-    P = wait;
-
-    while ( P )
-    {
-      P->countL = P->start - min_Y;
-      P = P->link;
-    }
-
     /* Let's go */
 
-    y        = min_Y;
-    y_height = 0;
-
-    if ( ras.numTurns > 0 &&
-         ras.sizeBuff[-ras.numTurns] == min_Y )
-      --ras.numTurns;
+    y = min_Y;
 
     while ( ras.numTurns > 0 )
     {
       /* look in the wait list for new activations */
 
-      P = wait;
-
-      while ( P )
       {
-        Q = P->link;
-        P->countL -= y_height;
-        if ( P->countL == 0 )
+        PProfile  *aP, P;
+
+        aP = &wait;
+        while ( (P = *aP) != NULL )
         {
-          DelOld( &wait, P );
 
-          switch ( P->flow )
+          if ( P->start <= y )
           {
-            case TT_Flow_Up:    InsNew( &draw_left,  P ); break;
-            case TT_Flow_Down:  InsNew( &draw_right, P ); break;
-          } 
-        }
+            *aP = P->link;    /* unlink directly, don't advance aP */
 
-        P = Q;
+            switch ( P->flow )
+            {
+              case TT_Flow_Up:
+                P->link   = draw_left;
+                draw_left = P;
+                break;
+
+              case TT_Flow_Down:
+                P->link    = draw_right;
+                draw_right = P;
+                break;
+            }
+          }
+          else
+            aP = &P->link;
+        }
       }
 
       /* Sort the drawing lists */
@@ -2070,7 +1919,6 @@ extern TEngine_Instance engineInstance;
       Sort( &draw_right );
 
       y_change = (Short)ras.sizeBuff[-ras.numTurns--];
-      y_height = y_change - y;
 
       while ( y < y_change )
       {
@@ -2094,22 +1942,16 @@ extern TEngine_Instance engineInstance;
             x2 = xs;
           }
 
-          if ( x2-x1 <= PRECISION )
+          if ( x2-x1 <= PRECISION && ras.dropOutControl != 0)
           {
             e1 = FLOOR( x1 );
             e2 = CEILING( x2 );
 
-            if ( ras.dropOutControl != 0 &&
-                 (e1 > e2 || e2 == e1 + PRECISION) )
+            if ( e1 > e2 || e2 == e1 + PRECISION )
             {
               /* a drop out was detected */
 
-              P_Left ->X = x1;
-              P_Right->X = x2;
-
-              /* mark profile for drop-out processing */
-              P_Left->countL = 1;
-              ++dropouts;
+              dropouts = 1;
 
               goto Skip_To_Next;
             }
@@ -2147,31 +1989,29 @@ extern TEngine_Instance engineInstance;
       }
 
       /* Now finalize the profiles that needs it */
-
       {
-        PProfile  Q, P;
-        P = draw_left;
-        while ( P )
+        PProfile  *aP, P;
+      
+        aP = &draw_left;
+        while ( (P = *aP) != NULL )
         {
-          Q = P->link;
           if ( P->height == 0 )
-            DelOld( &draw_left, P );
-          P = Q;
+            *aP = P->link;    /* unlink dead profile, don't advance aP */
+          else
+            aP = &P->link;    /* profile lives, move forward */
         }
-      }
-
-      {
-        PProfile  Q, P = draw_right;
-        while ( P )
+      
+        aP = &draw_right;
+        while ( (P = *aP) != NULL )
         {
-          Q = P->link;
           if ( P->height == 0 )
-            DelOld( &draw_right, P );
-          P = Q;
+            *aP = P->link;
+          else
+            aP = &P->link;
         }
       }
     }
-
+  
 #ifdef TT_CONFIG_OPTION_GRAY_SCALING
     /* for gray-scaling, flushes the bitmap scanline cache */
     while ( y <= max_Y )
@@ -2190,14 +2030,29 @@ Scan_DropOuts :
 
     while ( P_Left )
     {
-      if ( P_Left->countL )
+      x1 = P_Left ->X;
+      x2 = P_Right->X;
+
+      if ( x1 > x2 )
       {
-        P_Left->countL = 0;
-        ras.Proc_Sweep_Drop( RAS_VARS  y,
-                                       P_Left->X,
-                                       P_Right->X,
-                                       P_Left,
-                                       P_Right );
+        xs = x1;
+        x1 = x2;
+        x2 = xs;
+      }
+
+      if ( x2 - x1 <= PRECISION )
+      {
+        e1 = FLOOR( x1 );
+        e2 = CEILING( x2 );
+
+        if ( e1 > e2 || e2 == e1 + PRECISION )
+        {
+          ras.Proc_Sweep_Drop( RAS_VARS  y,
+                               x1,
+                               x2,
+                               P_Left,
+                               P_Right );
+        }
       }
 
       P_Left  = P_Left->link;
@@ -2221,65 +2076,63 @@ Scan_DropOuts :
 /*                                                                          */
 /****************************************************************************/
 
-  static TT_Error  Render_Single_Pass( RAS_ARGS Bool  flipped )
+  static TT_Error _near Render_Single_Pass( RAS_ARGS Bool  flipped )
   {
-    Short  i, j, k;
-    Int    band_top = 0;
+    Short     i, j, k;
+    TBand     band;
+    Int       band_top = 1;
+    PStorage  buffer;
 
 
-    while ( band_top >= 0 )
+    buffer = ras.sizeBuff - ( RASTER_RENDER_POOL_SIZE >> 2 );
+
+    while ( band_top > 0 )
     {
-      ras.maxY = (Long)ras.band_stack[band_top].y_max * PRECISION;
-      ras.minY = (Long)ras.band_stack[band_top].y_min * PRECISION;
+      band = ras.band_stack[--band_top];
 
-      ras.top = MemDeref( ras.buffer );
+      ras.maxY = (Long)band.y_max * PRECISION;
+      ras.minY = (Long)band.y_min * PRECISION;
+
+      ras.top = buffer;
 
       ras.error = Raster_Err_None;
 
       if ( Convert_Glyph( RAS_VARS  flipped ) )
       {
-        if ( ras.error != Raster_Err_Overflow ) return FAILURE;
-
-        ras.error = Raster_Err_None;
+        if ( ras.error != Raster_Err_Overflow ) return ras.error;
 
         /* sub-banding */
 
-        i = ras.band_stack[band_top].y_min;
-        j = ras.band_stack[band_top].y_max;
+        i = band.y_min;
+        j = band.y_max;
+
+        if ( i >= j || band_top > MaxBand - 2 )
+          return ras.error;
 
         k = ( i + j ) >> 1;
 
-        if ( band_top >= 7 || k < i )
-          return Raster_Err_Invalid;
+        /* LIFO order: push upper first, lower second. */
+        ras.band_stack[band_top].y_min = k + 1;
+        ras.band_stack[band_top].y_max = j;
+        ++band_top;
 
-        ras.band_stack[band_top+1].y_min = k;
-        ras.band_stack[band_top+1].y_max = j;
-        ras.band_stack[band_top].y_max = k - 1;
-
+        ras.band_stack[band_top].y_min = i;
+        ras.band_stack[band_top].y_max = k;
         ++band_top;
       }
       else
-      {
         if ( ras.fProfile )
-        {
           if ( Draw_Sweep( RAS_VAR ) ) return ras.error;
-        }
-        else
-          ras.Proc_Sweep_Init( RAS_VAR, 0 );
-
-        --band_top;
-      }
     }
 
     return TT_Err_Ok;
   }
 
-  LOCAL_FUNC
-  static void Initialize_Raster_Instance( RAS_ARGS TT_Outline*  glyph )
+  
+  static void _near Initialize_Raster_Instance( RAS_ARGS TT_Outline*  glyph )
   {
     ras.outs      = glyph->contours;
     ras.flags     = glyph->flags;
-    ras.nPoints   = glyph->n_points;
     ras.nContours = glyph->n_contours;
     ras.coords    = glyph->points;
 
@@ -2312,8 +2165,6 @@ EC( ECCheckMemHandle( ras.buffer ) );
 EC( ECCheckBounds( (void*)target_map ) );
 
 
-    ras.target = *target_map;
-
     Initialize_Raster_Instance( RAS_VARS glyph );
 
     /* Vertical Sweep */
@@ -2323,10 +2174,12 @@ EC( ECCheckBounds( (void*)target_map ) );
     ras.Proc_Sweep_Step   = Vertical_Sweep_Step;
 
     ras.band_stack[0].y_min = 0;
-    ras.band_stack[0].y_max = ras.target.rows - 1;
+    ras.band_stack[0].y_max = target_map->rows - 1;
 
-    ras.bWidth  = ras.target.width;
-    ras.bTarget = (Byte*)ras.target.bitmap;
+    ras.bRows   = target_map->rows;
+    ras.bCols   = target_map->cols;
+    ras.bWidth  = target_map->width;
+    ras.bTarget = (PByte)target_map->bitmap;
 
     /* lock renderpool cache */
     LOCK_RENDER_POOL;
@@ -2336,15 +2189,15 @@ EC( ECCheckBounds( (void*)target_map ) );
 
     /* Horizontal Sweep */
 
-    if ( glyph->second_pass && ras.dropOutControl != 0 )
+    if ( ras.dropOutControl != 0 )
     {
-      ras.Proc_Sweep_Init   = Horizontal_Sweep_Init;
+      ras.Proc_Sweep_Init   = Null_Sweep_Init;
       ras.Proc_Sweep_Span   = Horizontal_Sweep_Span;
       ras.Proc_Sweep_Drop   = Horizontal_Sweep_Drop;
       ras.Proc_Sweep_Step   = Horizontal_Sweep_Step;
 
       ras.band_stack[0].y_min = 0;
-      ras.band_stack[0].y_max = ras.target.width - 1;
+      ras.band_stack[0].y_max = ras.bWidth - 1;
 
       error = Render_Single_Pass( RAS_VARS  1 );
     }
@@ -2381,22 +2234,25 @@ EC( ECCheckMemHandle( ras.buffer ) );
 EC( ECCheckBounds( (void*)map ) );
 
 
-    ras.target = *map;
-
     Initialize_Raster_Instance( RAS_VARS glyph );
 
-    /* Vertical Sweep */
-  
-    ras.Proc_Sweep_Init   = Vertical_Region_Sweep_Init;
+    /* disable drop-out control */
+    ras.dropOutControl = 0;
+
+    /* Region rendering disables drop-out control, so Proc_Sweep_Drop */
+    /* is never called and does not need to be initialized here.      */
+    ras.Proc_Sweep_Init   = Null_Sweep_Init;
     ras.Proc_Sweep_Span   = Vertical_Region_Sweep_Span;
-    ras.Proc_Sweep_Drop   = Vertical_Region_Sweep_Drop;
     ras.Proc_Sweep_Step   = Vertical_Region_Sweep_Step;
 
     ras.band_stack[0].y_min = 0;
-    ras.band_stack[0].y_max = ras.target.rows - 1;
+    ras.band_stack[0].y_max = map->rows - 1;
+    ras.bWidth              = map->cols;
+    ras.bTarget             = (PByte)map->bitmap;
 
-    ras.bWidth  = ras.target.cols;
-    ras.bTarget = (PByte)ras.target.bitmap;
+    ras.traceOfs         = 0;
+    ras.traceOfsLastLine = -1;
+    ras.traceIncr        = 1;
 
 
     /* lock renderpool cache */
@@ -2405,8 +2261,8 @@ EC( ECCheckBounds( (void*)map ) );
     if ( (error = Render_Single_Pass( RAS_VARS 0 )) != 0 )
       goto Fin;
 
-    Region_Sweep_Finish( RAS_VAR );
-    map->size = ras.target.size;
+    ((PShort)ras.bTarget)[ras.traceOfs] = (Short)EOREGREC;
+    map->size = ( ras.traceOfs + 1 ) * sizeof( Short );
 
   Fin:
     UNLOCK_RENDER_POOL;
@@ -2415,15 +2271,10 @@ EC( ECCheckBounds( (void*)map ) );
 
 #endif  /* __GEOS__ */
 
-static void Lock_Render_Pool( RAS_ARGS  TT_Outline*  glyph )
+static void Lock_Render_Pool( RAS_ARG )
 {
-  /* estimated size of the renderpool */
-  TT_UShort   renderpoolSize = ( glyph->y_ppem >> 3 ) * RASTER_RENDER_POOL_FACTOR 
-                                                      + RASTER_RENDER_POOL_MIN_SIZE;
-
-  MemReAlloc( ras.buffer, renderpoolSize, HAF_NO_ERR | HAF_LOCK);
-
-  ras.sizeBuff = (PStorage)MemDeref( ras.buffer ) + ( renderpoolSize >> 2 );
+  ras.sizeBuff = (PStorage)MemLock( ras.buffer ) + 
+                    ( RASTER_RENDER_POOL_SIZE >> 2 );
 }
 
 
@@ -2473,8 +2324,8 @@ static void Lock_Render_Pool( RAS_ARGS  TT_Outline*  glyph )
 #endif
 
     ras->buffer = MemAllocSetOwner( GeodeGetCodeProcessHandle(), 
-                      RASTER_RENDER_POOL_INITIAL,
-                      HF_DISCARDABLE | HF_DISCARDED | HF_SHARABLE | HF_SWAPABLE, 
+                      RASTER_RENDER_POOL_SIZE,
+                      HF_SHARABLE | HF_SWAPABLE, 
                       HAF_NO_ERR );
 
     ras->error  = Raster_Err_None;

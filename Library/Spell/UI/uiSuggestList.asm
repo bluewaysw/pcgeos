@@ -20,6 +20,10 @@ DESCRIPTION:
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
 
+; For each notified misspelling the Standard GPC embedded list can fill the
+; replacement field before initializing its rows. Manual row selection and
+; automatic first selection share the same edit operation. The retained
+; ICBuff supplies alternatives when the popup subsequently requests a label.
 SpellClassStructures	segment	resource
 	SuggestListClass	
 SpellClassStructures	ends
@@ -89,6 +93,9 @@ REVISION HISTORY:
 	atw	2/ 6/91		Initial version
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+; On a user selection, fetch the source displayed for this word and the
+; selected alternate from the retained ICBuff. Update the replacement field
+; only when the application enables a replace feature and the result has text.
 SuggestListSelectEntry	method	dynamic SuggestListClass,
 					MSG_SUGGEST_LIST_SELECT_ENTRY
 	bufHandle	local	hptr	\
@@ -157,6 +164,17 @@ exit:
 setText:
 	push	bp
 	lea	cx, altString		;SS:CX <- null-term'd replace string
+	call	ApplySpellReplacement
+	pop	bp
+	jmp	exit
+SuggestListSelectEntry	endp
+
+; SS:CX is a verified replacement for the retained word.
+; SS:CX points to terminated text on the caller's stack. Replace the entire
+; dialog replacement field synchronously with VTRF_USER_MODIFICATION so its
+; edit notification can enable Replace. Then select its text and give it focus.
+; This helper changes the dialog field only. The caller preserves its BP frame.
+ApplySpellReplacement proc near
 	mov	dx, size VisTextReplaceParameters
 	sub	sp, dx
 	mov	bp, sp			;SS:BP <- VisTextReplaceParameters
@@ -176,9 +194,8 @@ setText:
 	call	ObjCallInstanceNoLock
 	mov	ax, MSG_META_GRAB_FOCUS_EXCL
 	call	ObjCallInstanceNoLock
-	pop	bp
-	jmp	exit
-SuggestListSelectEntry	endp
+	ret
+ApplySpellReplacement endp
 
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -317,22 +334,7 @@ endif
 
 	mov	ax,MSG_GEN_DYNAMIC_LIST_INITIALIZE
 	clr	cx
-ifdef GPC_SPELL
-	call	ObjCallInstanceNoLock
-	mov	bx, ds:[LMBH_handle]
-	mov	ax, MSG_SUGGEST_LIST_GENERATE_SUGGESTIONS
-	mov	di, mask MF_FORCE_QUEUE
-	call	ObjMessage
-	mov	ax, MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION
-	clr	cx, dx			;Select the first item in the list
-	mov	di, mask MF_FORCE_QUEUE
-	call	ObjMessage
-	mov	ax, MSG_SUGGEST_LIST_SELECT_ENTRY
-	mov	di, mask MF_FORCE_QUEUE
-	GOTO	ObjMessage
-else
 	GOTO	ObjCallInstanceNoLock
-endif
 SuggestListReset	endp
 
 
@@ -393,6 +395,10 @@ REVISION HISTORY:
 	atw	9/30/92		Initial version
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+; Populate the ordinary list on demand. A disabled list or a retained client
+; means there is no new generation to do. Otherwise acquire the controller's
+; ICBuff, generate alternatives once and initialize the appropriate list UI.
+; The separate modal list additionally selects its first row and enables use.
 SuggestListGenerateSuggestions	method	SuggestListClass, 
 				MSG_SUGGEST_LIST_GENERATE_SUGGESTIONS
 	.enter
@@ -436,31 +442,7 @@ EC <	ERROR_Z	CONTROLLER_OBJECT_INTERNAL_ERROR			>
 	; target object.  If SuggestListGenerateSuggestions blocks, we can
 	; get an empty suggestion list, but this is harmless - brianc 10/28/94
 	;
-	call	HandleP
-	mov	ax, ST_CORRECT
-	call	ICSetTask
-
-;	Get alternates
-
-	push	bx
-	push	ds, si
-FXIP <	clr	si							>
-FXIP <	push	si							>
-FXIP <	segmov	ds, ss, si						>
-FXIP <	mov	si, sp			;ds:si = ptr to null str	>
-NOFXIP<	segmov	ds, cs							>
-NOFXIP<	mov	si, offset nullString					>
-5$:
-	call	ICSpl			;Keep looping until we have all the
-					; alternates
-	cmp	ax, IC_RET_FOUND	;As long as we find alternates, branch
-	jz	5$			; to get more
-FXIP <	pop	si			;restore the stack		>
-	pop	ds, si
-	pop	bx
-	call	HandleV
-
-	call	ICGetNumAlts
+	call	GenerateSpellAlternates
 	mov_tr	cx, ax
 	jcxz	noItems
 initList:
@@ -531,6 +513,101 @@ informUser:
 	jmp	exit
 SuggestListGenerateSuggestions	endp
 	
+; Use the buffer and the original word that the controller already has.
+; Both belong to the current, synchronous unknown-word notification.
+ifdef GPC_SPELL
+; CX is the active ICBuff. DX:BP addresses the original word during the call.
+; Store the handle for later row requests and render alternate zero with the
+; original spelling for punctuation. Reset the field's modified state so the
+; next programmatic edit can trigger the normal first-edit notification.
+; Initialize the list after updating the field. An empty result still has
+; a placeholder row, while AX returns the actual alternative count of zero.
+SuggestListFirstAlternate method dynamic SuggestListClass,
+                                    MSG_SUGGEST_LIST_FIRST_ALTERNATE
+    wordPtr local fptr
+    alternatives local word
+    altString local SPELL_MAX_WORD_LENGTH dup (char)
+    mov     bx, bp
+    .enter
+    movdw   wordPtr, dxbx
+    mov     ds:[di].SLI_icBuff, cx
+    mov     bx, cx
+    call    GenerateSpellAlternates
+    mov     alternatives, ax
+    tst     ax
+    jz      haveCount
+    push    ds, si
+    lds     si, wordPtr
+    segmov  es, ss
+    lea     di, altString
+    clr     ax
+    call    ICGetAlternate
+    pop     ds, si
+    tst     altString[0]
+    jz      haveCount
+
+    ; Set the field before requesting item labels for the entire popup.
+    push    si, bp
+    mov     si, offset SpellReplaceText
+    mov     ax, MSG_VIS_TEXT_SET_NOT_USER_MODIFIED
+    push    bp
+    call    ObjCallInstanceNoLock
+    pop     bp
+    lea     cx, altString
+    call    ApplySpellReplacement
+    pop     si, bp
+haveCount:
+    mov     cx, alternatives
+    tst     cx
+    jnz     haveRows
+    inc     cx                        ; ordinary popup has its empty-list label
+haveRows:
+    push    bp
+    mov     ax, MSG_GEN_DYNAMIC_LIST_INITIALIZE
+    call    ObjCallInstanceNoLock
+    mov     ax, MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION
+    clr     cx, dx
+    call    ObjCallInstanceNoLock
+    pop     bp
+    mov     ax, alternatives
+    .leave
+    ret
+SuggestListFirstAlternate endm
+endif
+
+; BX is the retained ICBuff. Serialize its correction task while ICSpl
+; advances the iterator with an empty input until it stops returning FOUND.
+; Release the semaphore and return the engine's alternative count in AX.
+; The caller can obtain individual strings with ICGetAlternate.
+GenerateSpellAlternates proc near
+	call	HandleP
+	mov	ax, ST_CORRECT
+	call	ICSetTask
+
+;	Get alternates
+
+	push	bx
+	push	ds, si
+FXIP <	clr	si							>
+FXIP <	push	si							>
+FXIP <	segmov	ds, ss, si						>
+FXIP <	mov	si, sp			;ds:si = ptr to null str	>
+NOFXIP<	segmov	ds, cs							>
+NOFXIP<	mov	si, offset nullString					>
+5$:
+	call	ICSpl			;Keep looping until we have all the
+					; alternates
+	cmp	ax, IC_RET_FOUND	;As long as we find alternates, branch
+	jz	5$			; to get more
+FXIP <	pop	si			;restore the stack		>
+	pop	ds, si
+	pop	bx
+	call	HandleV
+
+	call	ICGetNumAlts
+	ret
+GenerateSpellAlternates endp
+
 SBCS <nullString	char	0					>
 DBCS <nullString	wchar	0					>
 

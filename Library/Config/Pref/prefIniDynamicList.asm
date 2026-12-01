@@ -108,7 +108,12 @@ PIDLPrefDynamicListBuildArray	method dynamic PrefIniDynamicListClass,
 		pop	bx			; chunk array -> *ds:bx
 		mov	di, cs
 		mov	ax, offset BuildArrayCallBack
-		mov	bp, InitFileReadFlags< IFCC_INTACT, 0,1,0>
+	;
+	; Enumerate the visible list (factory entries of all lower INI
+	; files plus local entries), not just the primary file: a list
+	; shipped in a read-only lower INI file must show up as well.
+	;
+		mov	bp, InitFileReadFlags< IFCC_INTACT, 0,0,0>
 		call	InitFileEnumStringSection
 
 		segmov	ds, es, ax

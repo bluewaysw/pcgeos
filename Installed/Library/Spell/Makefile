@@ -4,20 +4,22 @@
 # If you edit it, you will lose your changes, should it be regenerated.
 #
 GEODE           = spell
-UI              = uiSpell.asm thesCtrl.asm uiSuggestList.asm uiManager.asm\
-                  uiEditUserDict.asm uiConstant.def uiSpell.ui thesCtrl.ui\
-                  uiManager.ui uiEditUserDict.ui
-IH              = ihCalls.asm ihManager.asm ihVariables.def ihConstants.def
-ET              = thesC.asm thes.asm etManager.asm etVariable.def\
+IH              = ihCalls.asm ihManager.asm ihConstants.def ihVariables.def
+UI              = uiSuggestList.asm thesCtrl.asm uiSpell.asm\
+                  uiEditUserDict.asm uiManager.asm uiConstant.def\
+                  uiManager.ui uiSpell.ui thesCtrl.ui uiEditUserDict.ui
+ICS             = icsManager.asm geos_localmem.asm spellStrings.asm\
+                  spell.asm icsThread.asm geos_asmcalls.asm spellC.asm\
+                  icsVariable.def icsConstant.def
+OPEN            = spellopen.c geosbridge.h openlex.h olz2.h
+ET              = thesC.asm etManager.asm thes.asm etVariable.def\
                   etConstant.def
-ICS             = spellStrings.asm spell.asm icsManager.asm spellC.asm\
-                  icsThread.asm icsConstant.def icsVariable.def
 UI_TO_RDFS      = uiManager.ui
-OBJS            =
-COMMON          = spellFeatures.h spellConstant.def spellFea.h
-MODULES         = UI IH ET ICS
-CMODULES        =
-SRCS            = $(UI) $(IH) $(ET) $(ICS) $(COMMON)
+OBJS            = spellopen.obj
+COMMON          = spellFea.h spellConstant.def spellFeatures.h
+MODULES         = IH UI ICS ET
+CMODULES        = Open
+SRCS            = $(IH) $(UI) $(ICS) $(OPEN) $(ET) $(COMMON)
 LOBJS           =
 LIBOBJ          = $(DEVEL_DIR)/Include/$(GEODE).ldf
 LIBNAME         = spell

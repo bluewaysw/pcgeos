@@ -1,0 +1,245 @@
+/*%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+PROJECT:    PC/GEOS
+MODULE:     Native PDF Printer Test Application
+FILE:       pdfprint.goc
+
+AUTHOR:     Codex/MeyerK, Nov 2026
+
+ROUTINES:
+    MSG_PRINT_GET_DOC_NAME    - Set the test document name
+    MSG_PRINT_START_PRINTING  - Draw two test pages
+
+REVISION HISTORY:
+    Name            Date        Description
+    ----            ----        -----------
+    Codex/MeyerK    11/07/26    Add GeoWorks-style module header.
+
+DESCRIPTION:
+    Exercise the ordinary GEOS PrintControl printing path.
+    Draw two pages with text, paths, fills and various bitmaps.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%*/
+
+/* Normal PrintControl smoke test for the native PDF PDL driver (#1160).
+ * No direct calls into pdf.lib: this exercises the real application/spooler ABI.
+ */
+@include <stdapp.goh>
+@include <spool.goh>
+#include <fontID.h>
+@class PDFPrintProcessClass, GenProcessClass;
+@endc;
+@classdecl PDFPrintProcessClass, neverSaved;
+
+/* Uncompacted complex bitmaps exercise embedded data and explicit DPI. */
+static const struct { CBitmap header; byte rows[12]; } rgbBitmap = {
+    {{2, 2, BMC_UNCOMPACTED, BMT_COMPLEX | BMF_24BIT}, 0, 2, 0, sizeof(CBitmap), 0, 2, 2},
+    {255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0}
+};
+/* The native dash ABI consumes byte factors despite the C word-array type. */
+static const byte customDash[] = {3, 1, 2, 4};
+static const Point pathTriangle[] = {{430, 480}, {530, 480}, {480, 580}};
+static const Point brushPoints[] = {{300, 145}, {340, 155}, {380, 145}, {420, 160}};
+static const ThreePointArcParams threePointArc = {
+    ACT_CHORD, {{0x8000, 60}, {0, 450}}, {{0x8000, 160}, {0, 410}}, {{0x8000, 260}, {0, 450}}
+};
+static const struct { CBitmap header; byte rows[4]; } monoBitmap = {
+    {{9, 2, BMC_UNCOMPACTED, BMT_COMPLEX | BMF_MONO}, 0, 2, 0, sizeof(CBitmap), 0, 9, 9},
+    {0x80, 0x80, 0x40, 0}
+};
+static const struct { CBitmap header; word count; RGBValue colors[16]; byte rows[4]; } index4Bitmap = {
+    {{3, 2, BMC_UNCOMPACTED, BMT_COMPLEX | BMT_PALETTE | BMF_4BIT}, 0, 2, 0, 70, 20, 3, 2},
+    16, {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 0}}, {0x01, 0x2f, 0x32, 0x1f}
+};
+static const struct { CBitmap header; byte rows[4]; } index8Bitmap = {
+    {{2, 2, BMC_UNCOMPACTED, BMT_COMPLEX | BMF_8BIT}, 0, 2, 0, sizeof(CBitmap), 0, 2, 2},
+    {4, 2, 1, 14}
+};
+static const struct { CBitmap header; byte rows[4]; } packBitmap = {
+    {{16, 2, BMC_PACKBITS, BMT_COMPLEX | BMF_MONO}, 0, 2, 0, sizeof(CBitmap), 0, 16, 4},
+    {0xff, 0xaa, 0xff, 0x55}
+};
+static const struct { CBitmap header; byte rows[12]; } lzgBitmap = {
+    {{4, 2, BMC_LZG, BMT_COMPLEX | BMF_8BIT}, 0, 2, 0, sizeof(CBitmap), 0, 4, 4},
+    {0xf0, 4, 2, 1, 14, 0x60, 0xf0, 14, 1, 2, 4, 0x60}
+};
+static const struct { CBitmap header; byte rows[16]; } maskedBitmap = {
+    {{2, 2, BMC_PACKBITS, BMT_COMPLEX | BMT_MASK | BMF_24BIT}, 0, 2, 0, sizeof(CBitmap), 0, 2, 4},
+    {6, 0x80, 255, 0, 0, 0, 255, 0, 6, 0x40, 0, 0, 255, 255, 255, 0}
+};
+
+@start Application;
+@object GenApplicationClass PDFPrintApp = {
+    GI_visMoniker = "PDF Print Test";
+    GI_comp = @PDFPrintPrimary;
+    gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_WINDOWS) = @PDFPrintPrimary;
+    gcnList(MANUFACTURER_ID_GEOWORKS, MGCNLT_ACTIVE_LIST) = @PDFPrintControl;
+    ATTR_GEN_APPLICATION_PRINT_CONTROL = @PDFPrintControl;
+}
+@end Application;
+
+@start Interface;
+@object GenPrimaryClass PDFPrintPrimary = {
+    GI_visMoniker = "PDF Print Test";
+    GI_comp = @PDFPrintControl;
+}
+@object PrintControlClass PDFPrintControl = {
+    GI_states = @default | GS_ENABLED;
+    PCI_attrs = @default & ~(PCA_PAGE_CONTROLS | PCA_VERIFY_PRINT);
+    PCI_output = (TO_PROCESS);
+    PCI_docNameOutput = (TO_PROCESS);
+    PCI_docSizeInfo = { 595, 842, PT_PAPER, {36, 36, 36, 36} };
+}
+@end Interface;
+
+/***********************************************************************
+ *
+ * MESSAGE:     MSG_PRINT_GET_DOC_NAME
+ *
+ * DESCRIPTION: Set the print-test document name.
+ *
+ * PARAMETERS:  Standard print method context.
+ *
+ * STRATEGY:    Use the application's PrintControl.
+ *
+ * KNOWN BUGS/SIDE EFFECTS/CAVEATS/IDEAS:
+ *              Test application only.
+ *
+ * REVISION HISTORY:
+ *      Codex/MeyerK 11/07/26 Document method.
+ *
+ ***********************************************************************/
+
+@method PDFPrintProcessClass, MSG_PRINT_GET_DOC_NAME {
+    @send printCtrlOD::MSG_PRINT_CONTROL_SET_DOC_NAME("Native PDF smoke test");
+}
+
+/***********************************************************************
+ *
+ * MESSAGE:     MSG_PRINT_START_PRINTING
+ *
+ * DESCRIPTION: Draw two pages of test content.
+ *
+ * PARAMETERS:  Standard print method context.
+ *
+ * STRATEGY:    Use the application's PrintControl.
+ *
+ * KNOWN BUGS/SIDE EFFECTS/CAVEATS/IDEAS:
+ *              Test application only.
+ *
+ * REVISION HISTORY:
+ *      Codex/MeyerK 11/07/26 Document method.
+ *
+ ***********************************************************************/
+
+@method PDFPrintProcessClass, MSG_PRINT_START_PRINTING {
+    word page, hatch;
+    GraphicPattern pattern;
+
+    @call printCtrlOD::MSG_PRINT_CONTROL_SET_TOTAL_PAGE_RANGE(1, 2);
+    for (page = 0; page < 2; ++page) {
+        /* Keep each page's clip and drawing attributes independent. */
+        GrSaveState(gstate);
+        GrSetClipRect(gstate, PCT_REPLACE, 36, 36, 559, 806);
+        GrSetLineColor(gstate, CF_RGB, 255, 0, 0);
+        GrSetLineWidth(gstate, MakeWWFixed(2));
+        GrDrawLine(gstate, 50, 50, 300, 120);
+        GrSetAreaColor(gstate, CF_RGB, 0, 0, 255);
+        GrFillRect(gstate, 60, 180, 200, 260);
+        GrDrawArc(gstate, 300, 50, 400, 120, 30, 300, ACT_OPEN);
+        GrFillArc(gstate, 430, 50, 530, 120, 30, 300, ACT_PIE);
+        GrSetAreaColor(gstate, CF_RGB, 0, 0, 255);
+        GrDrawPoint(gstate, 425, 135);
+        GrDrawPointAtCP(gstate);
+        GrSaveState(gstate);
+        GrSetLineStyle(gstate, LS_DOTTED, 0, (void*)0, 0);
+        GrBrushPolyline(gstate, brushPoints, 4, 3, 8); /* Height/width: device pixels. */
+        GrRestoreState(gstate);
+        GrDrawEllipse(gstate, 60, 300, 260, 400);
+        GrFillEllipse(gstate, 300, 300, 400, 450);
+        GrFillArc3Point(gstate, &threePointArc);
+        GrDrawArc3Point(gstate, &threePointArc);
+        GrDrawRoundRect(gstate, 60, 480, 260, 580, 20);
+        GrMoveTo(gstate, 300, 480);
+        GrFillRoundRectTo(gstate, 400, 600, 20);
+
+        /* White mask pixels must cover green; empty mask pixels stay green. */
+        GrSetAreaColor(gstate, CF_RGB, 0, 180, 0);
+        GrFillRect(gstate, 300, 180, 550, 260);
+        GrSetAreaColor(gstate, CF_RGB, 255, 255, 255);
+        GrSetAreaMaskSys(gstate, SDM_50);
+        GrFillRect(gstate, 300, 180, 360, 260);
+        GrSetAreaMaskSys(gstate, SDM_100);
+        GrSetAreaColor(gstate, CF_RGB, 0, 0, 255);
+        pattern.HP_type = PT_SYSTEM_HATCH;
+        for (hatch = SH_VERTICAL; hatch <= SH_SLANTED_BRICK; ++hatch) {
+            pattern.HP_data = hatch;
+            GrSetAreaPattern(gstate, pattern);
+            GrFillRect(gstate, 370+hatch*30, 180, 395+hatch*30, 260);
+        }
+        pattern.HP_type = PT_SOLID;
+        pattern.HP_data = 0;
+        GrSetAreaPattern(gstate, pattern);
+        GrSetLineMaskSys(gstate, SDM_DIAG_NE);
+        GrSetLineWidth(gstate, MakeWWFixed(8));
+        GrDrawLine(gstate, 60, 285, 260, 285);
+        GrSetLineMaskSys(gstate, SDM_100);
+        GrSetLineWidth(gstate, MakeWWFixed(2));
+
+        /* Exercise native path capture, filling and subsequent outlining. */
+        GrBeginPath(gstate, PCT_REPLACE);
+        GrDrawPolygon(gstate, pathTriangle, 3);
+        GrEndPath(gstate);
+        GrFillPath(gstate, ODD_EVEN);
+        GrDrawPath(gstate);
+        GrSetAreaColor(gstate, CF_RGB, 0, 180, 180);
+
+        /* Overlay a masked bitmap on a colored background. */
+        GrFillRect(gstate, 430, 585, 502, 621);
+        GrDrawBitmap(gstate, 430, 585, (const Bitmap *)&maskedBitmap, 0);
+
+        /* Check font mapping, baseline placement and soft hyphens. */
+        GrSetTextColor(gstate, CF_RGB, 0, 0, 0);
+        GrSetFont(gstate, FID_DTC_URW_SANS, MakeWWFixed(18));
+        GrSetTextMode(gstate, TM_DRAW_BASE, 0);
+        GrDrawText(gstate, 60, 150, page ? "Native PDF page 2" : "Native PDF page 1", 0);
+        GrSetFont(gstate, FID_DTC_URW_SANS, MakeWWFixed(12));
+        GrSetTextMode(gstate, TM_DRAW_OPTIONAL_HYPHENS, 0);
+        GrDrawText(gstate, 60, 615, "Soft: co\037operate / end\037", 0);
+        GrDrawText(gstate, 60, 635, "Nonbreaking: non\036breaking", 0);
+
+        /* Exercise true color, indexed colors and compressed rows. */
+        GrDrawBitmap(gstate, 60, 650, (const Bitmap *)&rgbBitmap, 0);
+        GrDrawBitmap(gstate, 360, 650, (const Bitmap *)&index4Bitmap, 0);
+        GrDrawBitmap(gstate, 450, 650, (const Bitmap *)&index8Bitmap, 0);
+        GrDrawBitmap(gstate, 360, 740, (const Bitmap *)&packBitmap, 0);
+        GrDrawBitmap(gstate, 450, 740, (const Bitmap *)&lzgBitmap, 0);
+
+        /* Test stencil foreground and the native line dash patterns. */
+        GrSetAreaColor(gstate, CF_RGB, 0, 180, 0);
+        GrFillRect(gstate, 200, 650, 272, 666);
+        GrSetAreaColor(gstate, CF_RGB, 255, 0, 0);
+        GrMoveTo(gstate, 200, 650);
+        GrFillBitmapAtCP(gstate, (const Bitmap *)&monoBitmap, 0);
+        GrSetLineStyle(gstate, LS_DASHED, 0, (void*)0, 0);
+        GrDrawLine(gstate, 60, 710, 300, 710);
+        GrSetLineStyle(gstate, LS_CUSTOM, 1, (const DashPairArray *)customDash, 2);
+        GrDrawLine(gstate, 60, 735, 300, 735);
+
+        /* Check native width/weight, outline style, and extended glyphs. */
+        GrSetFontWidth(gstate, FWI_NARROW);
+        GrSetFontWeight(gstate, 110);
+        GrDrawText(gstate, 60, 770, "Width 75%, weight 110%", 0);
+        GrSetFontWidth(gstate, FWI_MEDIUM);
+        GrSetFontWeight(gstate, FW_NORMAL);
+        GrSetTextStyle(gstate, TS_OUTLINE, 0);
+        GrDrawText(gstate, 60, 790, "Outline text", 0);
+        GrSetTextStyle(gstate, 0, TS_OUTLINE);
+        GrDrawText(gstate, 300, 790, "Native glyphs: \333 \336 \337 \360", 0);
+
+        GrRestoreState(gstate);
+        GrNewPage(gstate, PEC_FORM_FEED);
+    }
+
+    @send printCtrlOD::MSG_PRINT_CONTROL_PRINTING_COMPLETED();
+}

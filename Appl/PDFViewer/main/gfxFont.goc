@@ -1,711 +1,794 @@
-//========================================================================
-//
-// GfxFont.cc
-//
-// Copyright 1996 Derek B. Noonburg
-//
-//========================================================================
+/***********************************************************************
+ *
+ *                      Copyright FreeGEOS-Project
+ *              Portions Copyright (c) GlobalPC 1999
+ *         Portions Copyright 1996 Derek B. Noonburg (xpdf)
+ *
+ *      Licensed under the Apache License, Version 2.0 (the "License");
+ *      you may not use this file except in compliance with the License.
+ *      You may obtain a copy of the License at
+ *
+ *          http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * PROJECT:       FreeGEOS
+ * MODULE:        PDF Viewer
+ * FILE:          gfxFont.goc
+ *
+ * AUTHOR:        Jirka Kunze: 18.08.2026
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      3/31/99   mevissen  Initial version (GlobalPC).
+ *      18.08.26  JK        Relicensed under Apache 2.0, cleanup.
+ *
+ * DESCRIPTION:
+ *      Port of Derek Noonburg's "gfxFont" class from xpdf 0.8.
+ *      Simple variable-length string type.
+ ***********************************************************************/
 
 #ifdef __GNUC__
 #pragma implementation
 #endif
 
-@include "pdfvu.goh"
-
 #include <Ansi/stdlib.h>
-//#include <stddef.h>
-//#include <stdio.h>
-//#include <string.h>
-//#include <ctype.h>
-//#include "gfile.h"
-//#include "config.h"
-@include "obj.goh"
-@include "array.goh"
-@include "diction.goh"
-@include "stream.goh"
+#include <Ansi/string.h>
+#include <char.h>
+#include <ctype.h>
+#include <ec.h>
+#include "obj.h"
+#include "array.h"
+#include "dict.h"
+#include "stream.h"
+#include "lexer.h"
+#include "parser.h"
+#include "xref.h"
 @include "gfxFont2.goh"
-@include "gfxFont.goh"
-//#include "FontInfo.h"
+#include "gfxFont.h"
+#include "cidFont.h"
+#include "gstr.h"
+#include "gmem.h"
+#include <heap.h>
+#include <font.h>
 
 #if JAPANESE_SUPPORT
 #include "CMapInfo.h"
 #endif
 
-/*
- * forward decls
- */
-void CopyNamedEncoding(GfxFont *this, Obj *pObj);
-void GfxFontMakeWidths(GfxFont *this, Dict *fontDict, XRef *xref);
-void GfxFontMakeEncoding(GfxFont *this, Dict *fontDict, XRef *xref);
-void GfxFontAddChar(byte *charMap, char **charName, char *name);
-int GfxFontEncodingBinarySearch(char *name, int start, int end,
-				 char **pCharNames);
+static void CopyNamedEncoding(GfxFont *this, Obj *pObj, GBool hasWidthsArray);
+static void GfxFontMakeWidths(GfxFont *this, Obj *widths, Dict *fontDict,
+    XRef *xref);
+static short GfxFontLookupStandardWidth(GfxFont *this, const char *name,
+    word len);
+static optr GfxFontWidthTable(GfxFont *this);
+static sword GfxNameListFind(const char *list, const char *name, word len);
+static word GfxNameListEntryLen(const char *entry);
+static void GfxFontMakeEncoding(GfxFont *this, Dict *fontDict, XRef *xref,
+    GBool hasWidthsArray);
+static void GfxFontAddChar(GfxFont *this, word code, char *name,
+    GBool hasWidthsArray);
+static word GfxFontReadBuiltinEncoding(GfxFont *this, XRef *xref,
+    GBool hasWidthsArray);
+static word GfxFontSymbolChar(const char *name, word unicodeVal);
+static void GfxFontReadToUnicode(GfxFont *this, Dict *fontDict, XRef *xref,
+    word *appliedCount);
+static GBool GfxFontMatches(GfxFont *this, char *tag1);
+static Boolean _pascal GfxCopyLocalName(const char *nameP, long size,
+    char *copyP, Boolean subset);
+static void _pascal GfxMatchLocalFont(GfxFont *this, const char *familyP,
+    word style);
 
-
-
-#if 0
-
-//------------------------------------------------------------------------
-
-static int CDECL cmpWidthExcep(const void *w1, const void *w2);
-
-//------------------------------------------------------------------------
-
-static Gushort *defCharWidths[12] = {
-  courierWidths,
-  courierObliqueWidths,
-  courierBoldWidths,
-  courierBoldObliqueWidths,
-  helveticaWidths,
-  helveticaObliqueWidths,
-  helveticaBoldWidths,
-  helveticaBoldObliqueWidths,
-  timesRomanWidths,
-  timesItalicWidths,
-  timesBoldWidths,
-  timesBoldItalicWidths
-};
-
-//------------------------------------------------------------------------
-// GfxFontEncoding
-//------------------------------------------------------------------------
-
-inline int GfxFontEncoding::hash(char *name) {
-  int h;
-
-  h = name[0];
-  if (name[1])
-    h = h * 61 + name[1];
-  return h % gfxFontEncHashSize;
-}
-
-GfxFontEncoding::GfxFontEncoding() {
-  int i;
-
-  encoding = (char **)gmalloc(256 * sizeof(char *));
-  freeEnc = gTrue;
-  for (i = 0; i < 256; ++i)
-    encoding[i] = NULL;
-  for (i = 0; i < gfxFontEncHashSize; ++i)
-    hashTab[i] = -1;
-}
-
-GfxFontEncoding::GfxFontEncoding(char **encoding1, int encSize) {
-  int i;
-
-  encoding = encoding1;
-  freeEnc = gFalse;
-  for (i = 0; i < gfxFontEncHashSize; ++i)
-    hashTab[i] = -1;
-  for (i = 0; i < encSize; ++i) {
-    if (encoding[i])
-      addChar1(i, encoding[i]);
-  }
-}
-
-void GfxFontEncoding::addChar(int code, char *name) {
-  int h, i;
-
-  // replace character associated with code
-  if (encoding[code]) {
-    h = hash(encoding[code]);
-    for (i = 0; i < gfxFontEncHashSize; ++i) {
-      if (hashTab[h] == code) {
-	hashTab[h] = -2;
-	break;
-      }
-      if (++h == gfxFontEncHashSize)
-	h = 0;
-    }
-    gfree(encoding[code]);
-  }
-
-  // associate name with code
-  encoding[code] = name;
-
-  // insert name in hash table
-  addChar1(code, name);
-}
-
-void GfxFontEncoding::addChar1(int code, char *name) {
-  int h, i, code2;
-
-  // insert name in hash table
-  h = hash(name); 
-  for (i = 0; i < gfxFontEncHashSize; ++i) {
-    code2 = hashTab[h];
-    if (code2 < 0) {
-      hashTab[h] = code;
-      break;
-    } else if (encoding[code2] && !strcmp(encoding[code2], name)) {
-      // keep the highest code for each char -- this is needed because
-      // X won't display chars with codes < 32
-      if (code > code2)
-	hashTab[h] = code;
-      break;
-    }
-    if (++h == gfxFontEncHashSize)
-      h = 0;
-  }
-}
-
-GfxFontEncoding::~GfxFontEncoding() {
-  int i;
-
-  if (freeEnc) {
-    for (i = 0; i < 256; ++i) {
-      if (encoding[i])
-	gfree(encoding[i]);
-    }
-    gfree(encoding);
-  }
-}
-
-int GfxFontEncoding::getCharCode(char *name) {
-  int h, i, code;
-
-  h = hash(name);
-  for (i = 0; i < gfxFontEncHashSize; ++i) {
-    code = hashTab[h];
-    if (code == -1 ||
-	(code > 0 && encoding[code] && !strcmp(encoding[code], name)))
-      return code;
-    if (++h >= gfxFontEncHashSize)
-      h = 0;
-  }
-  return -1;
-}
-
-#endif /* 0 */
-
-//------------------------------------------------------------------------
-// GfxFont
-//------------------------------------------------------------------------
-
-void GfxFontCheckWellKnown(GfxFont *this, const char *name)
+/********************************************************************
+ *                      GfxFontNameRule
+ ********************************************************************
+ * SYNOPSIS:      Generic name rules for fonts not in fontNameMap.
+ *
+ * PARAMETERS:    *name                 Ptr to the normalized font name.
+ *
+ * RETURNS:       char                  Class letter (see fontNameMap), 0 if no
+ *                                      rule applies.
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static char GfxFontNameRule(const char *name)
 {
-    WellKnownFont *pFont = wellKnownFonts;
-    int i;
+    const char *p;
+
+    /* "Mono", but not "Monotype" or "Monoline" */
+    for (p = name; (p = strstr(p, "Mono")) != NULL; p += 4)
+        if (!islower((unsigned char)p[4]) || !strncmp(p + 4, "space", 5))
+            return 'M';
+
+    if (strstr(name, "Code") || strstr(name, "Console") ||
+        strstr(name, "Typewriter"))
+        return 'M';
+
+    if (strstr(name, "Sans"))
+        return 'N';
+
+    if (strstr(name, "Serif"))
+        return 'S';
+
+    if (strstr(name, "Gothic") || strstr(name, "Grotesk"))
+        return 'N';
+
+    if (strstr(name, "Roman") || strstr(name, "Antiqua"))
+        return 'S';
+
+    return 0;
+}
+
+/********************************************************************
+ *                      GfxFontMapName
+ ********************************************************************
+ * SYNOPSIS:      Select the GEOS substitute font class from the font name.
+ *
+ * PARAMETERS:    *this                 Ptr to the font.
+ *                *name                 Ptr to the font name.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      Names are more reliable than /Flags (often just 32). The name
+ *                is normalized (no subset tag, spaces or "_"), looked up as a
+ *                prefix in fontNameMap, then the generic rules; else /Flags
+ *                stay.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+void GfxFontMapName(GfxFont *this, const char *name)
+{
+    char buf[48];
+    char *entry, *end;
+    char cls = 0;
+    word len, n = 0;
 
     /* Ignore any unique tag (name starts with "AAAAAA+"). */
-    if (strlen(name) > 8 && isalpha(name[0]) && isalpha(name[1])
-      && isalpha(name[2]) && isalpha(name[3]) && isalpha(name[4])
-      && isalpha(name[5]) && name[6] == '+')
-        name = &name[7];
+    if (isalpha((unsigned char)name[0]) &&
+        isalpha((unsigned char)name[1]) &&
+        isalpha((unsigned char)name[2]) &&
+        isalpha((unsigned char)name[3]) &&
+        isalpha((unsigned char)name[4]) &&
+        isalpha((unsigned char)name[5]) &&
+        name[6] == '+' && name[7] && name[8])
+        name += 7;
 
-    /*
-     * Search the list of well-known fonts for a match.  A match is found
-     * if the well-known font name matches a substring of the passed name,
-     * where the substring must begin at the first character.
-     *
-     * When a match is found, the fontSymbolic flag is cleared, and the 
-     * fontSerif and fontFixedWidth flags are set appropriately.
-     */
-    
-    for (i = 0, pFont = wellKnownFonts;
-      i < ARRAY_LEN(wellKnownFonts, WellKnownFont);
-      i++, pFont++)
+    for (; *name && n < sizeof(buf) - 1; ++name)
     {
-        if (!strncmp(name, pFont->WKF_name, strlen(pFont->WKF_name)))
+        if (*name != ' ' && *name != '_')
+            buf[n++] = *name;
+    }
+
+    if (n == 0)
+        return;
+
+    buf[n] = '\0';
+
+    MemLock(OptrToHandle(@fontNameMap));
+
+    entry = LMemDeref(@fontNameMap);
+
+    while (*entry)
+    {
+        for (end = entry + 1; *end && *end != '|'; ++end)
+            ;
+
+        len = end - entry - 1;
+
+        if (len && len <= n && !strncmp(buf, entry + 1, len))
         {
-    	    this->flags &= ~(fontSymbolic | fontSerif | fontFixedWidth);
-            this->flags |= pFont->WKF_flags;
+            cls = entry[0];
             break;
         }
+
+        entry = *end ? end + 1 : end;
+    }
+
+    MemUnlock(OptrToHandle(@fontNameMap));
+
+    if (!cls)
+        cls = GfxFontNameRule(buf);
+
+    if (!cls)
+        return;
+
+    this->flags &= ~(fontSymbolic | fontSerif | fontFixedWidth);
+
+    switch (cls)
+    {
+        case 'M':
+            this->flags |= fontFixedWidth;
+            break;
+        case 'S':
+            this->flags |= fontSerif;
+            break;
+        case 'Y':
+            this->flags |= fontSymbolic;
+            break;
     }
 }
 
-void GfxFontInit(GfxFont *this, char *tag1, Ref id1, Dict *fontDict, XRef *xref) {
-//  BuiltinFont *builtinFont;
-  char buf[256];
-  Obj obj1, obj2, obj3;
-  char *p1, *p2;
-  char *pPdfToGeosMap;
-  char **pNameMap;
-  long i;
-  int code;
-
-  // get font tag and ID
-  GStrInitString(&this->tag, tag1);
-  this->id.num = id1.num;
-  this->id.gen = id1.gen;
-
-  // get base font name
-  GStrInit(&this->name);
-  DictLookup(fontDict, "BaseFont", &obj1, xref);
-  if (isName(&obj1))
-      GStrAppendString(&this->name, getName(&obj1));
-  ObjFree(&obj1);
-
-  // is it a built-in font?
-//  builtinFont = NULL;
-#if 0
-  if (GStrGetLength(&this->name)) {
-    for (i = 0; i < numBuiltinFonts; ++i) {
-      if (!strcmp(builtinFonts[i].name, GStrGetCString(&this->name))) {
-	builtinFont = &builtinFonts[i];
-	break;
-      }
+/********************************************************************
+ *                      GfxFontNameStyle
+ ********************************************************************
+ * SYNOPSIS:      Set bold and italic from the font name.
+ *
+ * PARAMETERS:    *this                 Ptr to the font.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      Many fonts set no style flags: words like "Bold" or "Italic"
+ *                in the name decide (also TeX names such as CMBX, CMTI).
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static void GfxFontNameStyle(GfxFont *this)
+{
+    if (strstr(GStrGetCString(&this->name), "Bold")
+        || strstr(GStrGetCString(&this->name), "Black")
+        || strstr(GStrGetCString(&this->name), "CMBX"))
+    {
+        this->flags |= fontBold;
     }
-  }
-#endif
-
-  // get font type
-  this->type = fontUnknownType;
-  DictLookup(fontDict, "Subtype", &obj1, xref);
-  if (isNameSame(&obj1, "Type1"))
-    this->type = fontType1;
-  else if (isNameSame(&obj1, "Type3"))
-    this->type = fontType3;
-  else if (isNameSame(&obj1, "TrueType"))
-    this->type = fontTrueType;
-  else if (isNameSame(&obj1, "Type0"))
-    this->type = fontType0;
-  ObjFree(&obj1);
-  this->is16 = gFalse;
-
-  // get info from font descriptor
-  // for flags: assume Times-Roman (or TimesNewRoman), but
-  // explicitly check for others -- FontDescriptors for Arial,
-  // Helvetica, TimesNewRoman, CourierNew, and Symbol are optional.
-  this->flags = fontSerif;   // assume Times-Roman by default
-  if ((this->type == fontTrueType && !GStrCmpStringN(&this->name, "Arial", 5))
-    || (this->type == fontType1 && !GStrCmpStringN(&this->name, "Helvetica", 9)))
-      this->flags = 0;
-  else if ((this->type == fontTrueType && !GStrCmpStringN(&this->name, "CourierNew", 10))
-    || (this->type == fontType1 && !GStrCmpStringN(&this->name, "Courier", 7)))
-      this->flags = fontFixedWidth;
-  else if ((this->type == fontTrueType || this->type == fontType1) 
-    && !GStrCmpStringN(&this->name, "Symbol", 6))
-      this->flags = fontSymbolic;
-
-/* duplicate the standard (or symbol) character map */
-
-  if (this->flags & fontSymbolic)
-  {
-    for (code = 0; code < 256; code ++)
-        this->charMap[code] = code;
-  }
-  else
-  {
-    MemLock(OptrToHandle(@pdfToGeosMap));
-    pPdfToGeosMap = LMemDeref(@pdfToGeosMap);
-    memcpy(this->charMap, pPdfToGeosMap, sizeof (this->charMap));
-    MemUnlock(OptrToHandle(@pdfToGeosMap));
-  }
-
-  MemLock(OptrToHandle(@standardEncodingNames));
-  pNameMap = LMemDeref((this->flags & fontSymbolic ? 
-    @symbolEncodingNames : @standardEncodingNames));
-  memcpy(this->charNames, pNameMap, sizeof(this->charNames));
-  MemUnlock(OptrToHandle(@standardEncodingNames));
-
-  this->embFontID.num = -1;
-  this->embFontID.gen = -1;
-  this->hasCharSet = gFalse;
-  this->fontWidthFactor = 0;
-  GStrInit(&this->embFontName);
-  GStrInit(&this->extFontFile);
-
-  DictLookup(fontDict, "FontDescriptor", &obj1, xref);
-  if (isDict(&obj1)) {
-
-    /* Is CharSet entry present? */
-
-    ObjDictLookup(&obj1, "CharSet", &obj2, xref);
-    if (!isNull(&obj2))
-	this->hasCharSet = gTrue;
-    ObjFree(&obj2);
-
-    // flags
-    ObjDictLookup(&obj1, "Flags", &obj2, xref);
-    if (isInt(&obj2))
-      this->flags = getInt(&obj2);
-    ObjFree(&obj2);
-/*
- * I've had trouble with various fonts having 'symbol' set in their flags.
- * So, check for them by name, zero out symbol and set things right.
- */
-    if (this->flags & fontSymbolic)
-        GfxFontCheckWellKnown(this, GStrGetCString(&this->name));
-/*
- * Maybe this is too tailored to a specific problem, but I've had a 
- * case of the 'symbol' flag getting set for non-symbol fonts:
- */
-    if (this->flags & (fontSerif | fontFixedWidth)) {
-	this->flags &= ~fontSymbolic;
+    if (strstr(GStrGetCString(&this->name), "Italic")
+        || strstr(GStrGetCString(&this->name), "Oblique")
+        || strstr(GStrGetCString(&this->name), "CMTI")
+        || strstr(GStrGetCString(&this->name), "CMSL")
+        || strstr(GStrGetCString(&this->name), "CMMI"))
+    {
+        this->flags |= fontItalic;
     }
-
-    // embedded Type 1 font file and font name
-    if (this->type == fontType1) {
-      ObjDictLookupNF(&obj1, "FontFile", &obj2);
-      if (isRef(&obj2)) {
-	this->embFontID = getRef(&obj2);
-
-	// get font name from the font file itself since font subsets
-	// sometimes use the 'AAAAAA+foo' name and sometimes use just 'foo'
-	ObjFetch(&obj3, &obj2, xref);
-	if (isStream(&obj3)) {
-	  ObjStreamReset(&obj3);
-	  for (i = 0; i < 64; ++i) {
-	    ObjStreamGetLine(&obj3, buf, sizeof(buf));
-	    if (!strncmp(buf, "/FontName", 9)) {
-	      if ((p1 = strchr(buf+9, '/')) != NULL) {
-		++p1;
-		for (p2 = p1; *p2 && !isspace(*p2); ++p2) ;
-		GStrAppendStringN(&this->embFontName, p1, p2 - p1);
-	      }
-	      break;
-	    }
-	  }
-	}
-	ObjFree(&obj3);
-	ObjFree(&obj2);
-
-	// couldn't find font name so just use the one in the PDF font
-	// descriptor
-	if (!GStrGetLength(&this->embFontName)) {
-	  ObjDictLookup(&obj1, "FontName", &obj2, xref);
-	  if (isName(&obj2))
-	    GStrAppendString(&this->embFontName, getName(&obj2));
-	}
-      }
-      ObjFree(&obj2);
-
-    // embedded TrueType font file
-    } else if (this->type == fontTrueType) {
-      ObjDictLookupNF(&obj1, "FontFile2", &obj2);
-      if (isRef(&obj2))
-	this->embFontID = getRef(&obj2);
-      ObjFree(&obj2);
-    }
-  }
-  ObjFree(&obj1);
-
-  /* The font code uses the fontBold and fontItalic flags to set the bold
-   * and italic text styles, respectively.  However, the built-in fonts
-   * may not have descriptors to set those flags, other fonts may not set
-   * those flags to reflect their style, and the fontBold flag doesn't even
-   * mean that the font is bold.  So, we'll now check the font name for the
-   * presence of the words "Bold" and "Italic" or "Oblique" and set those flags.
-   */
-  if (strstr(GStrGetCString(&this->name), "Bold")
-    || strstr(GStrGetCString(&this->name), "Black"))
-      this->flags |= fontBold;
-  if (strstr(GStrGetCString(&this->name), "Italic")
-    || strstr(GStrGetCString(&this->name), "Oblique"))
-      this->flags |= fontItalic;
-
-#if 0
-/* We don't seem to use this... */
-  // get font matrix
-  this->fontMat[0] = this->fontMat[3] = 1;
-  this->fontMat[1] = this->fontMat[2] = this->fontMat[4] = this->fontMat[5] = 0;
-  DictLookup(fontDict, "FontMatrix", &obj1, xref);
-  if (isArray(&obj1)) {
-      for (i = 0; i < 6 && i < ObjArrayGetLength(&obj1); ++i) {
-	  ObjArrayGet(&obj1, i, &obj2, xref);
-	  if (isNum(&obj2))
-	      this->fontMat[i] = getNum(&obj2);
-	  ObjFree(&obj2);
-      }
-  }
-  ObjFree(&obj1);
-#endif
-
-#if 0
-  // get encoding and character widths
-  if (this->type == fontType0) {
-    getType0EncAndWidths(fontDict);
-  } else if (builtinFont) {
-    makeEncoding(fontDict, builtinFont->encoding);
-    makeWidths(fontDict, builtinFont->encoding, builtinFont->widths);
-  } else {
-    makeEncoding(fontDict, NULL);
-    makeWidths(fontDict, NULL, NULL);
-  }
-#else
-/*
- * Homegrown char encoding merging
-*/
-    if (this->type != fontType0) {
-	GfxFontMakeEncoding(this, fontDict, xref);
-/*
- * Make widths too
- */
-	GfxFontMakeWidths(this, fontDict, xref);
-    }
-
-#endif
 }
 
-void GfxFontFree(GfxFont *this) {
-  GStrFree(&this->tag);
-  GStrFree(&this->name);
-//  if (!this->is16 && encoding)
-//    delete encoding;
-  GStrFree(&this->embFontName);
-  GStrFree(&this->extFontFile);
-//  if (this->is16)
-//    gfree(widths16.exceps);
-}
+/********************************************************************
+ *                      GfxFontInit
+ ********************************************************************
+ * SYNOPSIS:      Initialize a font from its font dictionary.
+ *
+ * PARAMETERS:    *this                 Ptr to the font.
+ *                *tag1                 Ptr to the resource name.
+ *                id1                   Object reference of the font.
+ *                *fontDict             Ptr to the font dictionary.
+ *                *xref                 Ptr to the cross-reference table.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      Read the name and the descriptor flags, select the substitute
+ *                font, then the encoding (named, /Differences, built-in), the
+ *                widths and /ToUnicode, which wins last. Type0 fonts use
+ *                cidFont.c.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static void GfxFontInit(GfxFont *this, char *tag1, Ref id1,
+                       Dict *fontDict, XRef *xref)
+{
+    Obj obj1, obj2;
+    char *pNameMap;
+    word nameLen;
+    int code;
+    word toUniAppliedCount;
+    optr owidths, oencoding;
+    unsigned short *pStdWidths;
+    GBool hasWidthsArray;
+    char localFamily[64];
+    word localStyle = 0;
 
-/*
- * Read the array of widths from the font dict.
- * This should probably be merged with default widths from FontInfo.h (in the xpdf
- * distribution), but I haven't done it yet.
- */
+    /* Make cleanup safe even if a string allocation fails */
+    this->cidMap = this->cidRanges = NullHandle;
+    this->localFontID = FID_INVALID;
+    this->localFontStyle = 0;
+    localFamily[0] = 0;
+    this->cidCount = this->cidRangeCount = 0;
+    this->cidDefaultWidth = 1000;
+    this->charRise = 0;
+    this->tag.s = this->name.s = NULL;
+    this->tag.length = this->name.length = 0;
 
-void GfxFontMakeWidths(GfxFont *this, Dict *fontDict, XRef *xref) {
-  Obj obj1, obj2;
-  short firstChar, lastChar;
-  short code;
+    GStrInitString(&this->tag, tag1);
+    if (GMemHadError())
+        return;
 
-  // initialize all widths to zero
-    memset(this->widths, 0, 256 * sizeof(short));
-//    for (code = 0; code < 256; ++code)
-//	this->widths[code] = 0;
+    this->id.num = id1.num;
+    this->id.gen = id1.gen;
 
-    DictLookup(fontDict, "FirstChar", &obj1, xref);
-    firstChar = isInt(&obj1) ? getInt(&obj1) : 0;
-    ObjFree(&obj1);
-    DictLookup(fontDict, "LastChar", &obj1, xref);
-    lastChar = isInt(&obj1) ? getInt(&obj1) : 255;
+    GStrInit(&this->name);
+    if (GMemHadError())
+        return;
+
+    DictLookup(fontDict, "BaseFont", &obj1, xref);
+    if (isName(&obj1))
+        GStrAppendString(&this->name, getName(&obj1));
+
     ObjFree(&obj1);
 
+    /* CMEX: big operators hang below the baseline */
+    if (strstr(GStrGetCString(&this->name), "CMEX"))
+        this->charRise = -800;
+
+    this->type = fontUnknownType;
+
+    DictLookup(fontDict, "Subtype", &obj1, xref);
+
+    if (isNameSame(&obj1, "Type1"))
+        this->type = fontType1;
+    else if (isNameSame(&obj1, "Type3"))
+        this->type = fontType3;
+    else if (isNameSame(&obj1, "TrueType"))
+        this->type = fontTrueType;
+    else if (isNameSame(&obj1, "Type0"))
+        this->type = fontType0;
+
+    ObjFree(&obj1);
+
+    this->is16 = gFalse;
+    this->flags = fontSerif;
+    this->embFontID.num = -1;
+    this->embFontID.gen = -1;
+    this->hasCharSet = gFalse;
+    this->fontWidthFactor = 0;
+
+    DictLookup(fontDict, "FontDescriptor", &obj1, xref);
+
+    if (isDict(&obj1))
+    {
+        /* Is CharSet entry present? */
+        ObjDictLookup(&obj1, "CharSet", &obj2, xref);
+
+        if (!isNull(&obj2))
+            this->hasCharSet = gTrue;
+
+        ObjFree(&obj2);
+
+        ObjDictLookup(&obj1, "Flags", &obj2, xref);
+
+        if (isInt(&obj2))
+            this->flags = getInt(&obj2);
+
+        ObjFree(&obj2);
+
+        if (this->flags & fontItalic) localStyle |= TS_ITALIC;
+        ObjDictLookup(&obj1, "FontWeight", &obj2, xref);
+        if ((this->type == fontType1 || this->type == fontTrueType) &&
+            isNum(&obj2) && getNum(&obj2) >= IntToGdouble(600) &&
+            getNum(&obj2) <= IntToGdouble(1000)) {
+            localStyle |= TS_BOLD;
+            this->flags |= fontBold;
+        }
+        ObjFree(&obj2);
+        ObjDictLookup(&obj1, "FontFamily", &obj2, xref);
+        if (isString(&obj2))
+            GfxCopyLocalName(GStrGetCString(getString(&obj2)),
+                GStrGetLength(getString(&obj2)), localFamily, FALSE);
+        ObjFree(&obj2);
+
+        /* Embedded Type 1 or TrueType font file */
+        if (this->type == fontType1 || this->type == fontTrueType)
+        {
+            ObjDictLookupNF(&obj1,
+                this->type == fontType1 ? "FontFile" : "FontFile2",
+                &obj2);
+
+            if (isRef(&obj2))
+                this->embFontID = getRef(&obj2);
+
+            ObjFree(&obj2);
+        }
+    }
+
+    ObjFree(&obj1);
+
+    /* The name decides over the descriptor flags */
+    GfxFontMapName(this, GStrGetCString(&this->name));
+
+    /* Serif or mono fonts are never symbolic */
+    if (this->flags & (fontSerif | fontFixedWidth))
+        this->flags &= ~fontSymbolic;
+
+    /* Type0: everything from the CIDFont and /ToUnicode */
+    if (this->type == fontType0)
+    {
+        GfxCidFontInit(this, fontDict, xref);
+        GfxFontNameStyle(this);
+        return;
+    }
+
+    /* Check /Widths first: no standard width lookups then */
     DictLookup(fontDict, "Widths", &obj1, xref);
-    if (isArray(&obj1)) {
-      for (code = firstChar; code <= lastChar; ++code) {
-    	ObjArrayGet(&obj1, code - firstChar, &obj2, xref);
-    	if (isInt(&obj2))
-	    this->widths[code] = getInt(&obj2);
-	    ObjFree(&obj2);
-      }
+    hasWidthsArray = isArray(&obj1);
+
+    memset(this->widths, 0, sizeof(this->widths));
+    memset(this->symChars, 0, sizeof(this->symChars));
+
+    /*
+     * /Widths now: use the object that is in obj1 already. The encoding
+     * steps below write widths only without a /Widths array.
+     */
+    if (hasWidthsArray)
+        GfxFontMakeWidths(this, &obj1, fontDict, xref);
+
+    ObjFree(&obj1);
+
+    /* Standard or symbol char map */
+    if (this->flags & fontSymbolic)
+    {
+        for (code = 0; code < 256; ++code)
+            this->charMap[code] = code;
     }
     else
     {
-        // Initialize with the default widths for the nearest font family.
-        // Note that for non-symbolic fonts, the width tables are ordered by 
-        // the standard character set, and for symbolic fonts, the table is
-        // ordered by the symbol character set. So, we must first map each glyph
-        // in our character set to the standard character set.  Not a trivial task.
-        optr owidths = @helveticaWidths;
-        unsigned short *widths;
-        char *name;
-        int j, tableLen;
-        char **pNames;
-        long style = this->flags & (fontBold | fontItalic);
+        MemLock(OptrToHandle(@pdfToGeosMap));
 
-        if (this->flags & fontSerif)
-        {
-          /* Times-Roman derivatives */
-          if (style == (fontBold | fontItalic))
-              /* Times-BoldItalic */
-              owidths = @timesBoldItalicWidths;
-          else if (style == fontBold)
-              /* Times-Bold */
-              owidths = @timesBoldWidths;
-          else if (style == fontItalic)
-              /* Times-Italic */
-              owidths = @timesItalicWidths;
-          else
-              /* Times-Roman */
-              owidths = @timesRomanWidths;
-        }
-        else if (this->flags & fontFixedWidth)
-          /* all Courier derivatives have the same widths */
-          owidths = @courierWidths;
-        else if (this->flags & fontSymbolic)
-          /* Symbol */
-          owidths = @symbolWidths;
-        else
-        {
-          if (style == (fontBold | fontItalic))
-              /* Helvetica-BoldOblique */
-              owidths = @helveticaBoldObliqueWidths;
-          else if (style == fontBold)
-              /* Helvetica-Bold */
-              owidths = @helveticaBoldWidths;
-          else if (style == fontItalic)
-              /* Helvetica-Oblique */
-              owidths = @helveticaObliqueWidths;
-          else
-              /* Helvetica */
-              owidths = @helveticaWidths;
-        }
+        memcpy(this->charMap, LMemDeref(@pdfToGeosMap),
+               sizeof(this->charMap));
+
+        MemUnlock(OptrToHandle(@pdfToGeosMap));
+    }
+
+    if (!hasWidthsArray)
+    {
+        /* Standard widths are indexed like the encoding names */
+        owidths = GfxFontWidthTable(this);
+        oencoding = (this->flags & fontSymbolic)
+            ? @symbolEncodingNames : @standardEncodingNames;
+
         MemLock(OptrToHandle(owidths));
-        widths = LMemDeref(owidths);
-        MemLock(OptrToHandle(@standardEncodingNames));
-        pNames = LMemDeref((this->flags & fontSymbolic) ?
-          @symbolEncodingNames : @standardEncodingNames);
-        tableLen = (this->flags & fontSymbolic) ? 
-          symbolEncodingSize : standardEncodingSize;
-        for (code = 0; code < 256; code++)
-            if ((name = this->charNames[code]) != NULL)
-                for (j = 0; j < tableLen; j++)
-                    if (pNames[j] != NULL && 
-                      ((name == pNames[j]) || !strcmp(name, pNames[j])))
-                    {
-                        this->widths[code] = widths[j];
-                        break;
-                    }
-        MemUnlock(OptrToHandle(@standardEncodingNames));
+        pStdWidths = LMemDeref(owidths);
+
+        MemLock(OptrToHandle(oencoding));
+        pNameMap = LMemDeref(oencoding);
+
+        for (code = 0; code < 256 && *pNameMap; ++code)
+        {
+            nameLen = GfxNameListEntryLen(pNameMap);
+
+            if (nameLen)
+                this->widths[code] = (short)pStdWidths[code];
+
+            pNameMap += nameLen + 1;
+        }
+
+        MemUnlock(OptrToHandle(oencoding));
         MemUnlock(OptrToHandle(owidths));
     }
+
+    /* Embedded Type 1 without /Encoding: built-in encoding */
+    if (this->type == fontType1 && this->embFontID.num >= 0)
+    {
+        if (GfxFontReadBuiltinEncoding(this, xref, hasWidthsArray) > 0)
+            this->flags &= ~fontSymbolic;
+    }
+
+    GfxFontNameStyle(this);
+
+    /* Apply /Encoding and /Differences */
+    GfxFontMakeEncoding(this, fontDict, xref, hasWidthsArray);
+
+    /* /ToUnicode last: it wins over the encoding */
+    toUniAppliedCount = 0;
+    GfxFontReadToUnicode(this, fontDict, xref, &toUniAppliedCount);
+
+    if (toUniAppliedCount > 0)
+        this->flags &= ~fontSymbolic;
+    GfxMatchLocalFont(this, localFamily, localStyle);
+}
+
+/********************************************************************
+ *                      GfxFontFree
+ ********************************************************************
+ * SYNOPSIS:      Free the data of a font.
+ *
+ * PARAMETERS:    *this                 Ptr to the font.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static void GfxFontFree(GfxFont *this)
+{
+    GStrFree(&this->tag);
+    GStrFree(&this->name);
+    GfxCidFontFree(this);
+}
+
+/********************************************************************
+ *                      GfxFontWidthTable
+ ********************************************************************
+ * SYNOPSIS:      Return the width table of the base 14 font that matches
+ *                the font flags.
+ *
+ * PARAMETERS:    *this                 Ptr to the font.
+ *
+ * RETURNS:       optr                  Width table (WIDTHS resource). It is
+ *                                      indexed like the standard name list
+ *                                      (symbol name list for Symbol).
+ *
+ * STRATEGY:      Times by style, Courier, Symbol, else Helvetica by style.
+ *                Oblique Courier and Helvetica have the same widths as the
+ *                upright fonts, thus they share their tables.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision (GfxFontLookupStandardWidth)
+ *      11/28/26  Claude/jkunze  Own function, shared oblique tables
+ *******************************************************************/
+static optr GfxFontWidthTable(GfxFont *this)
+{
+    long style = this->flags & (fontBold | fontItalic);
+
+    EC(ECCheckBounds(this));
+
+    if (this->flags & fontSerif)
+    {
+        if (style == (fontBold | fontItalic))
+        {
+            return @timesBoldItalicWidths;
+        }
+        if (style == fontBold)
+        {
+            return @timesBoldWidths;
+        }
+        if (style == fontItalic)
+        {
+            return @timesItalicWidths;
+        }
+        return @timesRomanWidths;
+    }
+    if (this->flags & fontFixedWidth)
+    {
+        /* all Courier derivatives have the same widths */
+        return @courierWidths;
+    }
+    if (this->flags & fontSymbolic)
+    {
+        return @symbolWidths;
+    }
+    /* Helvetica-Oblique and -BoldOblique: same widths as upright */
+    if (style & fontBold)
+    {
+        return @helveticaBoldWidths;
+    }
+    return @helveticaWidths;
+}
+
+/********************************************************************
+ *                      GfxFontLookupStandardWidth
+ ********************************************************************
+ * SYNOPSIS:      Return the standard width of a glyph name.
+ *
+ * PARAMETERS:    *this                 Ptr to the font.
+ *                *name                 Ptr to the glyph name (need not end with
+ *                                      NUL).
+ *                len                   Length of the name.
+ *
+ * RETURNS:       short                 Width (1/1000 em), 0 if not known.
+ *
+ * STRATEGY:      Width table of the matching base 14 font (Times, Helvetica,
+ *                Courier, Symbol by the flags), indexed by the position of the
+ *                name in the standard or symbol name list.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static short GfxFontLookupStandardWidth(GfxFont *this, const char *name,
+    word len)
+{
+    optr otable;
+    unsigned short *widths;
+    sword j;
+    word tableLen;
+    short result = 0;
+
+    if (this->flags & fontSymbolic)
+    {
+        otable = @symbolEncodingNames;
+        tableLen = symbolEncodingSize;
+    }
+    else
+    {
+        otable = @standardEncodingNames;
+        tableLen = standardEncodingSize;
+    }
+
+    MemLock(OptrToHandle(otable));
+    j = GfxNameListFind(LMemDeref(otable), name, len);
+    MemUnlock(OptrToHandle(otable));
+
+    if (j >= 0 && (word)j < tableLen)
+    {
+        otable = GfxFontWidthTable(this);
+
+        MemLock(OptrToHandle(otable));
+        widths = LMemDeref(otable);
+        result = widths[j];
+        MemUnlock(OptrToHandle(otable));
+    }
+
+    /* Euro is not in the old standard tables. */
+    if (!result && len == 4 && !strncmp(name, "Euro", 4))
+        result = (this->flags & fontFixedWidth) ? 600 :
+            (this->flags & fontSerif) ? 500 : 556;
+
+    return result;
+}
+
+/********************************************************************
+ *                      GfxFontMakeWidths
+ ********************************************************************
+ * SYNOPSIS:      Read /FirstChar, /LastChar and /Widths.
+ *
+ * PARAMETERS:    *this                 Ptr to the font.
+ *                *widths               Ptr to the /Widths array object.
+ *                *fontDict             Ptr to the font dictionary.
+ *                *xref                 Ptr to the cross-reference table.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      Only codes 0-255 are used. The caller owns and frees
+ *                the /Widths object.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static void GfxFontMakeWidths(GfxFont *this, Obj *widths, Dict *fontDict,
+    XRef *xref)
+{
+    Obj obj2;
+    short firstChar, lastChar;
+    short code;
+
+    EC(ECCheckBounds(widths));
+
+    DictLookup(fontDict, "FirstChar", &obj2, xref);
+    firstChar = isInt(&obj2) ? getInt(&obj2) : 0;
+    ObjFree(&obj2);
+
+    DictLookup(fontDict, "LastChar", &obj2, xref);
+    lastChar = isInt(&obj2) ? getInt(&obj2) : 255;
+    ObjFree(&obj2);
+
+    /* widths[] has 256 entries: never trust the file */
+    if (firstChar < 0)
+        firstChar = 0;
+
+    if (lastChar > 255)
+        lastChar = 255;
+
+    for (code = firstChar; code <= lastChar; ++code)
+    {
+        ObjArrayGet(widths, code - firstChar, &obj2, xref);
+
+        if (isNum(&obj2))
+            this->widths[code] = GdoubleToWord(getNum(&obj2));
+
+        ObjFree(&obj2);
+    }
+}
+
+/********************************************************************
+ *                      GfxFontMakeEncoding
+ ********************************************************************
+ * SYNOPSIS:      Apply /Encoding (a name or a dictionary with /Differences).
+ *
+ * PARAMETERS:    *this                 Ptr to the font.
+ *                *fontDict             Ptr to the font dictionary.
+ *                *xref                 Ptr to the cross-reference table.
+ *                hasWidthsArray        TRUE if the font has /Widths (no
+ *                                      standard widths needed).
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static void GfxFontMakeEncoding(GfxFont *this, Dict *fontDict, XRef *xref,
+    GBool hasWidthsArray)
+{
+    Obj obj1, obj2, obj3;
+    word code, i, count;
+
+    DictLookup(fontDict, "Encoding", &obj1, xref);
+
+    /* /Encoding dictionary */
+    if (isDict(&obj1))
+    {
+        ObjDictLookup(&obj1, "BaseEncoding", &obj2, xref);
+
+        if (isName(&obj2))
+            CopyNamedEncoding(this, &obj2, hasWidthsArray);
+
+        ObjFree(&obj2);
+
+        ObjDictLookup(&obj1, "Differences", &obj2, xref);
+
+        if (isArray(&obj2))
+        {
+            code = 0;
+            count = ObjArrayGetLength(&obj2);
+
+            for (i = 0; i < count; ++i)
+            {
+                ObjArrayGet(&obj2, i, &obj3, xref);
+
+                if (isInt(&obj3))
+                    code = getInt(&obj3);
+                else if (isName(&obj3))
+                {
+                    if (code < 256)
+                        GfxFontAddChar(this, code, getName(&obj3),
+                            hasWidthsArray);
+
+                    ++code;
+                }
+                else
+                    EC_WARNING(-1);
+
+                ObjFree(&obj3);
+            }
+        }
+
+        ObjFree(&obj2);
+    }
+    /* /Encoding name or none */
+    else if (isName(&obj1))
+        CopyNamedEncoding(this, &obj1, hasWidthsArray);
 
     ObjFree(&obj1);
 }
 
-void GfxFontMakeEncoding(GfxFont *this, Dict *fontDict, XRef *xref) {
-//  GfxFontEncoding *baseEnc;
-  Obj obj1, obj2, obj3;
-  word code, i;
-  Parser parser;
-  Lexer *lexer;
-
-  // get encoding from font dict
-  DictLookup(fontDict, "Encoding", &obj1, xref);
-
-  // encoding specified by dictionary
-  if (isDict(&obj1)) {
-    ObjDictLookup(&obj1, "BaseEncoding", &obj2, xref);
-    if (isName(&obj2))
-        CopyNamedEncoding(this, &obj2);
-    ObjFree(&obj2);
-
-    ObjDictLookup(&obj1, "Differences", &obj2, xref);
-    if (isArray(&obj2)) {
-      code = 0;
-      for (i = 0; i < ObjArrayGetLength(&obj2); ++i) {
-	ObjArrayGet(&obj2, i, &obj3, xref);
-	if (isInt(&obj3)) {
-	  code = getInt(&obj3);
-	} else if (isName(&obj3)) {
-	  if (code < 256)
-	    GfxFontAddChar(&this->charMap[code], &this->charNames[code], getName(&obj3));
-	  ++code;
-	} else {
-	    EC_WARNING(-1);
-//	  error(-1, "Wrong type in font encoding resource differences (%s)",
-//		obj3.getTypeName());
-	}
-	ObjFree(&obj3);
-      }
-    }
-    ObjFree(&obj2);
-
-  // encoding specified by name or null
-    /*
-     * Check the names we know
-     */
-  } else if (isName(&obj1)) {
-      /*
-       * copy the specified encoding map wholesale.
-       */
-      CopyNamedEncoding(this, &obj1);
-  }
-
-  // free the font dict encoding
-  ObjFree(&obj1);
-
-#if 0
-/*
- * I'm commenting this out because I still have pdf files that give custom
- * names, 'symbol'-font designation, and drawing instructions for normal
- * text.  That is, if I simply draw the text as-is it's fine.  Arrghh!
-*/
-/*
- * If a fontfile stream exists, zero out the encoding for characters it
- * specifies how to draw.  (I.e., we don't know how to draw custom-specified
- * characters.)  Only do this for "symbol" -type fonts; I hope this means
- * that custom fonts with normal encodings are still drawn okay.
- */
-    if (!(this->flags & fontSymbolic)) return;
-    if (this->embFontID.num == -1) return;
-/*
- * Create a stream for the fontfile
- */
-    XRefFetch(xref, this->embFontID.num, this->embFontID.gen, &obj1);
-    if (!isStream(&obj1)) {
-	ObjFree(&obj1);
-	return;
-    }
-/*
- * Parse it, searching for the /Encoding marker
- */
-    lexer = gmalloc( sizeof (Lexer) );
-    LexerInitFromStream(lexer, getStream(&obj1), xref);
-    ParserInit(&parser, lexer);
-
-    ParserGetObj(&parser, &obj2);
-    while (!isNameSame(&obj2, "Encoding") &&
-	   !isCmdSame(&obj2, "currentdict") &&
-	   !isEOF(&obj2)) {
-	ObjFree(&obj2);
-	ParserGetObj(&parser, &obj2);
-    }
-/*
- * Look for patterns of the type "dup 32 /space put", etc.
- */
-    if (isNameSame(&obj2, "Encoding")) {
-	ObjFree(&obj2);
-	ParserGetObj(&parser, &obj2);
-
-	while(!isCmdSame(&obj2, "currentdict") &&
-	      !isEOF(&obj2)) {
-	    if (isCmdSame(&obj2, "dup")) {
-		ObjFree(&obj2);
-		ParserGetObj(&parser, &obj2);
-
-		if (isInt(&obj2)) {
-		    code = getInt(&obj2);
-		    ObjFree(&obj2);
-		    ParserGetObj(&parser, &obj2);
-/*
- * This will insert '0' for the code, if the name is unrecognized.
- * Custom chars usually have names like H#### or c##.
- */
-		    if (isName(&obj2)) {
-			GfxFontAddChar(this->charMap, code, getName(&obj2));
-		    }
-		}
-	    }
-	    ObjFree(&obj2);
-	    ParserGetObj(&parser, &obj2);
-	}
-    }
-    ObjFree(&obj2);
-/*
- * Free the parser.  LexerInitFromStream takes over the reference to the stream,
- * so no need to free obj1.  (Not a great design, I know.)
- */
-    ParserFree(&parser);
-#endif
-}
-
-
-
-/***********************************************************************
- *		CopyNamedEncoding
- ***********************************************************************
+/********************************************************************
+ *                      CopyNamedEncoding
+ ********************************************************************
+ * SYNOPSIS:      Apply MacRomanEncoding or WinAnsiEncoding.
  *
- * SYNOPSIS:	Copy the built-in encoding map to this font's map.
- * CALLED BY:	GfxFontMakeEncoding
- * RETURN:	nothing
- * SIDE EFFECTS:
- *	
- * STRATEGY:
- *	
+ * PARAMETERS:    *this                 Ptr to the font.
+ *                *pObj                 Ptr to the encoding name.
+ *                hasWidthsArray        TRUE if the font has /Widths (no
+ *                                      standard widths needed).
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      Copy the char map and, without /Widths, set the standard
+ *                widths. Other names do nothing.
+ *
  * REVISION HISTORY:
- *	Name		Date		Description
- *	----		----		-----------
- *	mevissen	6/02/99   	Initial Revision
- *  dhunter     1/26/2000   Changed to copy different encodings
- *
- ***********************************************************************/
-void CopyNamedEncoding(GfxFont *this, Obj *pObj)
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      6/02/99   mevissen  Initial Revision
+ *******************************************************************/
+static void CopyNamedEncoding(GfxFont *this, Obj *pObj, GBool hasWidthsArray)
 {
     optr charMap, nameMap;
+    char *pNameMap;
+    word code;
+    word nameLen;
 
     if (isNameSame(pObj, "MacRomanEncoding"))
     {
@@ -718,231 +801,1540 @@ void CopyNamedEncoding(GfxFont *this, Obj *pObj)
         nameMap = @winAnsiEncodingNames;
     }
     else
+    {
         return;
+    }
 
     MemLock(OptrToHandle(charMap));
     memcpy(this->charMap, LMemDeref(charMap), sizeof (this->charMap));
     MemUnlock(OptrToHandle(charMap));
+    memset(this->symChars, 0, sizeof(this->symChars));
 
-    MemLock(OptrToHandle(nameMap));
-    memcpy(this->charNames, LMemDeref(nameMap), sizeof(this->charNames));
-    MemUnlock(OptrToHandle(nameMap));
-}	/* End of CopyNamedEncoding.	*/
-
-
-/*
- * char at postion 'code' in array charMap should be set to
- * correspond to character named by string 'name'
- */
-void GfxFontAddChar(byte *charMap, char **charName, char *name) {
-    char **pCharNames;
-    char *pCharGEOSEquiv;
-    int searchResult;
-
-    *charName = name;
-
-/*
- * if a (normal) single-char name, simply use that character
- */
-    if (name[1] == '\0') {
-	if (name[0] >= ' ' && name[0] < C_DELETE) {
-	    *charMap = (byte) name[0];
-	    return;
-	}
-    }
-/*
- * if name == ".notdef", we zero out that encoding
- */
-    if (!strcmp(name, ".notdef")) {
-	*charMap = 0;
-    *charName = NULL;
-	return;
-    }
-
-/*
- * if name == "H###", I think that's an embedded char which
- * we don't know how to decode.
-*/
-    if (name[0] == 'H' && name[1] >= '0' && name[1] <= '9') {
-	*charMap = 0;
-	return;
-    }
-/*
- * if name == "G###", take a chance and decode the integer value.
- */
-    if (name[0] == 'G' && name[1] >= '0' && name[1] <= '9')
+    /* Compute fallback widths inline instead of storing glyph names. */
+    if (!hasWidthsArray)
     {
-        int value = atoi(name + 1);
-        if (value < 256)
+        MemLock(OptrToHandle(nameMap));
+        pNameMap = LMemDeref(nameMap);
+        for (code = 0; code < 256 && *pNameMap; ++code)
         {
-            MemLock(OptrToHandle(@pdfToGeosMap));
-            pCharGEOSEquiv = LMemDeref(@pdfToGeosMap);
-            value = pCharGEOSEquiv[value];
-            MemUnlock(OptrToHandle(@pdfToGeosMap));
+            nameLen = GfxNameListEntryLen(pNameMap);
+            if (nameLen)
+            {
+                this->widths[code] = GfxFontLookupStandardWidth(this,
+                    pNameMap, nameLen);
+            }
+            pNameMap += nameLen + 1;
         }
-        else
-            value = 0;
-        *charMap = value;
+        MemUnlock(OptrToHandle(nameMap));
+    }
+}
+
+/********************************************************************
+ *                      GfxFontAddChar
+ ********************************************************************
+ * SYNOPSIS:      Map one code to the GEOS char of a glyph name.
+ *
+ * PARAMETERS:    *this                 Ptr to the font.
+ *                code                  Code 0-255.
+ *                *name                 Ptr to the glyph name.
+ *                hasWidthsArray        TRUE if the font has /Widths (no
+ *                                      standard widths needed).
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      One-char names directly, ".notdef" clears the code, "G###"
+ *                gives a code number, other names through charNames, the Adobe
+ *                Glyph List rules and the Symbol font (Greek, math).
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static void
+GfxFontAddChar(GfxFont *this, word code, char *name, GBool hasWidthsArray)
+{
+    char *pCharNames;
+    char *pCharGEOSEquiv;
+    sword searchResult;
+    word sym;
+    word nameLen = 0;
+    word symIndex = code >> 3;
+    byte symMask = (byte)(1 << (code & 7));
+    byte mapped = 0;
+
+    this->symChars[symIndex] &= (byte)~symMask;
+
+    /* Normal single-character name */
+    if (name[0] >= ' ' && name[0] < C_DELETE && name[1] == '\0')
+    {
+        mapped = (byte)name[0];
+        nameLen = 1;
+    }
+    else if (name[0] == '.' && !strcmp(name, ".notdef"))
+    {
+        this->charMap[code] = 0;
         return;
     }
-    
-/*
- * else, we need to search for this name and use the GEOS char
- * code that it maps to
- */
-
-    MemLock(OptrToHandle(@charGEOSEquiv));
-    pCharNames = LMemDeref(@charNames);
-    pCharGEOSEquiv = LMemDeref(@charGEOSEquiv);
-
-/*
- * (chunks are dword-aligned, so we get the size of the char-pointers
- * array (4-byte elements) and divide by 4 to get the # of elements  Else,
- * I'm not sure how we get the (unpadded) size of the arrays.)
- */
-    searchResult = GfxFontEncodingBinarySearch(name, 
-						0, 
-						(LMemGetChunkSize(@charNames) >> 2) - 1,
-						pCharNames);
-    if (searchResult != -1)
-        *charMap = pCharGEOSEquiv[searchResult];
     else
-        *charMap = 0;
-    MemUnlock(OptrToHandle(@charGEOSEquiv));
+    {
+        /* Ghostscript Type 3 glyph name: c### */
+        if (name[0] == 'c' && this->type == fontType3)
+        {
+            char *p = name + 1;
+            word value = 0;
+            word digits = 0;
+
+            while (digits < 3 && *p >= '0' && *p <= '9')
+            {
+                value = value * 10 + (*p++ - '0');
+                ++digits;
+            }
+
+            if (digits != 0 && *p == '\0')
+            {
+                if (value < 256)
+                {
+                    MemLock(OptrToHandle(@macRomanToGeosMap));
+                    mapped =
+                        ((byte *)LMemDeref(@macRomanToGeosMap))[value];
+                    MemUnlock(OptrToHandle(@macRomanToGeosMap));
+                }
+
+                this->charMap[code] = mapped;
+                return;
+            }
+        }
+
+        /* Embedded character code, not decoded */
+        if (name[0] == 'H' && name[1] >= '0' && name[1] <= '9')
+            mapped = 0;
+
+        /* Decode embedded character code */
+        else if (name[0] == 'G' && name[1] >= '0' && name[1] <= '9')
+        {
+            char *p = name + 1;
+            word value = 0;
+
+            do
+            {
+                value = value * 10 + (*p++ - '0');
+            }
+            while (value < 256 && *p >= '0' && *p <= '9');
+
+            if (value < 256)
+            {
+                MemLock(OptrToHandle(@pdfToGeosMap));
+                mapped = ((byte *)LMemDeref(@pdfToGeosMap))[value];
+                MemUnlock(OptrToHandle(@pdfToGeosMap));
+            }
+        }
+        else
+        {
+            nameLen = strlen(name);
+
+            /* Look up the glyph name */
+            MemLock(OptrToHandle(@charGEOSEquiv));
+
+            pCharNames = LMemDeref(@charNames);
+            pCharGEOSEquiv = LMemDeref(@charGEOSEquiv);
+
+            searchResult = GfxNameListFind(pCharNames, name, nameLen);
+
+            if (searchResult != -1)
+                mapped = pCharGEOSEquiv[searchResult];
+
+            MemUnlock(OptrToHandle(@charGEOSEquiv));
+
+            if (searchResult == -1)
+                mapped = GfxGlyphNameToGeosChar(name);
+
+            if (mapped == 0)
+            {
+                sym = GfxFontSymbolChar(name, 0);
+                mapped = (byte)sym;
+
+                if (sym & 0x100)
+                    this->symChars[symIndex] |= symMask;
+
+            }
+        }
+    }
+
+    this->charMap[code] = mapped;
+
+    if (!hasWidthsArray)
+    {
+        if (nameLen == 0)
+            nameLen = strlen(name);
+
+        this->widths[code] =
+            GfxFontLookupStandardWidth(this, name, nameLen);
+    }
 }
 
-/*
- * recursively search for a name matching 'name'
- */
-int GfxFontEncodingBinarySearch(char *name, int start, int end,
-				 char **pCharNames) {
-    int ind;
-    sword comp;
-
-    ind = (start + end) / 2;
-    if (!(comp = strcmp(pCharNames[ind], name))) {
-	return ind;
-    }
-   /*
-    * Search again
-    */
-    if (comp > 0) {
-	if (ind == start) return -1;
-	return GfxFontEncodingBinarySearch(name, start, ind - 1,
-					   pCharNames);
-    } else {
-	if (ind == end) return -1;
-	return GfxFontEncodingBinarySearch(name, ind + 1, end,
-					   pCharNames);
-    }
-}
-
-char GfxFontMapChar(GfxFont *this, unsigned char c, char defaultChar)
+/********************************************************************
+ *                      GfxNameListEntryLen
+ ********************************************************************
+ * SYNOPSIS:      Return the length of one entry of a glyph name list.
+ *
+ * PARAMETERS:    *entry                Ptr to the entry.
+ *
+ * RETURNS:       word                  Number of chars before the "|" (0 =
+ *                                      empty entry).
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static word GfxNameListEntryLen(const char *entry)
 {
-    char trans = this->charMap[c];
+    word len = 0;
 
-    if (trans == 0)
-        trans = defaultChar;
-    return trans;
-}
-
-/*
- * Map a string to the GEOS charset
- */
-void GfxFontMapString(GfxFont *this, unsigned char *str, word len, char defaultChar) {
-    word i;
-    char trans;
-
-    for (i=0; i<len; i++){
-	if ((trans = this->charMap[str[i]]) != 0) {
-	    str[i] = trans;
-	} else {
-	    str[i] = defaultChar;
-	}
+    while (entry[len] != '|')
+    {
+        EC_ERROR_IF(entry[len] == '\0', -1);
+        ++len;
     }
+    return len;
 }
 
+/********************************************************************
+ *                      GfxNameListFind
+ ********************************************************************
+ * SYNOPSIS:      Find a name in a glyph name list.
+ *
+ * PARAMETERS:    *list                 Ptr to the locked list
+ *                                      ("name|name|...|").
+ *                *name                 Ptr to the name (need not end with NUL).
+ *                len                   Length of the name.
+ *
+ * RETURNS:       sword                 Index of the first equal entry, -1 if
+ *                                      not found.
+ *
+ * STRATEGY:      Linear search (at most 335 entries, only while a font is
+ *                loaded). An empty name or a name with "|" is never found.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static sword GfxNameListFind(const char *list, const char *name, word len)
+{
+    sword idx;
+    word entryLen;
+
+    EC(ECCheckBounds((void *)list));
+    if (len == 0 || memchr(name, '|', len) != NULL)
+    {
+        return -1;
+    }
+    for (idx = 0; *list; ++idx)
+    {
+        entryLen = GfxNameListEntryLen(list);
+        if (entryLen == len && !strncmp(list, name, len))
+        {
+            return idx;
+        }
+        list += entryLen + 1;
+    }
+    return -1;
+}
+
+/********************************************************************
+ *                      GfxFontFindChar
+ ********************************************************************
+ * SYNOPSIS:      Return the code of a GEOS char.
+ *
+ * PARAMETERS:    *this                 Ptr to the font.
+ *                ch                    GEOS char.
+ *
+ * RETURNS:       char                  Code, 0 if not found.
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
 char GfxFontFindChar(GfxFont *this, unsigned char ch)
 {
     int i;
-    for (i = 1; i < 256; i++)
+    for (i = 1; i < 256; ++i)
+    {
         if (ch == this->charMap[i])
+        {
             return i;
+        }
+    }
     return 0;
 }
 
-gdouble GfxFontGetWidthChar(GfxFont *this, char c)
+/********************************************************************
+ *                      GfxUnicodeToGeosChar
+ ********************************************************************
+ * SYNOPSIS:      Return the GEOS char of a Unicode value.
+ *
+ * PARAMETERS:    unicodeVal            Unicode value.
+ *
+ * RETURNS:       word                  GEOS char, 0 if there is none.
+ *
+ * STRATEGY:      ASCII (0x20-0x7F) without the table, else a linear search in
+ *                geosCharMap (locked only during the search).
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+word GfxUnicodeToGeosChar(word unicodeVal)
 {
-    return IntToGdouble(this->widths[(unsigned char)c]) / 1000;
-}
+    word i;
+    word *mapP;
+    word result = 0;
 
-gdouble GfxFontGetWidth(GfxFont *this, GooString *s)
-{
-    gdouble w;
-    int i;
-    int length = (int)GStrGetLength(s);
-    unsigned char *p = GStrGetCString(s);
-
-    w = 0;
-    for (i = 0; i < length; ++i, ++p)
-        w += IntToGdouble(this->widths[*p]) / 1000;
-    return w;
-}
-
-//------------------------------------------------------------------------
-// GfxFontDict
-//------------------------------------------------------------------------
-
-void GfxFontDictInit(GfxFontDict *this, Dict *fontDict, XRef *xref) {
-  long i;
-  Obj obj1, obj2;
-
-  initNull(&obj1);
-  initNull(&obj2);
-
-  this->numFonts = DictGetLength(fontDict);
-  this->fonts = (GfxFont **)gmalloc(this->numFonts * sizeof(GfxFont *));
-  for (i = 0; i < this->numFonts; ++i) {
-    DictGetValNF(fontDict, i, &obj1);
-    ObjFetch(&obj2, &obj1, xref);
-    if (isRef(&obj1) && ObjIsDictSame(&obj2, "Font")) {
-      this->fonts[i] = gmalloc( sizeof(GfxFont) );
-      GfxFontInit(this->fonts[i], DictGetKey(fontDict, i), getRef(&obj1),
-			     getDict(&obj2), xref);
-    } else {
-	EC_WARNING(-1);
-//      error(-1, "font resource is not a dictionary");
-      this->fonts[i] = NULL;
+    if (unicodeVal == 0)
+    {
+        return 0;
     }
-    ObjFree(&obj1);
-    ObjFree(&obj2);
-  }
+
+    /* ASCII: same value, not in the table */
+    if (unicodeVal >= C_SPACE && unicodeVal < MIN_GEOS_CHAR)
+        return unicodeVal;
+
+    MemLock(OptrToHandle(@geosCharMap));
+    mapP = LMemDeref(@geosCharMap);
+    EC_ERROR_IF(LMemGetChunkSize(@geosCharMap) !=
+        NUM_CHARMAPENTRIES * sizeof(word), -1);
+    for (i = 0; i < NUM_CHARMAPENTRIES; ++i)
+    {
+        if (mapP[i] == unicodeVal)
+        {
+            result = (word)(i + MIN_GEOS_CHAR);
+            break;
+        }
+    }
+    MemUnlock(OptrToHandle(@geosCharMap));
+    return result;
 }
 
-void GfxFontDictFree(GfxFontDict *this) {
-  long i;
+/********************************************************************
+ *                      GfxGeosCharToUnicode
+ ********************************************************************
+ * SYNOPSIS:      Return the Unicode value of a GEOS char.
+ *
+ * PARAMETERS:    ch                    GEOS char.
+ *
+ * RETURNS:       word                  Unicode value, 0 for control codes.
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+word GfxGeosCharToUnicode(byte ch)
+{
+    word result;
 
-  for (i = 0; i < this->numFonts; ++i) {
-      if (this->fonts[i]) {
-	  GfxFontFree(this->fonts[i]);
-	  gfree(this->fonts[i]);
-      }
-  }
-  gfree(this->fonts);
+    if (ch < C_SPACE)
+        return 0;
+
+    /* ASCII: same value, not in the table */
+    if (ch < MIN_GEOS_CHAR)
+        return ch;
+
+    if ((word)GEOS_CHAR_INDEX(ch) >= (word)NUM_CHARMAPENTRIES)
+    {
+        return 0;
+    }
+    MemLock(OptrToHandle(@geosCharMap));
+    result = ((word *)LMemDeref(@geosCharMap))[GEOS_CHAR_INDEX(ch)];
+    MemUnlock(OptrToHandle(@geosCharMap));
+    return result;
 }
 
-GfxFont *GfxFontDictLookup(GfxFontDict *this, char *tag) {
-  long i;
+/********************************************************************
+ *                      GfxGlyphNameToGeosChar
+ ********************************************************************
+ * SYNOPSIS:      Return the GEOS char of a PostScript glyph name.
+ *
+ * PARAMETERS:    *name                 Ptr to the glyph name.
+ *
+ * RETURNS:       byte                  GEOS char or C_xx_LIGATURE, 0 if not
+ *                                      known.
+ *
+ * STRATEGY:      charNames, the ligatures, "uniXXXX"/"uXXXX" (Adobe Glyph List)
+ *                and the math names of mathNames.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+byte GfxGlyphNameToGeosChar(char *name)
+{
+    char *pCharNames;
+    char *pCharGEOSEquiv;
+    sword searchResult;
+    byte ch;
+    word uni, len, idx;
+    char *p;
 
-  for (i = 0; i < this->numFonts; ++i) {
-    if (GfxFontMatches(this->fonts[i], tag))
-      return this->fonts[i];
-  }
-  return NULL;
+    if (name[0] == '\0')
+    {
+        return 0;
+    }
+
+    if (name[1] == '\0')
+    {
+        return (name[0] >= ' ' && name[0] < C_DELETE)
+            ? (byte)name[0] : 0;
+    }
+
+    /* Ligatures */
+    if (name[0] == 'f')
+    {
+        if (name[2] == '\0')
+        {
+            switch (name[1])
+            {
+                case 'f': return C_FF_LIGATURE;
+                case 'i': return C_FI_LIGATURE;
+                case 'l': return C_FL_LIGATURE;
+            }
+        }
+        else if (name[1] == 'f' && name[3] == '\0')
+        {
+            switch (name[2])
+            {
+                case 'i': return C_FFI_LIGATURE;
+                case 'l': return C_FFL_LIGATURE;
+            }
+        }
+    }
+
+    if (name[0] == 'E' && !strcmp(name, "Euro"))
+    {
+        return (byte)GfxUnicodeToGeosChar(0x20AC);
+    }
+
+    len = strlen(name);
+
+    /* Unicode glyph names */
+    if (name[0] == 'u')
+    {
+        p = NULL;
+
+        if (len == 5)
+        {
+            p = name + 1;
+        }
+        else if (len == 7 && name[1] == 'n' && name[2] == 'i')
+        {
+            p = name + 3;
+        }
+
+        if (p)
+        {
+            uni = 0;
+
+            while (*p)
+            {
+                ch = (byte)*p;
+
+                if (ch >= '0' && ch <= '9')
+                {
+                    ch -= '0';
+                }
+                else
+                {
+                    ch |= 0x20;
+
+                    if (ch < 'a' || ch > 'f')
+                    {
+                        break;
+                    }
+
+                    ch -= 'a' - 10;
+                }
+
+                uni = (uni << 4) | ch;
+                ++p;
+            }
+
+            if (*p == '\0')
+            {
+                return (byte)GfxUnicodeToGeosChar(uni);
+            }
+        }
+    }
+
+    /* Standard glyph names */
+    MemLock(OptrToHandle(@charGEOSEquiv));
+
+    pCharNames = LMemDeref(@charNames);
+    searchResult = GfxNameListFind(pCharNames, name, len);
+
+    ch = 0;
+
+    if (searchResult != -1)
+    {
+        pCharGEOSEquiv = LMemDeref(@charGEOSEquiv);
+        ch = (byte)pCharGEOSEquiv[searchResult];
+    }
+
+    MemUnlock(OptrToHandle(@charGEOSEquiv));
+
+    if (ch)
+    {
+        return ch;
+    }
+
+    /* Mathematical characters */
+    uni = 0;
+
+    MemLock(OptrToHandle(@mathNames));
+
+    p = LMemDeref(@mathNames);
+
+    for (idx = 0; *p; ++idx)
+    {
+        if (*p == name[0] &&
+            !strncmp(p, name, len) && p[len] == '|')
+        {
+            uni = ((word *)LMemDeref(@mathUnicode))[idx];
+            break;
+        }
+
+        while (*p && *p != '|')
+            ++p;
+
+        if (*p)
+            ++p;
+    }
+
+    MemUnlock(OptrToHandle(@mathNames));
+
+    return uni ? (byte)GfxUnicodeToGeosChar(uni) : 0;
 }
 
-  GBool GfxFontMatches(GfxFont *this, char *tag1)
-	{ return !GStrCmpString(&this->tag, tag1); }
+/********************************************************************
+ *                      GfxFontStringToUnicode
+ ********************************************************************
+ * SYNOPSIS:      Return the value of a 1- or 2-byte CMap string.
+ *
+ * PARAMETERS:    *strObj               Ptr to the string object.
+ *
+ * RETURNS:       word                  Value (big-endian), 0 for an empty
+ *                                      string.
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static word GfxFontStringToUnicode(Obj *strObj)
+{
+    char *bytes;
+    word len;
 
-  GBool GfxFontIs16Bit(GfxFont *this) { return this->is16; }
+    bytes = GStrGetCString(getString(strObj));
+    len = GStrGetLength(getString(strObj));
 
+    if (len == 0)
+    {
+        return 0;
+    }
+    else if (len == 1)
+    {
+        return(word)(Guchar)bytes[0];
+    }
+    else
+    {
+        return(word)(((Guchar)bytes[0] << 8) | (Guchar)bytes[1]);
+    }
+}
+
+/********************************************************************
+ *                      GfxFontSetUnicode
+ ********************************************************************
+ * SYNOPSIS:      Map one code from /ToUnicode.
+ *
+ * PARAMETERS:    *this                 Ptr to the font.
+ *                code                  Code.
+ *                unicodeVal            Unicode value.
+ *                *appliedCount         Ptr to the count of mapped codes
+ *                                      (in/out).
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      The GEOS char if there is one, else a Greek letter of the
+ *                Symbol font; other values keep the encoding.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static void GfxFontSetUnicode(GfxFont *this, Guchar code, word unicodeVal,
+    word *appliedCount)
+{
+    word geosChar = GfxUnicodeToGeosChar(unicodeVal);
+    word sym;
+
+    if (geosChar != 0)
+    {
+        this->charMap[code] = (byte)geosChar;
+        this->symChars[code >> 3] &= (byte)~(1 << (code & 7));
+        ++(*appliedCount);
+        return;
+    }
+    sym = GfxFontSymbolChar((void *)0, unicodeVal);
+    if (sym & 0x100)
+    {
+        this->charMap[code] = (byte)sym;
+        this->symChars[code >> 3] |= (byte)(1 << (code & 7));
+        ++(*appliedCount);
+    }
+}
+
+/********************************************************************
+ *                      GfxFontParseBfChar
+ ********************************************************************
+ * SYNOPSIS:      Read a bfchar section of /ToUnicode.
+ *
+ * PARAMETERS:    *parser               Ptr to the parser after "beginbfchar".
+ *                *this                 Ptr to the font.
+ *                *appliedCount         Ptr to the count of mapped codes
+ *                                      (in/out).
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static void
+GfxFontParseBfChar(Parser *parser, GfxFont *this, word *appliedCount)
+{
+    Obj obj;
+    Guchar code;
+
+    for (;;)
+    {
+        ParserGetObj(parser, &obj);
+
+        if (!isString(&obj))
+            break;
+
+        code = (Guchar)GfxFontStringToUnicode(&obj);
+        ObjFree(&obj);
+
+        ParserGetObj(parser, &obj);
+
+        if (isString(&obj))
+            GfxFontSetUnicode(this, code,
+                GfxFontStringToUnicode(&obj), appliedCount);
+
+        ObjFree(&obj);
+    }
+
+    ObjFree(&obj);
+}
+
+/********************************************************************
+ *                      GfxFontParseBfRange
+ ********************************************************************
+ * SYNOPSIS:      Read a bfrange section of /ToUnicode.
+ *
+ * PARAMETERS:    *parser               Ptr to the parser after "beginbfrange".
+ *                *this                 Ptr to the font.
+ *                *appliedCount         Ptr to the count of mapped codes
+ *                                      (in/out).
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      Contiguous form (one start value, +1 per code) and array form.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static void
+GfxFontParseBfRange(Parser *parser, GfxFont *this, word *appliedCount)
+{
+    Obj obj, elemObj;
+    Guchar lo, hi;
+    word c, base;
+
+    for (;;)
+    {
+        ParserGetObj(parser, &obj);
+
+        if (!isString(&obj))
+            break;
+
+        lo = (Guchar)GfxFontStringToUnicode(&obj);
+        ObjFree(&obj);
+
+        ParserGetObj(parser, &obj);
+
+        if (!isString(&obj))
+            break;
+
+        hi = (Guchar)GfxFontStringToUnicode(&obj);
+        ObjFree(&obj);
+
+        ParserGetObj(parser, &obj);
+
+        if (isString(&obj))
+        {
+            /* Contiguous form: base unicode value, +1 per code */
+            base = GfxFontStringToUnicode(&obj);
+
+            for (c = lo; c <= hi; ++c)
+                GfxFontSetUnicode(this, (Guchar)c, base++, appliedCount);
+        }
+        else if (isArray(&obj))
+        {
+            XRef *xref = LexerGetXRef(parser->lexer);
+
+            /* Explicit form: one destination value per code */
+            for (c = lo; c <= hi; ++c)
+            {
+                ObjArrayGet(&obj, c - lo, &elemObj, xref);
+
+                if (isString(&elemObj))
+                    GfxFontSetUnicode(this, (Guchar)c,
+                        GfxFontStringToUnicode(&elemObj), appliedCount);
+
+                ObjFree(&elemObj);
+            }
+        }
+
+        ObjFree(&obj);
+    }
+
+    ObjFree(&obj);
+}
+
+/********************************************************************
+ *                      GfxFontReadToUnicode
+ ********************************************************************
+ * SYNOPSIS:      Apply the /ToUnicode CMap of a simple font.
+ *
+ * PARAMETERS:    *this                 Ptr to the font.
+ *                *fontDict             Ptr to the font dictionary.
+ *                *xref                 Ptr to the cross-reference table.
+ *                *appliedCount         Ptr to the count of mapped codes (out).
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      Parse the CMap with the normal parser; only bfchar and bfrange
+ *                sections are read.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static void GfxFontReadToUnicode(GfxFont *this, Dict *fontDict, XRef *xref,
+    word *appliedCount)
+{
+    Obj obj;
+    Ref ref;
+    Lexer *lexer;
+    Parser parser;
+
+    DictLookupNF(fontDict, "ToUnicode", &obj);
+
+    if (!isRef(&obj))
+    {
+        ObjFree(&obj);
+        return;
+    }
+
+    ref = getRef(&obj);
+    ObjFree(&obj);
+
+    XRefFetch(xref, ref.num, ref.gen, &obj);
+
+    if (!isStream(&obj))
+    {
+        ObjFree(&obj);
+        return;
+    }
+
+    lexer = gmalloc(sizeof(Lexer));
+
+    if (!lexer)
+    {
+        ObjFree(&obj);
+        return;
+    }
+
+    LexerInitFromStream(lexer, getStream(&obj), xref);
+
+    if (GMemHadError())
+    {
+        LexerFree(lexer);
+        gfree(lexer);
+        return;
+    }
+
+    ParserInit(&parser, lexer);
+
+    for (;;)
+    {
+        ParserGetObj(&parser, &obj);
+
+        if (isEOF(&obj))
+            break;
+
+        if (isCmdSame(&obj, "beginbfchar"))
+            GfxFontParseBfChar(&parser, this, appliedCount);
+        else if (isCmdSame(&obj, "beginbfrange"))
+            GfxFontParseBfRange(&parser, this, appliedCount);
+
+        ObjFree(&obj);
+    }
+
+    ObjFree(&obj);
+
+    /* LexerInitFromStream takes ownership of the stream. */
+    ParserFree(&parser);
+}
+
+/********************************************************************
+ *                      GfxFontDictInit
+ ********************************************************************
+ * SYNOPSIS:      Load all fonts of a /Font resource dictionary.
+ *
+ * PARAMETERS:    *this                 Ptr to the font dictionary object.
+ *                *fontDict             Ptr to the /Font dictionary.
+ *                *xref                 Ptr to the cross-reference table.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:      Fonts may be references or direct dictionaries.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+void GfxFontDictInit(GfxFontDict *this, Dict *fontDict, XRef *xref)
+{
+    word i;
+    Obj obj1, obj2;
+    GfxFont *font;
+    Ref fontRef;
+
+    this->lastFont = NULL;
+    this->numFonts = DictGetLength(fontDict);
+    this->fonts = gmalloc(this->numFonts * sizeof(GfxFont *));
+
+    if (!this->fonts)
+    {
+        this->numFonts = 0;
+        return;
+    }
+
+    initNull(&obj1);
+    initNull(&obj2);
+
+    for (i = 0; i < this->numFonts; ++i)
+    {
+        DictGetValNF(fontDict, i, &obj1);
+        ObjFetch(&obj2, &obj1, xref);
+
+        /* Font dictionaries may also be direct objects. */
+        if (ObjIsDictSame(&obj2, "Font"))
+        {
+            if (isRef(&obj1))
+                fontRef = getRef(&obj1);
+            else
+            {
+                fontRef.num = -1;
+                fontRef.gen = 0;
+            }
+
+            font = gmalloc(sizeof(GfxFont));
+            this->fonts[i] = font;
+
+            if (font)
+                GfxFontInit(font, DictGetKey(fontDict, i),
+                    fontRef, getDict(&obj2), xref);
+        }
+        else
+        {
+            EC_WARNING(-1);
+            this->fonts[i] = NULL;
+        }
+
+        ObjFree(&obj1);
+        ObjFree(&obj2);
+    }
+}
+
+/********************************************************************
+ *                      GfxFontDictFree
+ ********************************************************************
+ * SYNOPSIS:      Free all fonts of a font dictionary.
+ *
+ * PARAMETERS:    *this                 Ptr to the font dictionary object.
+ *
+ * RETURNS:       void
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+void GfxFontDictFree(GfxFontDict *this)
+{
+    word i;
+
+    for (i = 0; i < this->numFonts; ++i)
+    {
+        if (this->fonts[i])
+        {
+            GfxFontFree(this->fonts[i]);
+            gfree(this->fonts[i]);
+        }
+    }
+    gfree(this->fonts);
+}
+
+/********************************************************************
+ *                      GfxFontDictLookup
+ ********************************************************************
+ * SYNOPSIS:      Find a font by its resource name.
+ *
+ * PARAMETERS:    *this                 Ptr to the font dictionary object.
+ *                *tag                  Ptr to the resource name.
+ *
+ * RETURNS:       GfxFont *             Ptr to the font, NULL if not found.
+ *
+ * STRATEGY:      The last font found is checked first.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+GfxFont *GfxFontDictLookup(GfxFontDict *this, char *tag)
+{
+    word i;
+
+    /* Check the last font before scanning the full font list. */
+    if (this->lastFont && GfxFontMatches(this->lastFont, tag))
+    {
+        return this->lastFont;
+    }
+
+    for (i = 0; i < this->numFonts; ++i)
+    {
+        if (this->fonts[i] && GfxFontMatches(this->fonts[i], tag))
+        {
+            this->lastFont = this->fonts[i];
+            return this->fonts[i];
+        }
+    }
+    return NULL;
+}
+
+/********************************************************************
+ *                      GfxFontDictLookupRef
+ ********************************************************************
+ * SYNOPSIS:      Find a font by its object reference.
+ *
+ * PARAMETERS:    *this                 Ptr to the font dictionary object.
+ *                ref                   Object reference.
+ *
+ * RETURNS:       GfxFont *             Ptr to the font, NULL if not found.
+ *
+ * STRATEGY:
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+GfxFont *GfxFontDictLookupRef(GfxFontDict *this, Ref ref)
+{
+    word i;
+
+    for (i = 0; i < this->numFonts; ++i)
+    {
+        if (this->fonts[i] && this->fonts[i]->id.num == ref.num &&
+            this->fonts[i]->id.gen == ref.gen)
+        {
+            return this->fonts[i];
+        }
+    }
+    return NULL;
+}
+
+static GBool GfxFontMatches(GfxFont *this, char *tag1)
+{ 
+    return !strcmp(GStrGetCString(&this->tag), tag1);
+}
+
+GBool GfxFontIs16Bit(GfxFont *this)
+{
+    return this->is16;
+}
+
+#pragma code_seg("PdfText")
+
+/********************************************************************
+ *                      PdfTextStringToGeos
+ ********************************************************************
+ * SYNOPSIS:      Convert a PDF text string to the GEOS character set.
+ *
+ * PARAMETERS:    *str                  Ptr to the text string (UTF-16BE or
+ *                                      PDFDocEncoding).
+ *                *dst                  Ptr to the result (out, NUL-terminated).
+ *                dstSize               Size of dst.
+ *
+ * RETURNS:       word                  Length of the result.
+ *
+ * STRATEGY:      UTF-16BE (BOM FE FF) or PDFDocEncoding to Unicode to GEOS.
+ *                Language escapes are skipped, surrogate pairs and chars
+ *                without a GEOS char become "?", tab/CR/LF a space.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      11/23/26  JK        Initial version
+ *******************************************************************/
+word PdfTextStringToGeos(GooString *str, char *dst, word dstSize)
+{
+    Guchar *s;
+    long len, i;
+    word n = 0;
+    word uni;
+    GBool utf16, inEscape = gFalse;
+    word *high = NULL;
+
+    if (!dstSize)
+        return 0;
+
+    --dstSize;
+
+    s = (Guchar *)GStrGetCString(str);
+    len = GStrGetLength(str);
+    utf16 = (len >= 2 && s[0] == 0xFE && s[1] == 0xFF);
+    i = utf16 ? 2 : 0;
+
+    while (i < len && n < dstSize)
+    {
+        if (utf16)
+        {
+            if (i + 1 >= len)
+                break;
+
+            uni = ((word)s[i] << 8) | s[i + 1];
+            i += 2;
+
+            if (uni == 0x001B)
+            {
+                inEscape = !inEscape;
+                continue;
+            }
+
+            if (inEscape)
+                continue;
+
+            if (uni >= 0xD800 && uni <= 0xDBFF)
+            {
+                i += 2;
+                uni = '?';
+            }
+        }
+        else
+        {
+            uni = s[i++];
+
+            if ((uni >= 0x18 && uni <= 0x1F) ||
+                (uni >= 0x80 && uni <= 0xA0))
+            {
+                if (!high)
+                {
+                    MemLock(OptrToHandle(@pdfDocEncodingHigh));
+                    high = LMemDeref(@pdfDocEncodingHigh);
+                }
+
+                uni = high[uni < 0x80 ? uni - 0x18 : uni - 0x78];
+            }
+        }
+
+        if (uni < 0x20)
+        {
+            if (uni == '\t' || uni == '\r' || uni == '\n')
+                uni = ' ';
+            else
+                continue;
+        }
+        else if (uni >= 0x7F)
+        {
+            uni = GfxUnicodeToGeosChar(uni);
+
+            if (!uni)
+                uni = '?';
+        }
+
+        dst[n++] = (char)uni;
+    }
+
+    if (high)
+        MemUnlock(OptrToHandle(@pdfDocEncodingHigh));
+
+    dst[n] = 0;
+    return n;
+}
+
+/********************************************************************
+ *                      GfxFontReadBuiltinEncoding
+ ********************************************************************
+ * SYNOPSIS:      Apply the encoding built into an embedded Type 1 font file.
+ *
+ * PARAMETERS:    *this                 Ptr to the font.
+ *                *xref                 Ptr to the cross-reference table.
+ *                hasWidthsArray        TRUE if the font has /Widths (no
+ *                                      standard widths needed).
+ *
+ * RETURNS:       word                  Number of codes mapped, 0 if there is no
+ *                                      built-in encoding.
+ *
+ * STRATEGY:      Read "dup <code> /<glyph> put" entries in the clear text part
+ *                of /FontFile (before "eexec"). ATTENTION: CFF and TrueType
+ *                built-in encodings are not read.
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static word GfxFontReadBuiltinEncoding(GfxFont *this, XRef *xref,
+    GBool hasWidthsArray)
+{
+    Obj fileObj;
+    char *buf;
+    char *p, *name;
+    word line, code, count = 0;
+
+    XRefFetch(xref, this->embFontID.num, this->embFontID.gen, &fileObj);
+
+    if (!isStream(&fileObj))
+    {
+        ObjFree(&fileObj);
+        return 0;
+    }
+
+    buf = gmalloc(256);
+    if (!buf)
+    {
+        ObjFree(&fileObj);
+        return 0;
+    }
+
+    ObjStreamReset(&fileObj);
+
+    for (line = 0; line < 600; ++line)
+    {
+        ObjStreamGetLine(&fileObj, buf, 256);
+
+        if (!buf[0] && ObjStreamLookChar(&fileObj) == EOF)
+            break;
+
+        if (strstr(buf, "eexec") || strstr(buf, "StandardEncoding"))
+            break;
+
+        for (p = buf; (p = strstr(p, "dup ")) != NULL;)
+        {
+            p += 4;
+
+            if (*p < '0' || *p > '9')
+                continue;
+
+            code = 0;
+
+            do
+            {
+                code = code * 10 + (*p++ - '0');
+            }
+            while (code <= 255 && *p >= '0' && *p <= '9');
+
+            if (code > 255)
+                continue;
+
+            while (*p == ' ')
+                ++p;
+
+            if (*p != '/')
+                continue;
+
+            name = ++p;
+
+            while (*p && *p != ' ' && *p != '/')
+                ++p;
+
+            if (!*p || p == name)
+                continue;
+
+            *p++ = '\0';
+
+            if (!count)
+            {
+                memset(this->charMap, 0, sizeof(this->charMap));
+                memset(this->symChars, 0, sizeof(this->symChars));
+            }
+
+            GfxFontAddChar(this, code, name, hasWidthsArray);
+            ++count;
+        }
+    }
+
+    ObjFree(&fileObj);
+    gfree(buf);
+
+    return count;
+}
+
+/********************************************************************
+ *                      GfxFontSymbolChar
+ ********************************************************************
+ * SYNOPSIS:      Return a char for a glyph name or Unicode value that GEOS does
+ *                not have.
+ *
+ * PARAMETERS:    *name                 Ptr to the glyph name, or NULL.
+ *                unicodeVal            Unicode value if name is NULL.
+ *
+ * RETURNS:       word                  GEOS char; with 0x100 set: a char of the
+ *                                      GEOS Symbol font; 0 if there is none.
+ *
+ * STRATEGY:      TeX size variants ("summationtext") become the base name;
+ *                Greek letters come from the Symbol font (Adobe Symbol
+ *                encoding).
+ *
+ * REVISION HISTORY:
+ *      Date      Name      Description
+ *      ----      ----      -----------
+ *      08/22/26  JK        Initial Revision
+ *******************************************************************/
+static word GfxFontSymbolChar(const char *name, word unicodeVal)
+{
+    char *letters, *p;
+    word len, idx;
+    byte ch = 0;
+    char first;
+    GBool upper;
+
+    if (!name)
+    {
+        optr table;
+
+        if (unicodeVal >= 0x03B1 && unicodeVal <= 0x03C9)
+        {
+            table = @greekUnicodeLower;
+            idx = unicodeVal - 0x03B1;
+        }
+        else if (unicodeVal >= 0x0391 && unicodeVal <= 0x03A9)
+        {
+            table = @greekUnicodeUpper;
+            idx = unicodeVal - 0x0391;
+        }
+        else if (unicodeVal == 0x03D1)
+            return 0x100 | 'J';
+        else if (unicodeVal == 0x03D5)
+            return 0x100 | 'j';
+        else if (unicodeVal == 0x03D6)
+            return 0x100 | 'v';
+        else
+            return 0;
+
+        MemLock(OptrToHandle(table));
+        ch = ((byte *)LMemDeref(table))[idx];
+        MemUnlock(OptrToHandle(table));
+
+        return (ch && ch != '?') ? (word)(0x100 | ch) : 0;
+    }
+
+    len = strlen(name);
+
+    if (!len || len >= 24)
+        return 0;
+
+    /* TeX big operators */
+    idx = len;
+
+    if (len > 4 && !strcmp(name + len - 4, "text"))
+        idx -= 4;
+    else if (len > 7 && !strcmp(name + len - 7, "display"))
+        idx -= 7;
+
+    if (idx != len)
+    {
+        char buf[24];
+
+        memcpy(buf, name, idx);
+        buf[idx] = '\0';
+
+        return GfxGlyphNameToGeosChar(buf);
+    }
+
+    /* TeX variants of Greek letters */
+    if (name[len - 1] == '1')
+    {
+        if (!strcmp(name, "theta1"))
+            return 0x100 | 'J';
+        if (!strcmp(name, "phi1"))
+            return 0x100 | 'j';
+        if (!strcmp(name, "sigma1"))
+            return 0x100 | 'V';
+        if (!strcmp(name, "omega1"))
+            return 0x100 | 'v';
+
+        if (!--len)
+            return 0;
+    }
+
+    /* Greek letter names, lower or upper case */
+    first = name[0];
+    upper = (first >= 'A' && first <= 'Z');
+
+    if (upper)
+        first += 'a' - 'A';
+
+    MemLock(OptrToHandle(@greekNames));
+
+    p = LMemDeref(@greekNames);
+    letters = LMemDeref(@greekSymbolLetters);
+
+    for (idx = 0; *p; ++idx)
+    {
+        if (*p == first &&
+            !strncmp(p + 1, name + 1, len - 1) && p[len] == '|')
+        {
+            ch = (byte)letters[idx];
+
+            if (upper)
+                ch -= 'a' - 'A';
+
+            break;
+        }
+
+        while (*p && *p != '|')
+            ++p;
+
+        if (*p)
+            ++p;
+    }
+
+    MemUnlock(OptrToHandle(@greekNames));
+
+    return ch ? (word)(0x100 | ch) : 0;
+}
+
+/* Local font selection. Author: Codex/MeyerK.
+ * Use the existing PdfText resource to preserve resource IDs. */
+/* The existing kernel C export has this spelling. The public header's
+ * GrFindNearestPointsize alias names a different, unexported symbol. */
+extern Boolean _pascal GRFINTNEARESTPOINTSIZE(FontID id, dword pointSize,
+    word styles, word *styleP, dword *sizeP);
+
+/* Copy a bounded ASCII name. A subset prefix is six uppercase letters
+ * followed by '+'. PDF strings can contain embedded NUL bytes. */
+static Boolean _pascal GfxCopyLocalName(const char *nameP, long size,
+    char *copyP, Boolean subset)
+{
+    word i;
+
+    copyP[0] = 0;
+    if (subset && size > 7 && nameP[6] == '+') {
+        for (i = 0; i < 6 && nameP[i] >= 'A' && nameP[i] <= 'Z'; ++i) {}
+        if (i == 6) {
+            nameP += 7;
+            size -= 7;
+        }
+    }
+    if (size <= 0 || size >= 64) return FALSE;
+    for (i = 0; i < size; ++i) {
+        if ((unsigned char)nameP[i] < 32 || (unsigned char)nameP[i] > 126)
+            return FALSE;
+    }
+    memcpy(copyP, nameP, (word)size);
+    copyP[size] = 0;
+    return TRUE;
+}
+
+/* Compare complete names after removing ASCII separators. Preserve all
+ * other characters, including '*' in registered Cooper* and Besley* names. */
+static void _pascal GfxNormalizeLocalName(const char *nameP, char *copyP)
+{
+    unsigned char ch;
+    char *startP = copyP;
+
+    while ((ch = *nameP++) != 0) {
+        if (ch < 32 || ch > 126) {
+            *startP = 0;
+            return;
+        }
+        if (ch == ' ' || ch == '-' || ch == '_') continue;
+        *copyP++ = ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch;
+    }
+    *copyP = 0;
+}
+
+/* Strip only a terminal style after '-' or '_'. Spaces can be part of
+ * a family such as Times New Roman and do not establish a style suffix. */
+static void _pascal GfxLocalNameStyle(char *nameP, word *styleP)
+{
+    static const char *suffixes[] = {
+        "regular", "roman", "book", "light", "bold", "demi", "black",
+        "italic", "oblique", "bookitalic", "bookoblique", "lightitalic",
+        "lightoblique", "bolditalic", "boldoblique", "demiitalic",
+        "demioblique", "blackitalic", "blackoblique"
+    };
+    static const word styles[] = {
+        0, 0, 0, 0, TS_BOLD, TS_BOLD, TS_BOLD, TS_ITALIC, TS_ITALIC,
+        TS_ITALIC, TS_ITALIC, TS_ITALIC, TS_ITALIC,
+        TS_BOLD | TS_ITALIC, TS_BOLD | TS_ITALIC, TS_BOLD | TS_ITALIC,
+        TS_BOLD | TS_ITALIC, TS_BOLD | TS_ITALIC, TS_BOLD | TS_ITALIC
+    };
+    char tail[64];
+    char *p;
+    word i;
+
+    for (p = nameP + 1; *p; ++p) {
+        if (*p != '-' && *p != '_') continue;
+        GfxNormalizeLocalName(p + 1, tail);
+        for (i = 0; i < sizeof(styles) / sizeof(styles[0]); ++i) {
+            if (strcmp(tail, suffixes[i])) continue;
+            *styleP = styles[i];
+            *p = 0;
+            return;
+        }
+    }
+}
+
+/* Resolve each candidate in priority order. Allocate an enumeration block
+ * only if a direct lookup fails, and reuse it for the remaining candidates. */
+static FontID _pascal GfxFindLocalFamily(const char *familyP,
+    const char *baseP, const char *plainP)
+{
+    const char *names[3];
+    char wanted[64], registered[FID_NAME_LEN];
+    FontEnumStruct *fontsP = (void*)0;
+    FontID id, match = FID_INVALID;
+    MemHandle fontsH = 0;
+    word count, found = 0, i, j;
+    Boolean enumerated = FALSE;
+
+    names[0] = familyP;
+    names[1] = baseP;
+    names[2] = plainP;
+    for (j = 0; j < 3; ++j) {
+        if (!names[j][0]) continue;
+        id = GrCheckFontAvailName(FEF_STRING | FEF_OUTLINES | FEF_DOWNCASE,
+                                 0, names[j]);
+        if (id != FID_INVALID) {
+            match = id;
+            break;
+        }
+        if (!enumerated) {
+            enumerated = TRUE;
+            count = GrEnumFonts((void*)0, 0, FEF_OUTLINES, 0);
+            /* ATTENTION: enumeration uses at most 8 KB. Direct lookup
+             * still works above this limit. Add segmented enumeration
+             * for larger lists. The API size is an entry count. */
+            if (count && count <= 8192 / sizeof(FontEnumStruct)) {
+                fontsH = MemAlloc(count * sizeof(FontEnumStruct), HF_DYNAMIC,
+                                 HAF_ZERO_INIT | HAF_LOCK);
+                if (fontsH) {
+                    fontsP = MemDeref(fontsH);
+                    found = GrEnumFonts(fontsP, count, FEF_OUTLINES, 0);
+                    if (found != count) found = 0;
+                }
+            }
+        }
+        GfxNormalizeLocalName(names[j], wanted);
+        if (!wanted[0]) continue;
+        for (i = 0; i < found; ++i) {
+            GfxNormalizeLocalName(fontsP[i].FES_name, registered);
+            if (strcmp(wanted, registered)) continue;
+            if (match != FID_INVALID && match != fontsP[i].FES_ID) {
+                match = FID_INVALID;
+                goto done;
+            }
+            match = fontsP[i].FES_ID;
+        }
+        if (match != FID_INVALID) break;
+    }
+done:
+    if (fontsH) MemFree(fontsH);
+    return match;
+}
+
+/***********************************************************************
+ * FUNCTION:    GfxMatchLocalFont
+ * DESCRIPTION: Cache an installed outline family and physical style.
+ * PARAMETERS:  this = parsed simple font; familyP = descriptor family;
+ *              style = descriptor style before generic name substitution.
+ * STRATEGY:    Match complete registry names and verify the returned style.
+ * CAVEATS:     A family/style match does not establish font-file identity.
+ * AUTHOR:      Codex/MeyerK
+ ***********************************************************************/
+static void _pascal GfxMatchLocalFont(GfxFont *this, const char *familyP,
+    word style)
+{
+    char base[64], plain[64];
+    FontID id;
+    word found = 0, i;
+    dword size;
+
+    if ((this->type != fontType1 && this->type != fontTrueType) ||
+        (this->flags & fontSymbolic)) return;
+    base[0] = 0;
+    if (GfxCopyLocalName(GStrGetCString(&this->name),
+                         GStrGetLength(&this->name), base, TRUE)) {
+        strcpy(plain, base);
+        GfxLocalNameStyle(plain, &style);
+    } else plain[0] = 0;
+    id = GfxFindLocalFamily(familyP, base, plain);
+    if (id == FID_INVALID || (id & 0x0e00) == FG_SYMBOL) return;
+    if (!GRFINTNEARESTPOINTSIZE(id, 12UL << 16, style, &found, &size) ||
+        (found & (TS_BOLD | TS_ITALIC)) != style) return;
+    this->localFontID = id;
+    this->localFontStyle = style;
+    this->fontWidthFactor = MakeWWFixed(1);
+    /* The viewer's legacy map assigns U+2206/U+25CA to C6/D7. The
+     * TrueType map assigns U+0394/U+25C6 to those bytes. Keep the existing
+     * Symbol glyph fallback for the two legacy characters. */
+    if ((id & 0xf000) == FM_TRUETYPE) {
+        for (i = 0; i < 256; ++i) {
+            if (this->symChars[i >> 3] & (1 << (i & 7))) continue;
+            if (this->charMap[i] == 0xc6 || this->charMap[i] == 0xd7) {
+                this->charMap[i] = this->charMap[i] == 0xc6 ? 0x44 : 0xe0;
+                this->symChars[i >> 3] |= (1 << (i & 7));
+            }
+        }
+    }
+}

@@ -3,6 +3,9 @@
 # an old ui.ldf to start with.
 #
 
+# Include implicit class-library imports as well as imports in GP files.
+# Library targets must publish their LDF files before their consumers start.
+
 MAKELIB	:	.USE
 #if defined(linux)
 	mkdir -p ../$(.TARGET)
@@ -64,7 +67,7 @@ MAKESTUB:	.USE
 
 
 minimal		: minimalLoader minimalLibrary minimalDriver minimalAppl \
-		  otherEnsemble minimalStub
+		  otherEnsemble minimalStub gsetup
 
 minimalLoader	: textLoader VGALoader
 
@@ -95,19 +98,20 @@ minimalLibrary	: kernel swap sound net ui isui motif spool text mailbox \
 		  modemc mailpop3 lot123ss csv \
 		  parentc wmlib rtf \
 		  jpeg giflib gif png htmlimpx n2txt inetmsg extui \
-		  winword8 zlib dirlist minizip idialc eps impex_libs \
+		  winword8 zlib dirlist minizip idialc eps pdf impex_libs \
 		  thumbdb ftplib flllib sitelist int8087 intx87\
 		  basicdb gridlib gsol treplib hostif ascii \
-		  rsftool bmptools
+		  rsftool bmptools icmtool
 
 prefLibs	: prefvid prefts preftd \
 		  prefsnd prefos prefmous preflo preflf prefkbd \
-		  prefintl prefcomp prefbg prefpntc preffont configui
+		  prefintl prefcomp prefbg prefpntc preffont configui \
+		  prefappl
 
 # prefs not used preflvl prefuic prefui prefts prefspui prefsock preflink preflang
 
 # Geos impex libraries
-impex_libs	: dib bmp clp ico pcx tif \
+impex_libs	: dib bmp clp ico pcx tif svg webp \
 		  dbase3 dbase4 htmlimpx vcimpex
 #lot123 msmword msword wordperf5
 
@@ -129,9 +133,9 @@ minimalAppl	: minimalGame minimalUtils minimalTools minimalSavers \
 		  launcher webmagick idialup \
 		  charm wordmat banner \
 		  bbxchat bbxmail \
-		  newsread geozip sclock trayapps\
+		  newsread geozip sclock trayapps firstrun \
  	  	  hmbase pdfvu bnkr30 ftpc \
- 	  	  instc instf grafcalc
+ 	  	  instc instf grafcalc iconed
 
 minimalUtils	: prefmgr
 
@@ -169,7 +173,8 @@ otherEnsemble	: conview reader term tedit geofile dirls  \
 #		  nimbus vidmem logibus logiser msbus msser \
 #		  disk xms emm nonts epson9 epson24 sound_std
 
-minimalDriver	: nimbus ms4 ntfat os2 cdrom stream dri gdi keyboard modem gdipointer \
+minimalDriver	: nimbus ms4 ntfat os2 cdrom megafile hostfs \
+		  stream dri gdi keyboard modem gdipointer \
 		  standard winnt parallel serial disk vidmem svga \
 		  vga vga8 vga15 vga16 vga24 ega cga mcga hgc att6300 dscga \
 		  printerDriver ctm ctmabs imps2 \
@@ -181,13 +186,16 @@ minimalDriver	: nimbus ms4 ntfat os2 cdrom stream dri gdi keyboard modem gdipoin
 
 printerDriver	: deskjet dj500c lbp mercury pcl4 quietjet canon48 \
 		  canonbjc  epshi24 epson24 epson48 nec24 \
-		  ppds24 tosh24 pscript dumb diablo citoh9 prop9 \
+		  ppds24 tosh24 pscript pdfprinter dumb diablo citoh9 prop9 \
  	  	  diconix9 eplx9 epmx9 eprx9 bchip9 star9 \
    	  	  oki9 grpr9 epson9 propx24
 #canonrgb
 #escp2 remove from above since it doesn't compile
 
 #faxDriver	: class1in class1out class2in class2out
+
+gsetup	:	Tools/build/product/bbxensem/gsetup
+Tools/build/product/bbxensem/gsetup	:	MAKETOOL
 
 textLoader	:	Installed/Loader/Text
 Installed/Loader/Text	:	MAKETOOL
@@ -263,10 +271,10 @@ cell	: Installed/Library/Cell
 Installed/Library/Cell: 	kernel MAKELIB
 
 chart	: Installed/Library/Chart
-Installed/Library/Chart:	ui grobj spline text MAKELIB
+Installed/Library/Chart:	ui grobj spline text math MAKELIB
 
 config	: Installed/Library/Config
-Installed/Library/Config: 	ui MAKELIB
+Installed/Library/Config: 	ui color MAKELIB
 
 grobj	: Installed/Library/GrObj
 Installed/Library/GrObj:	ui text bitmap ruler spline color \
@@ -276,7 +284,13 @@ hash	: Installed/Library/Hash
 Installed/Library/Hash:	kernel MAKELIB
 
 pnglib	: Installed/Library/PngLib
-Installed/Library/PngLib:	ansic zlib MAKELIB
+Installed/Library/PngLib:	ansic zlib extgraph MAKELIB
+
+webplib	: Installed/Library/WebpLib
+Installed/Library/WebpLib:	ansic MAKELIB
+
+svglib	: Installed/Library/SvgLib
+Installed/Library/SvgLib:	ansic MAKELIB
 
 impex	: Installed/Library/Impex
 Installed/Library/Impex: 	ui MAKELIB
@@ -303,10 +317,16 @@ gif : Installed/Library/Breadbox/Impex/GIF
 Installed/Library/Breadbox/Impex/GIF: ui impex ansic extgraph giflib MAKELIB
 
 png : Installed/Library/Breadbox/Impex/PNG
-Installed/Library/Breadbox/Impex/PNG: ui impex extgraph pnglib MAKELIB
+Installed/Library/Breadbox/Impex/PNG: ui impex extgraph pnglib color MAKELIB
 
 wmf : Installed/Library/Trans/Graphics/Vector/Wmf
 Installed/Library/Trans/Graphics/Vector/Wmf: ui impex ansic MAKELIB
+
+webp : Installed/Library/Trans/Graphics/Bitmap/Webp
+Installed/Library/Trans/Graphics/Bitmap/Webp: impex webplib MAKELIB
+
+svg : Installed/Library/Trans/Graphics/Vector/Svg
+Installed/Library/Trans/Graphics/Vector/Svg: impex svglib MAKELIB
 
 ascii	: Installed/Library/Trans/Text/Ascii
 Installed/Library/Trans/Text/Ascii: 	ui text MAKELIB
@@ -398,8 +418,11 @@ Installed/Library/NetUtils:	ui MAKELIB
 eps	: Installed/Library/Trans/Graphics/Vector/EPS
 Installed/Library/Trans/Graphics/Vector/EPS:	ui MAKELIB
 
+pdf	: Installed/Library/Trans/Graphics/Vector/PDF
+Installed/Library/Trans/Graphics/Vector/PDF:	kernel ansic MAKELIB
+
 ps2pdf	: Installed/Library/Breadbox/ps2pdf
-Installed/Library/Breadbox/ps2pdf:	kernel ansic MAKELIB
+Installed/Library/Breadbox/ps2pdf:	kernel ansic text MAKELIB
 
 socket	: Installed/Library/Socket
 Installed/Library/Socket:	ui netutils MAKELIB
@@ -569,6 +592,10 @@ Installed/Library/Pref/Prefts:		ui config MAKELIB
 prefvid	: Installed/Library/Pref/Prefvid
 Installed/Library/Pref/Prefvid:		ui config MAKELIB
 
+prefappl : Installed/Library/Pref/PrefAppl
+Installed/Library/Pref/PrefAppl:	ui config ansic MAKELIB
+
+
 prefpntc	: Installed/Library/Pref/PrefPntC
 Installed/Library/Pref/PrefPntC:	ui config parentc MAKELIB
 
@@ -588,7 +615,7 @@ ms4	: Installed/Driver/IFS/DOS/MS4
 Installed/Driver/IFS/DOS/MS4:		kernel MAKEDRV
 
 os2	: Installed/Driver/IFS/DOS/OS2
-Installed/Driver/IFS/DOS/OS2:		kernel MAKEDRV
+Installed/Driver/IFS/DOS/OS2:		kernel hostif MAKEDRV
 
 ntfat	: Installed/Driver/IFS/DOS/NTFat
 Installed/Driver/IFS/DOS/NTFat:		kernel MAKEDRV
@@ -601,6 +628,12 @@ Installed/Driver/IFS/DOS/MSLF:		kernel MAKEDRV
 
 cdrom     : Installed/Driver/IFS/DOS/CDROM
 Installed/Driver/IFS/DOS/CDROM:		kernel MAKEDRV
+
+megafile : Installed/Driver/IFS/GEOS/MegaFile
+Installed/Driver/IFS/GEOS/MegaFile:	kernel MAKEDRV
+
+hostfs	: Installed/Driver/IFS/HostFS
+Installed/Driver/IFS/HostFS:		kernel hostif MAKEDRV
 
 gdi	: Installed/Driver/Keyboard/GDI
 Installed/Driver/Keyboard/GDI:		kernel genpc MAKEDRV
@@ -615,7 +648,7 @@ modem	: Installed/Driver/Modem
 Installed/Driver/Modem:			kernel MAKEDRV
 
 gdipointer	: Installed/Driver/Mouse/GDIPointer
-Installed/Driver/Mouse/GDIPointer:	kernel MAKEDRV
+Installed/Driver/Mouse/GDIPointer:	kernel genpc MAKEDRV
 
 standard	: Installed/Driver/Sound/Standard
 Installed/Driver/Sound/Standard:	kernel MAKEDRV
@@ -630,16 +663,16 @@ serial	: Installed/Driver/Stream/Serial
 Installed/Driver/Stream/Serial:		kernel stream MAKEDRV
 
 disk	: Installed/Driver/Swap/Disk
-Installed/Driver/Swap/Disk:		kernel MAKEDRV
+Installed/Driver/Swap/Disk:		kernel swap MAKEDRV
 
 emm	: Installed/Driver/Swap/EMS/EMM
-Installed/Driver/Swap/EMS/EMM:		kernel MAKEDRV
+Installed/Driver/Swap/EMS/EMM:		kernel swap MAKEDRV
 
 extmem	: Installed/Driver/Swap/ExtMem
-Installed/Driver/Swap/ExtMem:		kernel MAKEDRV
+Installed/Driver/Swap/ExtMem:		kernel swap MAKEDRV
 
 xms	: Installed/Driver/Swap/XMS
-Installed/Driver/Swap/XMS:		kernel MAKEDRV
+Installed/Driver/Swap/XMS:		kernel swap MAKEDRV
 
 att6300	: Installed/Driver/Video/Dumb/ATT6300
 Installed/Driver/Video/Dumb/ATT6300:	kernel MAKEDRV
@@ -660,7 +693,7 @@ vga15	: Installed/Driver/Video/VGAlike/VGA15
 Installed/Driver/Video/VGAlike/VGA15:	kernel MAKEDRV
 
 vga16	: Installed/Driver/Video/VGAlike/VGA16
-Installed/Driver/Video/VGAlike/VGA16:	kernel MAKEDRV
+Installed/Driver/Video/VGAlike/VGA16:	kernel hostif MAKEDRV
 
 vga24	: Installed/Driver/Video/VGAlike/VGA24
 Installed/Driver/Video/VGAlike/VGA24:	kernel MAKEDRV
@@ -851,6 +884,9 @@ Installed/Driver/Printer/DotMatrix/Ppds24:	spool MAKEDRV
 tosh24	: Installed/Driver/Printer/DotMatrix/Tosh24
 Installed/Driver/Printer/DotMatrix/Tosh24:	spool MAKEDRV
 
+pdfprinter	: Installed/Driver/Printer/PDF
+Installed/Driver/Printer/PDF:		spool pdf MAKEDRV
+
 pscript	: Installed/Driver/Printer/PScript
 Installed/Driver/Printer/PScript:		spool eps ps2pdf MAKEDRV
 
@@ -904,11 +940,11 @@ Installed/Driver/Power/hltpwr:			kernel MAKEDRV
 
 #calendar	: ui text spool config pen
 calendar	: Installed/Appl/Calendar
-Installed/Appl/Calendar:	ui text spool config MAKEAPPL
+Installed/Appl/Calendar:	ui text spool config pen MAKEAPPL
 
 geodex	: Installed/Appl/GeoDex
 Installed/Appl/GeoDex:	ui text spool impex ssmeta convert \
-			mailhub serial MAKEAPPL
+			mailhub serial mailbox MAKEAPPL
 
 geocalc	: Installed/Appl/GeoCalc
 Installed/Appl/GeoCalc:		ui spool cell parse math spreadsheet \
@@ -925,7 +961,7 @@ Installed/Appl/GeoPoint:		ui ansic text color MAKEAPPL
 geowrite	: Installed/Appl/GeoWrite
 Installed/Appl/GeoWrite:	ui spool ruler text spline grobj chart \
 				bitmap spell color impex styles ssmeta \
-				convert compress MAKEAPPL
+				convert compress mailbox MAKEAPPL
 
 banner	: Installed/Appl/Banner
 Installed/Appl/Banner:		ui spool MAKEAPPL
@@ -934,7 +970,7 @@ geodeck	: Installed/Appl/Art/Decks/GeoDeck
 Installed/Appl/Art/Decks/GeoDeck:	MAKEAPPL
 
 scrapbk	: Installed/Appl/ScrapBk
-Installed/Appl/ScrapBk:		ui text impex convert MAKEAPPL
+Installed/Appl/ScrapBk:		ui text impex convert saver MAKEAPPL
 
 bigcalc	: Installed/Appl/BigCalc
 Installed/Appl/BigCalc:		ui math parse MAKEAPPL
@@ -963,6 +999,10 @@ Installed/Appl/SysTray/SClock:		ui MAKEAPPL
 trayapps: Installed/Appl/SysTray/TrayApps
 Installed/Appl/SysTray/TrayApps:	ui ansic MAKEAPPL
 
+firstrun: Installed/Appl/FirstRun
+Installed/Appl/FirstRun:	ui ansic MAKEAPPL
+
+
 linktool: Installed/Library/FMTools/Linktool
 Installed/Library/FMTools/Linktool:	ui shell MAKEAPPL
 
@@ -978,6 +1018,9 @@ Installed/Library/FMTools/CvtTool:	ui convert MAKELIB
 grafcalc: Installed/Appl/GrafCalc
 Installed/Appl/GrafCalc:	ui ansic cell parse color math MAKEAPPL
 
+iconed: Installed/Appl/IconEd
+Installed/Appl/IconEd:		ui ansic impex grobj bitmap bmptools rsftool icmtool MAKEAPPL
+
 homebase:
 #	No need to do this because this is sync'ed by morning make script.
 #	p4 sync -f //depot/pcgeos/Appl/Breadbox/Homebase/...
@@ -988,7 +1031,7 @@ Installed/Appl/Breadbox/NewsRead:	ui socket ansic text spool spell \
 					MAKEAPPL
 
 ftpc	: Installed/Appl/Breadbox/ftpc
-Installed/Appl/Breadbox/ftpc:		ui flllib extui ansic ftplib MAKEAPPL
+Installed/Appl/Breadbox/ftpc:		ui flllib extui ansic ftplib sitelist parentc MAKEAPPL
 
 # Utilities
 
@@ -1025,10 +1068,10 @@ amateur	: Installed/Appl/Games/Amateur
 Installed/Appl/Games/Amateur:	ui sound game MAKEAPPL
 
 bjack	: Installed/Appl/Games/BJack
-Installed/Appl/Games/BJack:	ui sound game wav cards MAKEAPPL
+Installed/Appl/Games/BJack:	ui sound game wav cards text MAKEAPPL
 
 gwpoker	: Installed/Appl/Games/GWPoker
-Installed/Appl/Games/GWPoker:	ui sound game wav cards MAKEAPPL
+Installed/Appl/Games/GWPoker:	ui sound game wav cards text MAKEAPPL
 
 hearts	: Installed/Appl/Games/Hearts
 Installed/Appl/Games/Hearts:	ui sound wav cards MAKEAPPL
@@ -1118,11 +1161,11 @@ Installed/Appl/IDialup:		ui ansic socket accpnt MAKEAPPL
 
 gpcmail : Installed/Appl/GPCMail
 Installed/Appl/GPCMail:		ui ansic spell text mailhub mailsmtp \
-				mailpop3 config spool idialc MAKEAPPL
+				mailpop3 config spool idialc parentc impex MAKEAPPL
 
 bbxmail : Installed/Appl/dil/bbxmail
 Installed/Appl/dil/bbxmail:	ui ansic spell text bbxmlib config spool \
-				MAKEAPPL
+				parentc MAKEAPPL
 
 bbxchat : Installed/Appl/Breadbox/BbxChat
 Installed/Appl/Breadbox/BbxChat:	ui text ansic socket accpnt parentc \
@@ -1183,13 +1226,13 @@ Installed/Appl/Saver/Flame/FlamePref:		saver config MAKEAPPL
 
 hopalong	: 	Installed/Appl/Saver/Hopalong \
 			Installed/Appl/Saver/Hopalong/HopalongPref
-Installed/Appl/Saver/Hopalong:			saver config MAKEAPPL
+Installed/Appl/Saver/Hopalong:			saver config math MAKEAPPL
 Installed/Appl/Saver/Hopalong/HopalongPref:	saver config MAKEAPPL
 
 lastwords	: 	Installed/Appl/Saver/LastWords \
 			Installed/Appl/Saver/LWPref
-Installed/Appl/Saver/LastWords:			saver config MAKEAPPL
-Installed/Appl/Saver/LWPref:			saver config MAKEAPPL
+Installed/Appl/Saver/LastWords:			saver config ansic MAKEAPPL
+Installed/Appl/Saver/LWPref:			saver config ansic MAKEAPPL
 
 letter	: 	Installed/Appl/Saver/Letter \
 		Installed/Appl/Saver/Letter/LetterPref
@@ -1433,7 +1476,7 @@ Installed/Library/SSL:				ansic socket mapheap hostif MAKELIB
 
 # product-specific dependency on fjpeg
 impgraph	: Installed/Library/Breadbox/ImpGraph
-Installed/Library/Breadbox/ImpGraph:		ansic ijgjpeg pnglib fjpeg MAKELIB
+Installed/Library/Breadbox/ImpGraph:		ansic ijgjpeg pnglib fjpeg svglib webplib MAKELIB
 
 ijgjpeg	: 	Installed/Library/Breadbox/Ijgjpeg
 Installed/Library/Breadbox/Ijgjpeg:		ui ansic MAKELIB
@@ -1445,7 +1488,7 @@ impdoc	: 	Installed/Library/Breadbox/ImpDoc
 Installed/Library/Breadbox/ImpDoc:		ui ansic MAKELIB
 
 pdfvu	: 	Installed/Appl/PDFViewer
-Installed/Appl/PDFViewer:			ui ansic spool borlandc watcomc \
+Installed/Appl/PDFViewer:			ui ansic spool borlandc watcomc ijgjpeg \
 						MAKEAPPL
 
 #wavplay	: Installed/Appl/WavPlay
@@ -1473,7 +1516,7 @@ Installed/Library/Breadbox/MiniZip:		ansic ui zlib MAKELIB
 #if defined(PRODUCT) && $(PRODUCT) == "NDO2000"
 #else
 geozip  : 	Installed/Appl/Breadbox/GEOZIP
-Installed/Appl/Breadbox/GEOZIP:			minizip dirlist MAKEAPPL
+Installed/Appl/Breadbox/GEOZIP:			minizip dirlist extui MAKEAPPL
 # endif
 
 #
@@ -1519,10 +1562,10 @@ wordperf5 : 	Installed/Library/Trans/Text/WordPerfect5X
 Installed/Library/Trans/Text/WordPerfect5X:	ansic impex msmfile MAKELIB
 
 dbase3	:	Installed/Library/Trans/Database/DBase3
-Installed/Library/Trans/Database/DBase3:	ansic impex MAKELIB
+Installed/Library/Trans/Database/DBase3:	ansic impex ssmeta MAKELIB
 
 dbase4	: 	Installed/Library/Trans/Database/DBase4
-Installed/Library/Trans/Database/DBase4:	ansic impex MAKELIB
+Installed/Library/Trans/Database/DBase4:	ansic impex ssmeta MAKELIB
 
 # Other Geos stuff (not in GPC)
 conview	: 	Installed/Library/ConView
@@ -1535,7 +1578,7 @@ term	: 	Installed/Appl/Term
 Installed/Appl/Term:				ui text MAKEAPPL
 
 tedit	: 	Installed/Appl/TEdit
-Installed/Appl/TEdit:				ui text mailbox MAKEAPPL
+Installed/Appl/TEdit:				ui text mailbox spell MAKEAPPL
 
 geofile	: 	Installed/Appl/GeoFile
 Installed/Appl/GeoFile:				ui grobj spool parse cell \
@@ -1547,7 +1590,7 @@ dirls	: Installed/Appl/Breadbox/DirList
 Installed/Appl/Breadbox/DirList:		ui ansic text spool MAKEAPPL
 
 bim	: Installed/Appl/Breadbox/BIM
-Installed/Appl/Breadbox/BIM:			ui ansic socket sound MAKEAPPL
+Installed/Appl/Breadbox/BIM:			ui ansic socket sound extui parentc MAKEAPPL
 
 ffind	: Installed/Appl/Breadbox/FFind
 Installed/Appl/Breadbox/FFind:			ui ansic text MAKEAPPL
@@ -1576,7 +1619,7 @@ Installed/Appl/Breadbox/BBGrmt:			ui ansic spool text MAKEAPPL
 
 graphvwr : Installed/Appl/Breadbox/Graphvwr
 Installed/Appl/Breadbox/Graphvwr:	ui ansic extui giflib thumbdb ijgjpeg pnglib \
-					MAKEAPPL
+					svglib webplib color MAKEAPPL
 
 macror	: Installed/Appl/Breadbox/MacroR
 Installed/Appl/Breadbox/MacroR:		ui ansic MAKEAPPL
@@ -1673,7 +1716,7 @@ ndorest:  regis run legos 	\
 	  irlap loopback slip 		\
 	  vid_drivers	\
 	  impex_libs bestsnd mp3snd rfsd	\
-	  print_drivers extras taskmax more_prefs	\
+	  printerDriver extras taskmax more_prefs	\
 	  faxsendtd geosafari slides
 
 ms3     : Installed/Driver/IFS/DOS/MS3
@@ -1813,7 +1856,7 @@ timer	: Installed/Appl/Tools/Timer
 Installed/Appl/Tools/Timer:			ui text MAKEAPPL
 
 slides	: Installed/Appl/Slides
-Installed/Appl/Slides:				ui text impex convert MAKEAPPL
+Installed/Appl/Slides:				ui text impex convert saver MAKEAPPL
 
 resedit	: Installed/Appl/Tools/Localize
 Installed/Appl/Tools/Localize:		ui text spool MAKEAPPL
@@ -1831,6 +1874,10 @@ Installed/Library/Breadbox/Impex/VCImpex:	ui impex ansic math meta MAKELIB
 
 vconvert: Installed/Appl/Breadbox/VConvert
 Installed/Appl/Breadbox/VConvert:		ui ansic grobj text math meta MAKEAPPL
+
+# Icon Editor support and more
+icmtool	: Installed/Library/IcmTool
+Installed/Library/IcmTool:			ansic ui MAKELIB
 
 # RabeSoft Libraries
 

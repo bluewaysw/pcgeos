@@ -11,6 +11,12 @@
 #
 # Parameters file for: spell.geo
 #
+# OpenSpell keeps the legacy Spell entry points for applications. Its C
+# routines live in separately linked resources. OpenReadCode is fixed for
+# reader callbacks, while lookup, suggestions, morphology and packed data
+# have their own movable code resources. Keep these names in step with the
+# compiler segment pragmas in Open/.
+#
 #	$Id: spell.gp,v 1.1 97/04/07 11:07:32 newdeal Exp $
 #
 ##############################################################################
@@ -28,7 +34,7 @@ longname "Spell Check Library"
 tokenchars "SPLL"
 tokenid 0
 
-usernotes	"The American Heritage Electronic Dictionary \xa91989 by Houghton Mifflin Co. All rights reserved."
+usernotes	""
 #
 # Specify geode type
 #
@@ -49,7 +55,9 @@ library text
 # Define resources other than standard discardable code
 #
 nosort
-resource FixedCode fixed code read-only
+resource OpenReadCode	code fixed read-only shared
+resource OpenLexCode	code read-only shared
+resource OpenSuggestCode	code read-only shared
 resource ThesaurusCode	code read-only shared
 resource SpellCode	code read-only shared
 resource SpellControlCommon	code read-only shared
@@ -58,15 +66,15 @@ resource SpellInit	code read-only shared
 resource SpellControlCode	code read-only shared
 resource TextControlCode	code read-only shared
 
-#resource ETCODE	code read-only shared
-#resource IPCODE	code read-only shared
+resource ETCODE	code read-only shared
+resource IPCODE	code read-only shared
 #resource ICS1	code read-only shared
-#resource INIT	code read-only shared
-#resource EXIT	code read-only shared
-#resource IPPRINT	code read-only shared
-#resource CODE	code read-only shared
-#resource IHCODE	code read-only shared
-#resource STDLIB	code read-only shared
+resource INIT	code read-only shared
+resource EXIT	code read-only shared
+resource IPPRINT	code read-only shared
+resource CODE	code read-only shared
+resource IHCODE	code read-only shared
+resource STDLIB	code read-only shared
 #resource ETINFLEC	code read-only shared
 #resource ETSEARCH	code read-only shared
 #resource ETUNFLEC	code read-only shared
@@ -146,6 +154,8 @@ endif
 # Class structures resource
 #
 resource SpellClassStructures	fixed read-only shared
+resource OpenMorphCode	code read-only shared
+resource OpenPackedCode	code read-only shared
 
 #
 # Special segment aliases for MetaWare library code. We want their contents

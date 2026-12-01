@@ -890,6 +890,14 @@ REVISION HISTORY:
 ------------------------------------------------------------------------------@
 
 OpenWinUpdateGeometry	method dynamic	OLWinClass, MSG_VIS_UPDATE_GEOMETRY
+	;
+	; Closing may leave ratios in VI_bounds. Geometry needs pixel bounds,
+	; including when a minimized parent reopens its document windows.
+	;
+	push	ax, bp
+	call	ConvertSpecWinSizePairsToPixels
+	pop	ax, bp
+
 	;first see if this is the first UPDATE_GEOMETRY:
 
 if 0
@@ -1247,7 +1255,7 @@ endif
 ;deal with sys menu button with kdb accelerator shown
 	mov_tr	ax, cx
 	call	OpenWinGetSysMenuButtonWidth	;cx = width of sys menu button
-ISU <	add	cx, 6				;match other adjustments >
+ISU <	add	cx, ISUI_SYS_MENU_OVERLAPPED_WIDTH_EXTRA		>
 	add	ax, cx
 	mov_tr	cx, ax
 afterSysMenuButton::

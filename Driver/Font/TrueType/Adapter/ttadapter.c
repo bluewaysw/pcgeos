@@ -22,12 +22,16 @@
 #include "ttcmap.h"
 #include "tttags.h"
 #include "ttmemory.h"
+#include "ttload.h"
 #include <ec.h>
 #include <geode.h>
 #include <heap.h>
 
 static int strcmp( const char* s1, const char* s2 );
+static void TrueType_Free_Face(TRUETYPE_VARS);
 
+
+#pragma code_seg(ttapi_TEXT)
 
 /********************************************************************
  *                      TrueType_Lock_Face
@@ -75,11 +79,16 @@ EC(     ECCheckFileHandle( TTFILE) );
 
         if( TT_Open_Face( TTFILE, &FACE ) )
                 goto Fin;
-        if ( TT_Get_Face_Properties( FACE, &FACE_PROPERTIES ) )
-                goto Fail;
+        TT_Get_Face_Properties( FACE, &FACE_PROPERTIES );
         if ( getCharMap( FACE, &FACE_PROPERTIES, &CHAR_MAP ) )
                 goto Fail;
+
+        /* Runtime rendering no longer needs the font name table. */
+        Free_TrueType_Names( HANDLE_Face( FACE ) );
+
         if ( TT_New_Instance( FACE, &INSTANCE ) )
+                goto Fail;
+        if( TT_New_Glyph( FACE, &GLYPH ) )
                 goto Fail;
 
         /* create lookup table for kernpairs if face supports kerning */
@@ -141,11 +150,10 @@ void TrueType_Unlock_Face(TRUETYPE_VARS)
  * 
  *******************************************************************/
 
-void TrueType_Free_Face(TRUETYPE_VARS)
+static void TrueType_Free_Face(TRUETYPE_VARS)
 {
         if ( trueTypeVars->entry.TTOE_fontFileName[0] )
         {
-            TT_Done_Instance( INSTANCE );
             TT_Close_Face( FACE );
             trueTypeVars->entry.TTOE_fontFileName[0] = 0;
         }

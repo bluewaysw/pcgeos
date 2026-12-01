@@ -295,7 +295,8 @@ typedef enum /* word */ {
 
     GWNT_HOST_DISPLAY_SIZE_CHANGE,
     GWNT_HOST_SCREEN_FIELD_SIZE_CHANGE,
-    GWNT_HOST_SOCKET_STATE_CHANGE
+    GWNT_HOST_SOCKET_STATE_CHANGE,
+    GWNT_HOST_DRIVE_CHANGE
 
 } GeoWorksNotificationType;
 
@@ -503,8 +504,9 @@ typedef enum /* word */ {
     CIF_BITMAP,
     CIF_SOUND_SYNTH,
     CIF_SOUND_SAMPLE,
-    CIF_ICON_LIST,
-    CIF_FAX_FILE_PAGE_WITH_INK
+    CIF_ICON_LIST,			/* list of icons, original icon editor */
+    CIF_FAX_FILE_PAGE_WITH_INK,
+    CIF_EXT_ICON_LIST			/* list of icons, updated icon editor */
 } ClipboardItemFormat;
 
 /*
