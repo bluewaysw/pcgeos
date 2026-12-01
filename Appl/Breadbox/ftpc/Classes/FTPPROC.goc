@@ -1720,56 +1720,88 @@ word ParseSkip(char **p)
 
     EC(ECCheckFileHandle(dirFile));
 
-    /* Analyse the file from the beginning. */
-    FilePos(dirFile, 0, FILE_POS_START);
-
-    while (my_fgets(buf, sizeBuffer, dirFile))
+    /* Read entire listing at once instead of byte-by-byte with
+       my_fgets.  Under Open Watcom, the _pascal calling convention
+       for FileRead with mixed int/word/Boolean parameters corrupts
+       the file handle, causing an infinite loop (see issue #982). */
     {
-        if (!LocalCmpStringsNoCase(buf, "tota", 4)) 
-            continue;
-        if (!LocalCmpStringsNoCase(buf, "ch", 2)) 
-            continue;
+        word fileSize;
+        word bytesRead;
+        char *lineStart;
 
-        isDir = FALSE ;
-        /* Has a dash if its a file, otherwise its a */
-        /* link or directory */
-        if (buf[0] != '-')
-            isDir = TRUE ;
+        FilePos(dirFile, 0, FILE_POS_START);
+        fileSize = FilePos(dirFile, 0, FILE_POS_END);
+        FilePos(dirFile, 0, FILE_POS_START);
 
-        /* Go to the end of the string */
-        p = &buf[strlen(buf) - 1];
-        *(p--) = '\0';
+        if (fileSize > sizeBuffer) fileSize = sizeBuffer;
+        bytesRead = FileRead(dirFile, buf, fileSize, FALSE);
 
-        /* special for ftp.cdrom.com */
-        if ( *p == 13 ) 
+        /* Parse line by line from the in-memory buffer. */
+        lineStart = buf;
+        while (lineStart < buf + bytesRead) {
+            char *lineEnd;
+            char *p;
+            char *start;
+            word i;
+            word count;
+
+            /* Find end of line. */
+            lineEnd = lineStart;
+            while (lineEnd < buf + bytesRead && *lineEnd != '\n' && *lineEnd != '\0')
+                lineEnd++;
+
+            /* Null-terminate the line and strip trailing \r. */
+            if (lineEnd < buf + bytesRead) {
+                *lineEnd = '\0';
+                if (lineEnd > lineStart && *(lineEnd-1) == '\r')
+                    *(lineEnd-1) = '\0';
+            }
+
+            /* Skip "total" and "ch" lines. */
+            if (!LocalCmpStringsNoCase(lineStart, "tota", 4)) {
+                lineStart = lineEnd + 1;
+                continue;
+            }
+            if (!LocalCmpStringsNoCase(lineStart, "ch", 2)) {
+                lineStart = lineEnd + 1;
+                continue;
+            }
+
+            /* Copy to buf for parsing (reuse buf). */
+            strcpy(buf, lineStart);
+
+            isDir = FALSE;
+            if (buf[0] != '-')
+                isDir = TRUE;
+
+            p = buf;
+            count = 0;
+            for (i = 0; i < 8; i++)
+                count += ParseSkip(&p);
+
+            if (count < 7) {
+                lineStart = lineEnd + 1;
+                continue;
+            }
+
+            start = p;
+            while ((*p != '\r') && (*p != '\n') && (*p)) {
+                if ((buf[0] == 'l') && (p[0] == ' ') && (p[1] == '-'))
+                    break;
+                p++;
+            }
             *p = '\0';
 
-        /* search from the end of the line to the first space. */
-        p = buf ;
-        count = 0 ;
-        for (i=0; i<8; i++)
-            count += ParseSkip(&p) ;
+            /* Add more names (if not . or ..) */
+            if ((strcmp(start, ".")) && (strcmp(start, ".."))) {
+                @call fileList::MSG_GEN_FILE_LIST_APPEND(
+                           start,
+                           ParseSize(start-23),
+                           ParseDate(start-14, datetime.TDAT_year),
+                           isDir) ;
+            }
 
-        if (count < 7)
-            continue ;
-
-        /* Here we should be on the start of the name. */
-        /* Find the end */
-        start = p;
-        while (/*(*p != ' ') && */(*p != '\r') && (*p!='\n') && (*p))  {
-            if ((buf[0] == 'l') && (p[0] == ' ') && (p[1] == '-'))
-                break ;
-            p++;
-        }
-        *p = '\0';
-
-        /* Add more names (if not . or ..) */
-        if ((strcmp(start, ".")) && (strcmp(start, "..")))  {
-            @call fileList::MSG_GEN_FILE_LIST_APPEND(
-                      start,
-                      ParseSize(start-23),
-                      ParseDate(start-14, datetime.TDAT_year),
-                      isDir) ;
+            lineStart = lineEnd + 1;
         }
     }
 
@@ -2316,9 +2348,9 @@ void Make8Dot3Name(char* shortpathname, char* pathname)
  |    GB   10/04/98  Created
  |
  *-----------------------------------------------------------------------*/
-char* _pascal my_fgets(char *buf, int n, FileHandle file)
+char* _pascal my_fgets(char *buf, word n, FileHandle file)
 {
-    int i;
+    word i;
     char c;
 
     /* keep reading until we reach the limit, EOF, or carraige return */
