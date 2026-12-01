@@ -116,8 +116,8 @@ With both kinds of connection Swat is usually started together with the
 emulator, while the emulated PC is still booting. Swat then waits until the 
 stub answers, for at most SWAT_ATTACH_WAIT seconds (default 180).
 
-The `target` script of the SDK sets up these connections; see "Run the 
-target in 86Box" in the README of the repository.
+The `target` script of the SDK sets up these connections; see 
+[Target Environment](ttarget.md#112-86box).
 
 If you have set up your communications incorrectly, Swat will have problems. 
 (Often these problems don't show up when sending or receiving files; Swat 
