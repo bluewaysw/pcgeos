@@ -42,3 +42,56 @@ The following are some points to consider for optimizing your Geos application.
 
   For drawing bitmaps, `GrFillBitmap()` is faster than `GrDrawBitmap()`,
   but the bitmap is drawn in monochrome.
+
+- For performance reasons, avoid calculations with `float` and `double`. Use integer
+  arithmetic, `WWFixed`, or the `Float~` routines instead.
+
+- Prefer MemAlloc() over malloc(). Use malloc() only for small memory allocations that will be released after a short time.
+
+## Readability and Maintainability
+
+- Formatting
+  - Indent text blocks by 4 spaces.
+  - Use a tab width of 8.
+  - Put the opening and closing braces of a function definition on separate lines.
+  - Inside functions, keep the opening brace of a block on the same line as the statement that introduces it.
+
+Example
+
+    void DemoFunc(int value)
+    {
+        if ( value >= 0 ) {
+            MessageBox("positive or zero"); /* zero is not positive */
+        } else {
+            MessageBox("negative");
+        }
+    }
+
+- Use CamelCase for function names.
+- Use descriptive names for variables and functions wherever possible.
+- Start variable names with a lowercase letter, but start function names with an uppercase letter.
+- Use UPCASE_LETTERS for constants, just as is done for message or hint identifiers.
+- Use consitent naming conventions in your project. For exmaple:
+  - Some people names handles with a trailing `H` and pointers with a trailing `P`.
+  - Other people names handles with a trailing `Han` and pointers with a trailing `Ptr`.
+  - All functions that deal with the same topic might start with the same prefix, such as ToolCheckFile(), ToolCreateName(), or UndoOpenUndoFile(), UndoCloseUndoFile(), UndoUpdateTriggerMonikers(), etc.
+- Follow the C89 standard.
+- Use only /* ... */ for comments.
+- Use comments to explain the ideas behind your code. Don't assume that the code is "self-explanatory."
+
+      void DrawFullPalette(GStateHandle gstate) {
+      PaletteEntry	* palette;
+          /*
+           * Find a valid palette pointer, then draw palette. 
+           * IconLockGlobalPalette() locks the bitmaps custom palette, if
+           * we have one, or the GEOSStandardPalette, if not.
+           */
+          palette = IconLockGlobalPalette();
+          ITDrawFullPalette(gstate, palette, 256, global.currentPaletteIndex,
+      			MORE_COLORS_TOP_BLOCK_SIZE, MORE_COLORS_BOTTOM_BLOCK_SIZE, MORE_COLORS_MARGIN );
+          IconUnlockGlobalPalette();
+      }
+
+- Take a look at some of the code in the PC/GEOS repository to get a feeling for the
+  style in which PC/GEOS programs are written.
+  

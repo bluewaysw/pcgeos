@@ -1,264 +1,232 @@
-# Migration von Programmen zum aktuellen SDK
+# Migrating Programs to the Current SDK
 
-Das aktuelle PC/GEOS SDK setzt den Watcom C-Compiler voraus während das ältere,
-DOS-basierte SDK den Borland 4.5 Compiler voraussetzte. Dadurch ergeben sich
-einige Änderungen, die man am Code vornehmen muss, damit das Programm compilert
-erden kann und läuft.
+The current PC/GEOS SDK requires the Watcom C compiler, whereas the older,
+DOS-based SDK required the Borland 4.5 compiler. This results in
+several changes that must be made to the code so that the program can be compiled
+and run.
 
-## 1 Datei- und Verzeichnisnamen
+## 1 File and Directory Names
 
-- Die Dateiendungen `.goc` und `.goh` müssen kleingeschrieben werden.
-- Die Name der folgenden Dateien müssen vollständig klein geschrieben werden
-  - die `.gp` z.B. `iconed.gp`.
-  - die `.rev` z.B. `iconed.rev`.
-  - die Datei `local.mk`
-  
-- Hinweise:
-  - Die Groß/kleinschreibung der Namen der Code-Dateien ist egal. Kleinschriebung
-    oder gemischte Schriebweise mit einem Kleinbuchstaben am Anfang sollte
-    bevorzugt werden.
-  - Haupt- und Unterordner sollten als Substantive benannt werden,
-    nur `UI` wird vollständig großgeschrieben:
+- The file extensions `.goc` and `.goh` must be in lowercase.
+- The names of the following files must be entirely in lowercase:
+  - `.gp` files, e.g., `iconed.gp`.
+  - `.rev` files, e.g., `iconed.rev`.
+  - the `local.mk` file
+
+- Notes:
+  - The case of code file names does not matter. Lowercase
+    or mixed case with a lowercase letter at the beginning should
+    be preferred.
+  - Main and subfolders should start with a capital letter and otherwise be
+    written in lowercase. Only `UI` is written entirely in uppercase:
 
         Instf/Main
         Instf/Art
         Instf/UI
 
-## 2 Die GP-Datei
+## 2 The GP File
 
-- Die Groß- und Kleinschreibung der Ressourcennamen und der exportierten Klassen
-  muss derjenigen in der UI-Datei entsprechen.
-- Bei Libraries werden exportierte Routinen großgeschrieben.
-- Hinweise:
-  - Ein `platform`-Statement sollte vermieden werden. Verwenden Sie ein `platform` Statement
-    nur, wenn Sie eine Kompatibilität mit früheren GEOS-Versionen wünschen, z.B. mit
-    Breadbox 4.1.3, die sich auf andere Weise nicht herstellen lässt.
+- Resource names must be capitalized exactly as they appear in the UI file.
+- The capitalization of exported classes
+  must match that in the header file.
+- For libraries, exported routines are written in capital letters.
+- Notes:
+  - A `platform` statement should be avoided. Use a `platform` statement
+    only if you want compatibility with earlier GEOS versions, e.g., with
+    Breadbox 4.1.3, which cannot be achieved otherwise.
 
-## 3 Die local.mk Datei
+## 3 The local.mk File
 
-- Copyright-Hinweis in `LINKFLAGS`
-  - Der Copyright-Hinweis ist in Anführungszeichen setzen, `\20` sind durch normale
-    Leerzeichen ersetzen.
+- Copyright Notice in `LINKFLAGS`
+  - The copyright notice must be enclosed in quotation marks; replace `\20` with normal
+    spaces.
 
-        LINKFLAGS += -N "Made for freeGEOS"
+        LINKFLAGS += -N “Made for freeGEOS”
 
-- C-Compiler Flags `XCCOMFLAGS`
-  - Alle Borland-spezifischen Flags müssen entfernt werden. Insbesondere die
-    Flags `-d` und `-dc` führen zu seltsamen oder irreführenden Compilerfehlern.
-  - Spezielle Compilerflags sind nicht erfoderderlich. Insbesondere die nützlichen
-    Flags `-zc`  (String-Konstanten, im Code-Segment ablegen, nicht in der dgroup)
-    und -zdp (DS zeigt auf die dgroup, erlaubt globale Variablen in Libraries) sind per default gesetzt.
+- C Compiler Flags `XCCOMFLAGS`
+  - All Borland-specific flags must be removed. In particular, the
+    flags `-d` and `-dc` lead to strange or misleading compiler errors.
+  - Special compiler flags are normally not required. The default values
+    are generally sufficient.
 
-## 4 GOC-Dateien
+## 4 GOC Files
 
-- Umlaute und Sonderzeichen
+- Formatting
 
-  In VisMonikern (z.B.`GI_visMoniker`) müssen Zeichen mit einem Code größer als 0x80
-  (z.B deutsche Umlaute) durch ihre Hexadezimaldarstellung ersetzt werden. Es wird empfohlen,
-  dies in allen Texten (`chunk char`, `GTXI_text` usw.) zu machen.
+  The following is recommended:
+  - Indent text blocks by 4 spaces.
+  - Use a tab width of 8.
 
-  Folgt auf eine Hexadezimaldarstellung ein Zeichen, das selbst eine
-  Hexadezimalziffer ist, muss dieses Zeichen ebenfalls als Hexadezimalcode
-  geschrieben werden. Das betrifft beispielsweise:
+- Umlauts and Special Characters
 
-  - `Schließen`, weil nach dem Code für 'ß' ein `e` folgt,
-  - `Zurück`, weil nach dem Code für `ü` ein `c` folgt.
+  In VisMonikers (e.g., `GI_visMoniker`), characters with a code greater than 0x80
+  (e.g., German umlauts) must be replaced with their hexadecimal representation. It is recommended to
+  do this in all text fields (`chunk char`, `GTXI_text`, etc.).
 
-- Eingebundene Header-Dateien
+  If a hexadecimal representation is followed by a character that is itself a
+  hexadecimal digit, that character must also be written as a hexadecimal code
+  . This applies, for example, to:
 
-  - Die Groß- und Kleinschreibung eingebundener Header-Dateien muss exakt stimmen.
-  - In Pfaden müssen Schrägstriche (`/`) statt umgekehrter Schrägstriche (`\`)
-    verwendet werden, damit der Code unter Linux kompatibel ist.
+  - `Schließen`, because the code for ‘ß’ is followed by an `e`,
+  - `Zurück`, because the code for `ü` is followed by a `c`.
+
+- Included header files
+
+  - The capitalization of included header files must match exactly.
+  - In paths, forward slashes (`/`) must be used instead of backslashes (`\`)
+    to ensure the code is compatible with Linux.
 
         @include <Objects/gViewCC.goh>
 
-- Gleitkommazahlen
+- Floating-point numbers
 
-  - Der Datentyp `long double` (10 byte) wird nicht mehr unterstützt. Für Berechnungen können die folgenden Datentypen verwendet werden:
+  - The following data types can still be used for calculations with floating-point numbers:
 
-    - `double`: 8 Byte (IEEE64), ungefähr 12 Nachkommastellen,
-    - `float`: 4 Byte (IEEE32).
+    - `float`: 4 bytes (IEEE32).
+    - `double`: 8 bytes (IEEE64), approximately 12 decimal places,
+    - `long double`: now also 8 bytes, therefore not recommended.
 
-  - Die Definition der `Float~`-Routinen, die direkt mit dem Floating-Point-Stack (FPStack) arbeiten,
-    musste geändert werden. Statt eines Pointers auf eine
-    `long double` Varibale (10 Bytes) erwarten sie jetzt einen Pointer auf eine `FloatNum` Struktur (8 Bytes). Alle Codesequenzen, die `Float~` Routinen verwenden, müssen angepasst werden.
+  - The definition of `FloatNum` was changed.
 
-    Zur Konvertierung stehen unter anderem die folgenden Routinen zur Verfügung. Ihre Definition und weitere
-    Routinen finden Sie in der Datei `CInclude/math.h`.
+    Old version: `typedef long double FloatNum;`
+
+    New version: `typedef FloatNumStruct FloatNum;`
+
+    The reason for this is that the `long double` data type was 10 bytes in Borland, but
+    is (currently) only 8 bytes in Watcom. With the new definition, `FloatNum` remains 10 bytes in size.
+
+    This change intentionally causes a compiler error if `long double` and `FloatNum` are still used as equivalents. The corresponding code sequences must be corrected.
+
+  - The following routines, among others, are available for conversion. Their definitions and additional
+    routines for working with the floating point stack (FPStack) can be found in the file `CInclude/math.h`.
 
         FloatIEEE64ToGeos80()   /* double ==> FPStack */
         FloatIEEE32ToGeos80()   /* float ==> FPStack */
         FloatDwordToFloat()     /* signed dword ==> FPStack */
         FloatWordToFloat()      /* signed word ==> FPStack */
-        FloatPopNumber()        /* FPStack ==> FloatNum Struktur */
+        FloatPopNumber()        /* FPStack ==> FloatNum structure */
 
-        FloatPushNumber()       /* FloatNum Strutur ==> FPStack */
+        FloatPushNumber()       /* FloatNum structure ==> FPStack */
         FloatGeos80ToIEEE64()   /* FPStack ==> double */
         FloatGeos80ToIEEE32()   /* FPStack ==> float */
         FloatToDword()          /* FPStack ==> signed dword or signed word */
 
-- Inline Assembler
+- Inline Assembly
 
-  Bei Assembler-Definitionen darf kein Semikolon am Ende stehen:
+  Assembly definitions must not end with a semicolon:
 
         #define PUSHDS __asm push ds /* push ds */
 
-- Hinweise und Empfehlungen
+## 5 Compiling in LOCAL_ROOT
 
-  - Rücken Sie Textblöcke um 4 Leerzeichen ein. Verwenden Sie eine Tabulator-Schrittweite von 8.
-  - Funktionsklammerpaare sollten in neuen Zeilen stehen.
-  - Innerhalb von Funktionen bleibt die öffnende Klammer des Blocks in derselben Zeile.
-  - Verwenden Sie CamelCase für Funktionsnamen.
-  - Verwenden Sie für Kommentare ausschließlich `/**/`.
-  - Verwenden Sie möglichst "sprechende" Variablen- und Funktionsnamen.
-  - Halten Sie sich an den C89 Standard.
-  
-        void DemoFunc(int value) 
-        {
-            if ( value >= 0 ) {
-                MessageBox("positive or zero"); /* zero is not positive */
-            } else {
-                MessageBox("negative");
-            }
-        }
+- For programs and libraries whose code is located in LOCAL_ROOT, `pmake` must be run directly in the project folder,
+  not under `pcgeos/Installed/...`.
 
-  - Bevorzugen Sie MemAlloc() vor malloc(). Verwenden Sie malloc() ausschließlich für kleine, nur kurzzeitig benötige Speicherbereiche.
-  - Vermeiden Sie `float` und `double` Brechnungen aus Performance Gründen. Verwenden Sie Integer-Oprationen,
-    `WWFixed` oder die `Float~`-Routinen.
-  
-## 5 LDF-Dateien eigener Libraries
+- The LDF files for libraries compiled in LOCAL_ROOT should be placed in the directory
+  `LOCAL_ROOT/Include`, not in `ROOT_DIR/Installed/Include`.
 
-Die LDF-Dateien eigener Libraries müssen **nicht** in das Original-Repository
-kopiert werden. Sie gehören in das Verzeichnis `LOCAL_ROOT/Include`. `pmake full` erledigt dies automatisch.
+  `pmake full` handles this automatically.
 
+## 6. Translation File When Transferring to English
 
-## 6. Übersetzungsdatei bei der Umstellung auf Englisch
+Geodes should be present in the PC/GEOS repository in the English version. If the program to be migrated
+is written in another language, such as German, all text in the code should be translated. If a translation file (in this example, from German to English) already exists, it can be used. The procedure
+using the *ResEdit* tool is described here. You should save the files after each step.
 
-Geoden sollten im PC/GEOS Repository in der englischen Version vorliegen. Wenn das zu migrierende Programm
-in einer anderen Sprache, z.B. in Deutsch, vorliegt, sollte alle Texte übersetzt werden. Falls bereits eine
-Übersetzungsdatei (im Beispiel von Deutsch nach Englisch) vorliegt, kann diese benutzt werden. Das Vorgehen
-unter Verwendung des ResEdit Tools ist hier beschrieben. Nach jedem Schritt sollten Sie die Dateien speichern.
+1. Export the current translation (from German to English) so that the
+   English and German texts are saved. Menu item: File ->  `Export ASCII Translation File`
 
-1. Die aktuelle Übersetzung (von Deutsch nach Englisch) exportieren, damit die
-   englischen und deutschen Texte gesichert sind. Menüpunkt: `Export ASCII Translation File`
+2. Create a new translation file for the Geode.
+   - Compile with `pmake full`. This automatically calls the `loc` tool, which creates the required `.vm` file.
+   - Copy the NC-Geode and the `.vm` file to the source directory of *ResEdit*.
+   - Use *ResEdit* to create a new translation file for the Geode.
+   The German texts are now displayed on the left and right sides.
 
-2. Eine neue Übersetzungsdatei der Geode anlegen.
-   - Compilieren mit `pmake full`. Dadruch wird das Tool `loc`, dass die erfoderliche `.vm`-Datei
-     anlegt, automatisch gerufen
-   - Kopieren der NC-Geode und der `.vm`-Datei ins Source-Directory von ResEdit.
-   - Mit ResEdit eine neue Übersetzungsdatei der Geode anlegen.
-   Die deutschen Texte stehen jetzt zunächst links und rechts.
+3. Create a backup of both translation files - hoping we won’t need them.
 
-3. Eine Sicherheitskopie beider Übersetzungsdateien erstellen. In der Hoffnung, dass wir sie nicht benötigen.
+4. Modify all chunks in the new translation file. To do this, for example,
+   insert a space or a line break and then
+   remove it again. Otherwise, during the update (Step 6), the German text on the right side
+   will also be replaced by the English version.
 
-4. Alle Chunks in der neuen Übersetzungsdatei modifizieren. Dazu beispielsweise ein
-   Leerzeichen oder einen Zeilenumbruch einfügen und anschließend wieder
-   entfernen. Andernfalls wird beim Update (Schritt 6) auch der deutsche Text auf der rechten Seite
-   durch die englische Version ersetzt.
+5. Step by step, replace the German text in the code with the English text from Step 1.
+    Compile the program repeatedly throughout this process to identify any issues as early as possible .
 
-5. Die deutschen Texte im Code durch schrittweise die englischen Texte aus Schritt 1
-   ersetzen. Zwischendurch das Programm immer wieder compilieren, um Probleme frühzeitig
-   zu lokalisieren.
-
-   In der im Schritt 1 exportierten Datei liegen die Platzhalter in der Form `@1` vor. Sie bei
-   der Übernahme in den Code ersetzt werden:
+    In the file exported in Step 1, the placeholders appear in the form `@1`. When
+    transferring them to the code, they must be replaced as follows:
 
          @1 → \01
          @2 → \02
 
-**TEST  MICH**
-   Aktuell dürfen Texte die Platzhalter `\01` und `\02` jeweils nur einmal
-   enthalten. Eine zweifache Verwendung von `\01` funktioniert nicht.
+   Currently, text may only contain placeholders such as `\01` and `\02` once each.
+   Using `\01` or `\02` twice will cause *ResEdit* to fail to recognize the chunk.
 
-6. Nach jedem Schritt die Übersetzungsdatei aktualisieren.
-   - Compilieren mit `pmake full` und Kopieren der NC-Geode und der `.vm`-Datei wie in Schritt 2.
-   - In ResEdit die Übersetungsdatei aktualisieren: Menü Datei -> Update -> Update Translation File.
-   Aufgrund der
-   Änderungen aus Schritt 4 sollten jetzt links die englischen Texte stehen, während die
-   deutschen Texte auf der rechten Seite erhalten bleiben.
+6. Update the translation file after each step.
+   - Compile using `pmake full` and copy the NC-Geode and the `.vm` file as in Step 2.
+   - In *ResEdit*, update the translation file: File menu -> Update -> Update Translation File.
+   Due to the
+   changes made in Step 4, the English texts should now appear on the left, while the
+   German texts remain on the right.
+
+Once you're done, you'll have code that's entirely in English and a translation file that
+can be used to translate the code back into the original language.
 
 
-## 7 Ungewöhnliche Fehlermeldungen und ihre wahren Ursachen
+## 7 Curious Error Messages and Their Real Causes
+
+----
 
      Error D:/G6/PCGEOS/Appl/IconEd/UI/appui.goc 8842: Illegal SJIS character 0x806e
 
-**Ursache:** In einem Text (i.A. einem VisMoniker) wurde ein Nicht-ASCII-Ziechne (Bit 7 gesetzt) verwendet. 
+**Cause:** A non-ASCII character (bit 7 set) was used in a text string (typically a VisMoniker).
 
-**LÖsung:** Das Zeichen muss als hexadezimaler Code in den Text eingefügt werden.
+**Solution:** The character must be inserted into the text as a hexadecimal code. If a character follows that
+could itself be a hexadecimal character - for example, an `e` - then that character must also be replaced.
 
-### Fehler in `graphics.h`
+----
 
       D:\G6\PCGEOS\CInclude\graphics.h(992): Error! E1009:      Expecting , but found 1
       D:\G6\PCGEOS\CInclude\graphics.h(992): Error! E1127:      Type required in parameter list
 
-**Ursache:** `XCOMPFLAGS -dc` wurde in `local.mk` nicht entfernt.
+**Cause:** `XCOMPFLAGS -dc` was not removed from `local.mk`.
 
-### Speicherfehler bei `nclean`
+----
 
-**NACHSTELLEN _ NCLEAN ist nicht system**
+**mkmf**
 
-      nclean: The memory could not be read. Exception fielded by 0x0040a0f0
+      The instruction at 0x00404473 referenced memory at 0x00000000.
+      The memory could not be read.
+      Exception fielded by 0x0040df20
 
-Anschließend folgt ein Stack-Dump.
+   This is followed by a stack dump.
 
-**Ursache:** `XCOMPFLAGS -d` wurde in `local.mk` nicht auskommentiert.
+**Cause:** `XCOMPFLAGS -d` was not removed from `local.mk`.
 
-### Assertion in `RenameFileSrcMapEntry`
+----
 
       Assertion Failed: FALSE, function RenameFileSrcMapEntry, file D:\G6\PCGEOS\Tools\glue\main.c, line 271.
 
-**Ursache:** Eine Datei endet nicht mit einer Leerzeile beziehungsweise einem
-abschließenden Zeilenumbruch.
+**Cause:** One of the files does not end with a blank line or a final line break.
 
-### Ungültiges Objektmodul
+----
 
      Error MUSIC.obj: invalid object module (not VM or MS format)
      Error PROCESS.eobj: invalid object module (not VM or MS format)
 
-**Ursache:** Die Dateiendungen (.goc, .goh) wurden nicht kleingeschrieben.
+**Cause:** The file extensions (.goc, .goh) are not in lowercase.
 
-### Fehler bei `const` und dem Flag `-zc`
-
-**CHEK ME**
-
-      Error mAppl.eobj:
-      non-data FIXUPP record may only contain THREAD definitions
-
-Bei Verwendung des Flags `-zc` können Konstrukte der folgenden Form unter
-Umständen nicht kompiliert werden:
-
-      static const GenAppUsabilityTuple * const vfar usabilityTable[] = {
-          DesignModeList,
-          GraphicsLayerList,
-          ...
-      };
-
-      static const GenAppUsabilityTuple vfar GraphicsLayerList[] = {
-          ...
-      };
-
-Ein `const` muss entfernt werden:
-
-      static const GenAppUsabilityTuple * vfar usabilityTable[] = {
-          ...
-      };
-
-      static GenAppUsabilityTuple vfar GraphicsLayerList[] = {
-          ...
-      };
-
-### Assertion Failed in `GeoWrite`
+----
 
       Assertion Failed: ssd->nodata || ssd->roff == sd->foff + ((int)(sd->size+15) & (int)~15) + (nrel + ssd->nrel) * fileOps->rtrelsize,
       function GeoWrite, file D:\G6\PCGEOS\Tools\glue\geo.c, line 1881.
 
       ABNORMAL TERMINATION
 
-**Ursache:** Es gibt eine leere Datenressource.
+**Cause:** There is an empty data resource.
 
-**Lösung:** Der leeren Ressource einen Dummy-Chunk hinzufügen.
+**Solution:** Add a dummy chunk to the empty resource or remove the resource.
 
-### Erforderliche Libraries nicht gefunden
+----
 
       Error sprite.gp 60:
       Cant find required library geos in any of the platform files
@@ -266,13 +234,12 @@ Ein `const` muss entfernt werden:
       Error sprite.gp 60:
       Cant find required library ansic in any of the platform files
 
-**Ursache:** Eine Library wurde als `exempt` angegeben.
+**Cause:** A library was specified as `exempt` in the .gp file.
 
-**Lösung:** In diesem Fall muss ein `platform`-Statement verwendet werden.
+**Solution:** In this case, a `platform` statement must be used.
 
-### Expecting constant but found ppnumber
+----
 
       Document/database.goc(326): Error! E1149: Expecting constant but found ppnumber
 
-**Ursache:** In einem EC-Makro fehlt eine schließende Klammer `)`.
-
+**Cause:** A closing parenthesis `)` is missing in an EC macro.
