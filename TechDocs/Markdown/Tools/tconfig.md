@@ -153,7 +153,7 @@ development machine should have the following additions.
 
     PTTY=comPort,baudRate[,inter]
 
-where comPort is the number of the development machine's serial port you are using, baudRate is a baud rate (e.g. 38400 or 19200), and inter is the number representing the interrupt level at which your serial port is operating. If this is the standard interrupt level for that serial port, this value need not be specified. These fields are separated by commas only; there should be no spaces. A typical PTTY setup is
+where comPort is the number of the development machine's serial port you are using, baudRate is a baud rate (300 up to 115200, e.g. 115200, 38400 or 19200; 57600 and 115200 need a 16550 UART on the target), and inter is the number representing the interrupt level at which your serial port is operating. If this is the standard interrupt level for that serial port, this value need not be specified. These fields are separated by commas only; there should be no spaces. A typical PTTY setup is
 
     PTTY = 2,38400
 

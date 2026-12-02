@@ -2758,4 +2758,4 @@ running GEOS session and Swat on the host machine. It has one flag:
 argument is P for sending via a serial port in a PCMCIA card.
 
 
-[The INI File](tini.md) <-- &nbsp;&nbsp; [Table of Contents](../tools.md)
+[The INI File](tini.md) <-- &nbsp;&nbsp; [Table of Contents](../tools.md) &nbsp;&nbsp; --> [Target Environment](ttarget.md)
