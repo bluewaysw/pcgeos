@@ -558,7 +558,8 @@ PSEUDO CODE/STRATEGY:
 ;
 GFSRawCopy	macro	dfield, sfield, sz
 		lea	si, ds:[bx].sfield
-		mov	di, offset gfsRawHeader.dfield
+		mov	di, offset gfsRawHeader
+		add	di, offset dfield
 		mov	cx, sz
 		rep	movsb
 		endm
@@ -595,8 +596,9 @@ GFSReadRawHeader proc	near
 		mov	cx, size GeosFileHeader / 2
 		clr	ax
 		rep	stosw
-		mov	{word}es:[gfsRawHeader].GFH_signature[0], GFH_SIG_1_2
-		mov	{word}es:[gfsRawHeader].GFH_signature[2], GFH_SIG_3_4
+		mov	di, offset gfsRawHeader
+		mov	{word}es:[di].GFH_signature[0], GFH_SIG_1_2
+		mov	{word}es:[di].GFH_signature[2], GFH_SIG_3_4
 
 		GFSRawCopy	GFH_longName, GEA_longName, GFS_RAW_NAME_SIZE
 		GFSRawCopyField	GFH_type, GEA_type
