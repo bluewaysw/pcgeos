@@ -4422,7 +4422,16 @@ DOSVirtGetAttrDosName	proc near
 
 		push	ds, si
 if _LFN
-		call	ChooseDosLongOrShortName
+	;
+	; The DOS long name is returned only if it fits into the caller's
+	; buffer, null included; otherwise the 8.3 alias is. Copying just
+	; the start of the long name would give a name that doesn't exist
+	; (e.g. GeoManager's file info dialog, whose buffer is 13 bytes).
+	;
+		push	dx
+		mov	dx, cx			; dx <- room, null included
+		call	ChooseDosNameForSize
+		pop	dx
 else
 		lds	si, ds:[FGEAD_dta]
 		add	si, offset FFD_name
@@ -4465,7 +4474,41 @@ REVISION HISTORY:
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
 ChooseDosLongOrShortName	proc	near
+	push	dx
+	mov	dx, FILE_LONGNAME_LENGTH + 1
+	call	ChooseDosNameForSize
+	pop	dx
+	ret
+ChooseDosLongOrShortName	endp
 
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		ChooseDosNameForSize
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Like ChooseDosLongOrShortName, but the DOS long name must
+		also fit into a buffer of the given size.
+
+CALLED BY:	ChooseDosLongOrShortName, DOSVirtGetAttrDosName
+PASS:		ds	= FileGetExtAttrData
+		dx	= # chars the long name may have, null included
+			  (at most FILE_LONGNAME_LENGTH + 1 is used)
+RETURN:		ds:si	= FileGetExtAttrData.FGEAD_fd->W32FD_fileName if
+			  that is short enough, or if there is no alias
+			  (the long name is an 8.3 name then)
+			= FileGetExtAttrData.FGEAD_fd->W32FD_alternateFileName
+			  otherwise
+DESTROYED:	nothing
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+ChooseDosNameForSize	proc	near
+	uses	dx
+	.enter
+
+	cmp	dx, FILE_LONGNAME_LENGTH + 1
+	jbe	haveLimit
+	mov	dx, FILE_LONGNAME_LENGTH + 1
+haveLimit:
 	lds	si, ds:[FGEAD_fd]
 	add	si, offset W32FD_fileName
 
@@ -4475,18 +4518,20 @@ ChooseDosLongOrShortName	proc	near
 	clr	al
 	mov	cx, -1
 	repne	scasb			; cx = -(length w/ null + 1)
-	cmp	cx, -((FILE_LONGNAME_LENGTH + 1) + 1)
+	not	cx			; cx = length w/ null
+	cmp	cx, dx
 	pop	es
 	popa
-	jae	hasName			; => long name short enough, use it.
+	jbe	hasName			; => long name short enough, use it.
 
+	cmp	{char}ds:[si+(W32FD_alternateFileName - W32FD_fileName)], 0
+	je	hasName			; => no alias: long name is 8.3
 	add	si, W32FD_alternateFileName - W32FD_fileName
 					; ds:si = W32FD_alternateFileName
-	Assert	ne, {char}ds:[si], 0
-
 hasName:
+	.leave
 	ret
-ChooseDosLongOrShortName	endp
+ChooseDosNameForSize	endp
 
 endif	; _LFN
 
