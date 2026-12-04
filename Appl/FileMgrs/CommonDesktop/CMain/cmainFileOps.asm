@@ -1931,21 +1931,15 @@ GetInfoStruct	struct
     GIS_release		ReleaseNumber
     GIS_creator		GeodeToken
     GIS_flags		GeosFileHeaderFlags
-if _DOS_LONG_NAME_SUPPORT
     ; GEOS supports DOS long names of length up to FILE_LONGNAME_LENGTH
-    ; *DOS chars*, both in SBCS and DBCS.
+    ; *DOS chars*, both in SBCS and DBCS. Always leave room for them:
+    ; DOS drivers with long file names (e.g. OS2 with LFN) return the
+    ; long name only if it fits, and the 8.3 alias otherwise.
     GIS_dosName		char	FILE_LONGNAME_LENGTH + 1 dup(?)
-else
-    GIS_dosName		char	DOS_DOT_FILE_NAME_LENGTH_ZT dup(?)
-endif
     GIS_owner		FileOwnerName
     GIS_attrs		FileExtAttrDesc length getInfoReturnAttrs dup(<>)
 if DBCS_PCGEOS
-if _DOS_LONG_NAME_SUPPORT
     GIS_dosName2	wchar	FILE_LONGNAME_LENGTH + 1 dup(?)
-else
-    GIS_dosName2	wchar	DOS_DOT_FILE_NAME_LENGTH_ZT dup(?)
-endif
 endif
 GetInfoStruct	ends
 
