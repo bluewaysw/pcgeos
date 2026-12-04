@@ -61,7 +61,7 @@ extern word _pascal PDFSTREAMWRITE(word token, void (*strategy)(void),
 
 extern dword _pascal PDFTEXTWIDTHFIXED(GStateHandle gs, const char *textP, word count);
 extern void _pascal PDFGETDASH(GStateHandle gs, byte *dashP);
-extern word _pascal PDFFONTISOUTLINE(GStateHandle gs);
+extern FontMaker _pascal PDFOUTLINEFONTMAKER(GStateHandle gs);
 extern word _pascal PDFGENCHAR(GStateHandle gs, word character);
 extern sdword _pascal PDFSCRIPTY(GStateHandle gs);
 /* The kernel C entry returns packed PatternInfo in AX. Watcom's struct
@@ -543,8 +543,11 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
                              const byte *s, word count, Boolean baseline, word limit)
 {
     WWFixedAsDWord size;
+    FontMaker fontMaker;
+    FontWidth fontWidth;
+    FontWeight fontWeight;
     word style, font, i, drawMask, fontID, glyphFont, patternSize, mode;
-    word textFont = 0xffff;
+    word scale, textFont = 0xffff;
     Boolean nativeFont, nativeGlyphs;
     MemHandle patternH;
     word pattern;
@@ -568,18 +571,22 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
         return 0;
     }
 
-    /* Resolve native font substitution before copying the effective style. */
-    nativeFont = visible && PDFFONTISOUTLINE(gs);
+    /* Resolve native font substitution before reading the font attributes. */
+    fontMaker = visible ? PDFOUTLINEFONTMAKER(gs) : 0xffff;
+    nativeFont = fontMaker != 0xffff;
     fontID = GrGetFont(gs, &size);
     style = GrGetTextStyle(gs);
+    fontWidth = GrGetFontWidth(gs);
+    fontWeight = nativeFont ? GrGetFontWeight(gs) : FW_NORMAL;
     font = Base14Font(fontID);
-    nativeGlyphs = nativeFont && ((style & TS_OUTLINE) ||
-        GrGetFontWidth(gs) != FWI_MEDIUM || GrGetFontWeight(gs) != FW_NORMAL ||
-        font == 0xffff);
-    if (nativeFont && !path && font == 0xffff && !(style & TS_OUTLINE) &&
-        GrGetFontWidth(gs) == FWI_MEDIUM && GrGetFontWeight(gs) == FW_NORMAL) {
-        font = PdfFontRegister(p, gs, fontID, style);
-        if (font != 0xffff) nativeGlyphs = FALSE;
+    /* TrueType and Nimbus apply numeric weight as a horizontal scale. */
+    nativeGlyphs = nativeFont && (!fontWidth || !fontWeight || (style & TS_OUTLINE) ||
+        (fontWeight != FW_NORMAL && fontMaker != FM_TRUETYPE && fontMaker != FM_NIMBUSQ));
+    if (nativeFont && font == 0xffff) {
+        if (!path && !nativeGlyphs) {
+            font = PdfFontRegister(p, gs, fontID, style);
+        }
+        nativeGlyphs = font == 0xffff;
     }
     if (visible && (style & ~(TS_OUTLINE | TS_BOLD | TS_ITALIC | TS_UNDERLINE | TS_STRIKE_THRU |
                               TS_SUPERSCRIPT | TS_SUBSCRIPT))) {
@@ -722,8 +729,19 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
                 }
                 glyphPath(p, gs, glyph == C_NONBRKHYPHEN ? '-' : glyph, origin, glyphY);
             } else {
-                /* One text object per run; Symbol fallback can change font. */
-                if (textFont == 0xffff) PdfRaw(p, "BT\n");
+                if (textFont == 0xffff) {
+                    /* PDF keeps the scale from one text object to the next. */
+                    PdfRaw(p, "BT\n");
+                    /* The product is in hundredths of a percent. */
+                    scale = (word)fontWidth * fontWeight;
+                    PdfUnsigned(p, scale / 100);
+                    if (scale % 100) {
+                        PdfRaw(p, ".");
+                        PdfUnsigned(p, scale / 10 % 10);
+                        PdfUnsigned(p, scale % 10);
+                    }
+                    PdfRaw(p, " Tz\n");
+                }
                 if (textFont != glyphFont) {
                     PdfTextFont(p, (PdfFixed)size, glyphFont);
                     textFont = glyphFont;
@@ -920,7 +938,7 @@ static Boolean _pascal RasterNeeded(PdfDocument *p, GStateHandle gs,
             for (i = 0; i < count && recordP[at+i]; ++i) {
                 if (recordP[at+i] == C_GRAPHIC) p->error = PDF_UNSUPPORTED;
             }
-            raster = !PDFFONTISOUTLINE(gs);
+            raster = PDFOUTLINEFONTMAKER(gs) == 0xffff;
         }
         return RasterStyle(p, gs, recordP[0] >= GR_DRAW_CHAR &&
                            recordP[0] <= GR_DRAW_TEXT_FIELD ? 2 : fill) || raster;
@@ -938,7 +956,7 @@ static Boolean _pascal RasterNeeded(PdfDocument *p, GStateHandle gs,
         count = runP->count;
         GrSetTextAttr(gs, &runP->attr);
         mask = GrGetTextMask(gs, (void*)0);
-        outlineFont = PDFFONTISOUTLINE(gs);
+        outlineFont = PDFOUTLINEFONTMAKER(gs) != 0xffff;
         if (mask != SDM_0) {
             for (i = 0; i < count && recordP[at+sizeof(PdfTextRun)+i]; ++i) {
                 if (recordP[at+sizeof(PdfTextRun)+i] == C_GRAPHIC) p->error = PDF_UNSUPPORTED;
