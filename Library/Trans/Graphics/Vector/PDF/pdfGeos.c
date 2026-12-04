@@ -543,6 +543,7 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
                              const byte *s, word count, Boolean baseline, word limit)
 {
     WWFixedAsDWord size;
+    FontWidth fontWidth;
     word style, font, i, drawMask, fontID, glyphFont, patternSize, mode;
     word textFont = 0xffff;
     Boolean nativeFont, nativeGlyphs;
@@ -568,18 +569,19 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
         return 0;
     }
 
-    /* Resolve native font substitution before copying the effective style. */
+    /* Resolve native font substitution before reading the font attributes. */
     nativeFont = visible && PDFFONTISOUTLINE(gs);
     fontID = GrGetFont(gs, &size);
     style = GrGetTextStyle(gs);
+    fontWidth = GrGetFontWidth(gs);
     font = Base14Font(fontID);
-    nativeGlyphs = nativeFont && ((style & TS_OUTLINE) ||
-        GrGetFontWidth(gs) != FWI_MEDIUM || GrGetFontWeight(gs) != FW_NORMAL ||
-        font == 0xffff);
-    if (nativeFont && !path && font == 0xffff && !(style & TS_OUTLINE) &&
-        GrGetFontWidth(gs) == FWI_MEDIUM && GrGetFontWeight(gs) == FW_NORMAL) {
-        font = PdfFontRegister(p, gs, fontID, style);
-        if (font != 0xffff) nativeGlyphs = FALSE;
+    nativeGlyphs = nativeFont && (!fontWidth || (style & TS_OUTLINE) ||
+                                  GrGetFontWeight(gs) != FW_NORMAL);
+    if (nativeFont && font == 0xffff) {
+        if (!path && !nativeGlyphs) {
+            font = PdfFontRegister(p, gs, fontID, style);
+        }
+        nativeGlyphs = font == 0xffff;
     }
     if (visible && (style & ~(TS_OUTLINE | TS_BOLD | TS_ITALIC | TS_UNDERLINE | TS_STRIKE_THRU |
                               TS_SUPERSCRIPT | TS_SUBSCRIPT))) {
@@ -722,8 +724,12 @@ static PdfFixed _pascal text(PdfDocument *p, GStateHandle gs, PdfFixed x, PdfFix
                 }
                 glyphPath(p, gs, glyph == C_NONBRKHYPHEN ? '-' : glyph, origin, glyphY);
             } else {
-                /* One text object per run; Symbol fallback can change font. */
-                if (textFont == 0xffff) PdfRaw(p, "BT\n");
+                if (textFont == 0xffff) {
+                    /* PDF keeps the scale from one text object to the next. */
+                    PdfRaw(p, "BT\n");
+                    PdfInteger(p, fontWidth);
+                    PdfRaw(p, "Tz\n");
+                }
                 if (textFont != glyphFont) {
                     PdfTextFont(p, (PdfFixed)size, glyphFont);
                     textFont = glyphFont;
