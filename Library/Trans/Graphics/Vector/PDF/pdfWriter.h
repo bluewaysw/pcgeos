@@ -47,7 +47,8 @@ typedef sdword PdfFixed;
 #define PDF_FIRST_PAGE_OBJECT (3 + PDF_FONT_COUNT)
 #define PDF_FIRST_FONT_OBJECT (PDF_FIRST_PAGE_OBJECT + 3 * PDF_MAX_PAGES)
 #define PDF_MAX_EMBEDDED_FONTS 32
-#define PDF_MAX_OBJECTS (PDF_FIRST_FONT_OBJECT + 4 * PDF_MAX_EMBEDDED_FONTS)
+#define PDF_FONT_OBJECT_COUNT 6
+#define PDF_MAX_OBJECTS (PDF_FIRST_FONT_OBJECT + PDF_FONT_OBJECT_COUNT * PDF_MAX_EMBEDDED_FONTS)
 #define PDF_BUFFER_SIZE 512
 #define PDF_DEVICE_DPI 300
 #define PDF_OK 0
@@ -56,12 +57,14 @@ typedef sdword PdfFixed;
 #define PDF_STATE_ERROR 3
 #define PDF_UNSUPPORTED 4
 typedef void _pascal PdfPointTransform(void *context, PdfFixed *xP, PdfFixed *yP);
+struct PdfFlate;
 /* All state is per job. The caller owns and locks this block while in use. */
 typedef struct {
     PdfWord token;
     void (*strategy)(void);
     PdfWord error, pages, inPage, finished, transformed, width, height, used, imageOpen;
     PdfDWord position, contentStart;
+    struct PdfFlate *flateP;
     PdfFixed pageMatrix[6];
     PdfWord deviceH, pathStateH, pathPageH;
     PdfPointTransform *pathTransform;
@@ -82,6 +85,9 @@ void PdfInteger(PdfDocument *pdf, PdfFixed value);
 void _pascal PdfPathPoint(PdfDocument *pdf, PdfFixed x, PdfFixed y);
 void _pascal PdfPathRect(PdfDocument *pdf, PdfFixed x1, PdfFixed y1, PdfFixed x2, PdfFixed y2);
 void PdfFlush(PdfDocument *pdf);
+void _pascal PdfBeginStream(PdfDocument *pdf, PdfWord id, PdfWord lengthId,
+                            PdfDWord length1);
+void _pascal PdfEndStream(PdfDocument *pdf, PdfWord lengthId);
 void PdfBegin(PdfDocument *pdf);
 void PdfBeginPage(PdfDocument *pdf);
 /* Set once per page; apply inside each object, after physical clipping. */

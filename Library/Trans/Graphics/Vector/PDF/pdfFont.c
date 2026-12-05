@@ -1,6 +1,6 @@
 /* Native full TrueType embedding. Author: Codex/MeyerK.
  * Read only the metadata needed for simple SBCS PDF fonts. No font engine,
- * compression, subsetting, destination seek or complete-font buffer. */
+ * subsetting, destination seek or complete-font buffer. */
 #ifdef PDF_HOST_TEST
 #include "Test/fontmock.h"
 #else
@@ -406,7 +406,7 @@ void PdfFontResources(PdfDocument *p)
         PdfRaw(p, "/F");
         PdfUnsigned(p, PDF_FONT_COUNT + i);
         PdfRaw(p, " ");
-        PdfReference(p, PDF_FIRST_FONT_OBJECT + 4 * i);
+        PdfReference(p, PDF_FIRST_FONT_OBJECT + PDF_FONT_OBJECT_COUNT * i);
     }
 }
 
@@ -438,7 +438,7 @@ static void _pascal WriteName(PdfDocument *p, const char *nameP)
 /***********************************************************************
  * FUNCTION:    WriteFont
  * DESCRIPTION: Write one full font, descriptor, encoding and Unicode map.
- * PARAMETERS:  p = job; f = locked entry; id = first of four object IDs;
+ * PARAMETERS:  p = job; f = locked entry; id = first of six object IDs;
  *              bufferP = locked 1 KB input buffer.
  * STRATEGY:    Stream the source file between its metadata objects.
  * CAVEATS:     A source read error must fail the already-referenced job.
@@ -448,7 +448,7 @@ static void _pascal WriteFont(PdfDocument *p, PdfEmbeddedFont *f,
                               PdfWord id, unsigned char *bufferP)
 {
     PdfWord i, count, j;
-    PdfDWord start, pos;
+    PdfDWord pos;
     unsigned char ch;
 
     PdfObject(p, id);
@@ -496,40 +496,24 @@ static void _pascal WriteFont(PdfDocument *p, PdfEmbeddedFont *f,
     PdfReference(p, id + 2);
     PdfRaw(p, ">>\nendobj\n");
 
-    PdfObject(p, id + 2);
-    PdfRaw(p, "<< /Length ");
-    PdfUnsigned(p, f->face.fileSize);
-    PdfRaw(p, " /Length1 ");
-    PdfUnsigned(p, f->face.fileSize);
-    PdfRaw(p, " >>\nstream\n");
+    PdfBeginStream(p, id + 2, id + 4, f->face.fileSize);
     for (pos = 0; pos < f->face.fileSize && !p->error; pos += count) {
         count = f->face.fileSize - pos > 1024 ? 1024 : (PdfWord)(f->face.fileSize - pos);
         if (!ReadAt(f, pos, bufferP, count)) {
             p->error = PDF_IO_ERROR;
-            return;
+            break;
         }
         PdfWriteBytes(p, bufferP, count);
     }
-    PdfRaw(p, "\nendstream\nendobj\n");
+    PdfEndStream(p, id + 4);
+    if (p->error) {
+        return;
+    }
 
-    /* Count the fixed CMap layout before serialization. Its bounded size
-     * avoids another length object or a retained stream buffer. */
     count = 0;
     for (i = 32; i < 256; ++i) if (f->valid[i >> 3] & (1 << (i & 7))) ++count;
-    PdfObject(p, id + 3);
-    PdfRaw(p, "<< /Length ");
-    /* Each bfchar entry is exactly 12 bytes: <xx> <xxxx> plus newline.
-     * Count the fixed strings and the decimal block headers below. */
-    start = (PdfDWord)strlen("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
-        "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
-        "/CMapName /GEOSSBCS def\n/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n") +
-        strlen("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n") + 12UL * count;
-    for (i = count; i; i -= j) {
-        j = i > 100 ? 100 : i;
-        start += strlen(" beginbfchar\nendbfchar\n") + (j == 100 ? 3 : j >= 10 ? 2 : 1);
-    }
-    PdfUnsigned(p, start);
-    PdfRaw(p, " >>\nstream\n/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+    PdfBeginStream(p, id + 3, id + 5, 0);
+    PdfRaw(p, "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
         "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
         "/CMapName /GEOSSBCS def\n/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n");
     i = 32;
@@ -551,7 +535,8 @@ static void _pascal WriteFont(PdfDocument *p, PdfEmbeddedFont *f,
         }
         PdfRaw(p, "endbfchar\n");
     }
-    PdfRaw(p, "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\nendstream\nendobj\n");
+    PdfRaw(p, "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
+    PdfEndStream(p, id + 5);
 }
 
 void PdfFontWritePending(PdfDocument *p)
@@ -569,7 +554,9 @@ void PdfFontWritePending(PdfDocument *p)
                 if (bufferH) bufferP = MemDeref(bufferH);
                 else p->error = PDF_LIMIT_ERROR;
             }
-            if (!p->error) WriteFont(p, f, PDF_FIRST_FONT_OBJECT + 4 * i, bufferP);
+            if (!p->error) {
+                WriteFont(p, f, PDF_FIRST_FONT_OBJECT + PDF_FONT_OBJECT_COUNT * i, bufferP);
+            }
             FileClose(f->fileH, 0);
             f->fileH = 0;
             f->emitted = 1;
