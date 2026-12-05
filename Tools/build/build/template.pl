@@ -87,12 +87,19 @@ sub ParseTemplateFileAndSend {
 	&printbold("Parsing $template\n");
 	print "        to $destpath$destname\n\n";
     }
-    open(TEMPLATE, "$template");
+    open(TEMPLATE, "$template") || do {
+        &Error("Cannot read template $template: $!.");
+        return;
+    };
     if ( &Debug("syscalls") ){
        print "SYS: (Writing to $destpath$destname)\n";
     } 
     if ( !"$var{syntaxtest}" ) {
-       open(DESTFILE, "> $destpath$destname");
+       open(DESTFILE, "> $destpath$destname") || do {
+           &Error("Cannot write template output $destpath$destname: $!.");
+           close(TEMPLATE);
+           return;
+       };
     }
     while(<TEMPLATE>) {
 
