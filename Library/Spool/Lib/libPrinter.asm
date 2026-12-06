@@ -53,6 +53,7 @@ printerCategoryString	char	"printer", 0
 printersKeyString	char	"printers", 0
 numberPrintersKeyString	char	"count", 0
 defaultPrinterKeyString	char	"defaultPrinter", 0
+defaultPrinterNameKeyString char	"defaultPrinterName", 0
 
 ; Keys that keep counts for individual printer types under the printer category
 ;
@@ -115,6 +116,7 @@ SpoolGetNumPrinters	proc	far
 		; Ask the .INI file for the value
 		;
 		mov	al, ch			; local-only flag
+		mov	ah, cl			; PrinterDriverType
 EC <		clr	ch			; accept all types	>
 		call	GetTypeKeyString	; key string offset => DX
 		segmov	ds, cs, cx
@@ -127,7 +129,14 @@ EC <		clr	ch			; accept all types	>
 		jmp	done
 
 getAll:
-		call	ReadInitFileCount	; count => AX
+	;
+	; Count the entries of the visible printer list. The counts in
+	; the INI files cannot be summed over layered INI files: the
+	; list merge drops equal values, and a deleted factory printer
+	; leaves the factory count unchanged.
+	;
+		mov	cl, ah
+		call	CountInstalledPrinters	; count => AX
 
 done::					; used for debugging
 		.leave
@@ -361,7 +370,15 @@ EC <		mov	ch, 1			; minimum value		>
 		call	GetTypeKeyString	; type key => CX:DX
 		call	IncInitFileCount	; increment count
 		mov	dx, offset numberPrintersKeyString
-		call	IncInitFileCount	; increment count, count => AX
+		call	IncInitFileCount	; increment count
+	;
+	; The new printer is the last entry of the visible list, which
+	; also holds the factory printers.
+	;
+		push	cx
+		mov	cl, PDT_ALL
+		call	CountInstalledPrinters	; count => AX
+		pop	cx
 		dec	ax			; zero-based printer # => AX
 
 		; Write out the PrinterDriverType
@@ -476,6 +493,11 @@ REVISION HISTORY:
 SpoolDeletePrinter	proc	far
 		uses	ax, cx, dx, di, si, ds, es
 		.enter
+	;
+	; Make sure the default printer is stored by name before the list
+	; changes (older INI files only hold its number).
+	;
+		call	EnsureDefaultPrinterName
 	
 		; First delete the specific-printer category
 		;
@@ -523,17 +545,15 @@ EC <		mov	ch, 1			; minimum value		>
 		;
 		pop	cx			; deleted printer => CX
 		pop	dx			; PrinterDriverType => DL
-		cmp	dl, PDT_PRINTER		; if not printer
-		jne	done			; ...then do nothing
+	;
+	; The default printer is found by name, so it still is the same
+	; printer, whatever device was deleted in front of it. A deleted
+	; default falls back to printer #0. Store the new number (and
+	; name) again for older Spool versions.
+	;
 		call	SpoolGetDefaultPrinter	; default printer => AX
-		cmp	ax, cx			; is default < deleted ??
-		jl	done			; if so, we're fine
-		jg	reset			; if greater, back up one
-		mov	ax, 1			; else use printer #0 (1 - 1)
-reset:
-		dec	ax			; back up one printer
 		call	SpoolSetDefaultPrinter	; set the new default printer
-done:
+
 		; Now send notifcation that we've changed stuff
 		call	SendNotificationToGCNList
 exit:
@@ -560,6 +580,13 @@ RETURN:		AX	= Printer #
 DESTROYED:	Nothing
 
 PSEUDO CODE/STRATEGY:
+		The default printer is stored by name (defaultPrinterName),
+		so it stays the same printer when the printer list changes:
+		printers deleted in front of it, printers added or disabled in
+		lower INI files, a different list order. Its number is looked
+		up in the current list. Older INI files only have the number
+		(defaultPrinter), which is used then. A name that is no longer
+		in the list falls back to printer #0.
 
 KNOWN BUGS/SIDE EFFECTS/IDEAS:
 
@@ -571,11 +598,31 @@ REVISION HISTORY:
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
 
 SPOOLGETDEFAULTPRINTER	proc	far
-		uses	cx, dx, si, ds
+		uses	bx, cx, dx, si, di, bp, ds, es
+defaultName	local	GEODE_MAX_DEVICE_NAME_SIZE dup (byte)
 		.enter
 	
-		; Ask the .INI file for the value
+		; Look for the default printer's name first
 		;
+		segmov	ds, cs, cx
+		mov	si, offset printerCategoryString
+		mov	dx, offset defaultPrinterNameKeyString
+		segmov	es, ss
+		lea	di, ss:[defaultName]
+		push	bp
+		mov	bp, GEODE_MAX_DEVICE_NAME_SIZE
+		call	InitFileReadString	; cx <- length
+		pop	bp
+		jc	useNumber
+		jcxz	useNumber
+		call	FindPrinterByName	; printer # => AX
+		jnc	done
+		clr	ax			; name gone: printer #0
+		jmp	done
+	;
+	; Older INI files only hold the number
+	;
+useNumber:
 		segmov	ds, cs, cx
 		mov	si, offset printerCategoryString
 		mov	dx, offset defaultPrinterKeyString
@@ -614,25 +661,42 @@ REVISION HISTORY:
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
 
 SpoolSetDefaultPrinter	proc	far
-		uses	cx, dx, si, bp, ds
+		uses	ax, bx, cx, dx, si, di, bp, ds, es
+defaultName	local	GEODE_MAX_DEVICE_NAME_SIZE dup (byte)
 		.enter
 	
 		; Set the value in the .INI file
 		;
-		mov	bp, ax			; new default printer => BP
-EC <		push	ax, cx						>
+EC <		push	ax, bx, cx					>
+EC <		mov	bx, ax			; new default printer => BX	>
 EC <		mov	cx, PDT_ALL_LOCAL_AND_NETWORK			>
 EC <		call	SpoolGetNumPrinters	; # of printers => AX	>
 EC <		tst	ax			; any printers ??	>
 EC <		jz	doneEC			; nope, so don't worry	>
-EC <		cmp	bp, ax			; check our printer #	>
+EC <		cmp	bx, ax			; check our printer #	>
 EC <		ERROR_AE SPOOL_ILLEGAL_DEFAULT_PRINTER_NUMBER_PASSED	>
 EC <doneEC:								>
-EC <		pop	ax, cx						>
+EC <		pop	ax, bx, cx					>
+	;
+	; Store the number for older Spool versions, and the name,
+	; which SpoolGetDefaultPrinter uses.
+	;
 		segmov	ds, cs, cx
 		mov	si, offset printerCategoryString
 		mov	dx, offset defaultPrinterKeyString
+		push	bp
+		mov	bp, ax			; new default printer => BP
 		call	InitFileWriteInteger
+		pop	bp
+		segmov	es, ss
+		lea	di, ss:[defaultName]
+		call	SpoolGetPrinterString	; name => ES:DI
+		jc	notifyChange
+		segmov	ds, cs, cx
+		mov	si, offset printerCategoryString
+		mov	dx, offset defaultPrinterNameKeyString
+		call	InitFileWriteString
+notifyChange:
 	;
 	; Warn the world that we've changed printer configuration
 	;
@@ -641,6 +705,113 @@ EC <		pop	ax, cx						>
 		.leave
 		ret
 SpoolSetDefaultPrinter	endp
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		FindPrinterByName
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Find the number of a printer by its name
+
+CALLED BY:	SpoolGetDefaultPrinter
+
+PASS:		ES:DI	= Printer name
+
+RETURN:		AX	= Printer #
+		Carry	= Set if no printer has this name
+
+DESTROYED:	Nothing
+
+REVISION HISTORY:
+		Name	Date		Description
+		----	----		-----------
+		Claude	11/30/26	Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+FindPrinterByName	proc	near
+		uses	bx, cx, dx, si, di, ds, es
+wantedName	local	fptr.char	push	es, di
+otherName	local	GEODE_MAX_DEVICE_NAME_SIZE dup (byte)
+printerNum	local	word
+		.enter
+
+		clr	ss:[printerNum]
+nextPrinter:
+		segmov	es, ss
+		lea	di, ss:[otherName]
+		mov	ax, ss:[printerNum]
+		call	SpoolGetPrinterString	; name => ES:DI
+		jc	done			; end of list: not found
+		segmov	ds, ss
+		lea	si, ss:[otherName]
+		les	di, ss:[wantedName]
+		clr	cx			; null-terminated strings
+		call	LocalCmpStrings
+		je	found
+		inc	ss:[printerNum]
+		jmp	nextPrinter
+found:
+		mov	ax, ss:[printerNum]
+		clc
+done:
+		.leave
+		ret
+FindPrinterByName	endp
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		EnsureDefaultPrinterName
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	If the default printer is stored only by number (older INI
+		files), store its name as well, so it can be found again
+		after the printer list changes.
+
+CALLED BY:	SpoolDeletePrinter
+
+PASS:		Nothing
+RETURN:		Nothing
+DESTROYED:	Nothing
+
+REVISION HISTORY:
+		Name	Date		Description
+		----	----		-----------
+		Claude	11/30/26	Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+EnsureDefaultPrinterName	proc	near
+		uses	ax, bx, cx, dx, si, di, bp, ds, es
+defaultName	local	GEODE_MAX_DEVICE_NAME_SIZE dup (byte)
+		.enter
+
+		segmov	ds, cs, cx
+		mov	si, offset printerCategoryString
+		mov	dx, offset defaultPrinterNameKeyString
+		push	bp
+		clr	bp			; allocate a block
+		call	InitFileReadString	; bx <- block
+		pop	bp
+		jc	noName
+		call	MemFree			; name already stored
+		jmp	done
+noName:
+		segmov	ds, cs, cx
+		mov	si, offset printerCategoryString
+		mov	dx, offset defaultPrinterKeyString
+		call	InitFileReadInteger	; ax <- printer #
+		jc	done			; no default at all
+		segmov	es, ss
+		lea	di, ss:[defaultName]
+		call	SpoolGetPrinterString	; name => ES:DI
+		jc	done
+		segmov	ds, cs, cx
+		mov	si, offset printerCategoryString
+		mov	dx, offset defaultPrinterNameKeyString
+		call	InitFileWriteString
+done:
+		.leave
+		ret
+EnsureDefaultPrinterName	endp
 
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -692,98 +863,6 @@ EC <doneEC:								>
 GetTypeKeyString	endp
 
 
-COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-		ReadInitFileCount
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-
-SYNOPSIS:	Get a count out of the .INI file. If it is undefined, return 0
-
-CALLED BY:	INTERNAL
-
-PASS:		DS:SI	= Category string
-		CX:DX	= Key string
-
-RETURN:		AX	= Count
-
-DESTROYED:	Nothing
-
-PSEUDO CODE/STRATEGY:
-
-KNOWN BUGS/SIDE EFFECTS/IDEAS:
-
-REVISION HISTORY:
-		Name	Date		Description
-		----	----		-----------
-		Don	5/18/92		Initial version
-
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
-
-ReadInitFileCount	proc	near
-		uses	bp, di, bx
-		.enter
-
-SBCS <		mov	bp, mask IFRF_READ_ALL				>
-DBCS <		clr	bp						>
-		mov	di, cs
-		mov	ax, offset ReadInitFileCountCB
-		clr	bx			; initial count=0
-SBCS <		call	InitFileEnumStringSection			>
-DBCS <		call	InitFileReadAllInteger				>
-		mov_tr	ax, bx			; return count
-
-		.leave
-		ret
-ReadInitFileCount	endp
-
-
-COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-		ReadInitFileCountCB
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-
-SYNOPSIS:	callback routine to sum up the initfile counts in
-		(possible) multiple init files
-
-CALLED BY:	ReadInitFileCount via InitFileEnumStringSection
-
-PASS:		SBCS:
-		bx - old count
-		ds:si - string section
-		cx - length of section
-		DBCS: 
-		ax - integer
-
-RETURN:		bx - updated
-		DBCS:
-		carry clear to continue enumeration
-
-DESTROYED:	nothing 
-
-PSEUDO CODE/STRATEGY:	
-
-KNOWN BUGS/SIDE EFFECTS/IDEAS:
-
-REVISION HISTORY:
-	Name	Date		Description
-	----	----		-----------
-       chrisb	2/ 4/93   	Initial version.
-
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
-ReadInitFileCountCB	proc far
-if DBCS_PCGEOS
-	add	bx, ax
-	clc				; continue enumeration
-else
-	uses	dx,ax
-	.enter
-	call	UtilAsciiToHex32
-	jc	done
-	add	bx, ax
-done:
-	clc
-	.leave
-endif
-	ret
-ReadInitFileCountCB	endp
 
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -829,6 +908,75 @@ ReadPrinterDriverType	endp
 
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		CountInstalledPrinters
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Count the printers of a type in the visible printer list
+		(factory printers of lower INI files plus local printers).
+
+CALLED BY:	SpoolGetNumPrinters, SpoolCreatePrinter
+
+PASS:		CL	= PrinterDriverType or PDT_ALL
+
+RETURN:		AX	= Count
+
+DESTROYED:	Nothing
+
+REVISION HISTORY:
+	Name	Date		Description
+	----	----		-----------
+	Claude	11/29/26	Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+CountInstalledPrinters	proc	near
+		uses	bx, cx, dx, si, di, bp, ds
+		.enter
+	;
+	; Pass the type in BH and the count in BL through the callback.
+	;
+		mov	bh, cl
+		clr	bl
+		segmov	ds, cs, cx
+		mov	si, offset printerCategoryString
+		mov	dx, offset printersKeyString
+	;
+	; Count the same list the other Spooler readers walk: all INI
+	; files chained for an unmarked list, the merged list if
+	; printers.list is set (IFRF_READ_ALL has no effect there).
+	;
+		mov	bp, mask IFRF_READ_ALL
+		mov	di, cs
+		mov	ax, offset CountInstalledPrintersCB
+		call	InitFileEnumStringSection
+		clr	ah
+		mov	al, bl
+		.leave
+		ret
+CountInstalledPrinters	endp
+
+CountInstalledPrintersCB	proc	far
+		uses	ax, cx, dx, si, di, ds, es
+		.enter
+		cmp	bh, PDT_ALL
+		je	countIt
+		push	bx
+		ConvPrinterNameToIniCat
+		call	ReadPrinterDriverType	; al <- PrinterDriverType
+		ConvPrinterNameDone
+		pop	bx
+		jc	done
+		cmp	al, bh
+		jne	done
+countIt:
+		inc	bl
+done:
+		clc				; continue
+		.leave
+		ret
+CountInstalledPrintersCB	endp
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 		IncInitFileCount, DecInitFileCount
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
@@ -844,8 +992,8 @@ RETURN:		AX, BP	= New count
 DESTROYED:	Nothing
 
 PSEUDO CODE/STRATEGY:
-	DON'T use ReadInitFileCount, because that sums up the counts
-	over all init files.  We're only interested here in modifying
+	These counts are kept in the first init file only.  We're only
+	interested here in modifying
 	the values stored in the first init file.
 
 KNOWN BUGS/SIDE EFFECTS/IDEAS:

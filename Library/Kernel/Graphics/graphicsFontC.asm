@@ -441,7 +441,7 @@ REVISION HISTORY:
 GRGETFONTWIDTH	proc	far
 	C_GetOneWordArg	bx, cx,dx		;bx <- handle of GState
 	xchg	bx, di				;di <- handle of GState
-	call	GrGetFontWeight
+	call	GrGetFontWidth
 	xchg	bx, di				;bx <- saved bx
 	ret
 GRGETFONTWIDTH	endp

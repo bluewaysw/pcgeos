@@ -339,7 +339,9 @@ REVISION HISTORY:
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
 GFSAllocOp	proc	far
 		uses	ds, si, di, es, cx
+accessFlags	local	word		; low byte: FullFileAccessFlags
 		.enter
+		mov	ss:[accessFlags], ax
 		cmp	ah, FSAOF_CREATE
 		jne	doOpen
 	;
@@ -355,7 +357,7 @@ doOpen:
 	;
 	; Not scanning. We don't care about the access flags, as we
 	; don't do any access controls here, as no one can modify
-	; these files anyway
+	; these files anyway. The one exception is FFAF_RAW, see below.
 	;
 
 if _PCMCIA
@@ -394,6 +396,26 @@ endif
 		mov	al, ds:[gfsLastFound].GDE_fileType
 		mov	es:[si].GFE_fileType, al
 		mov	es:[si].GFE_refCount, 1
+	;
+	; FFAF_RAW asks for the file as the DOS FSDs store it: a GEOS file
+	; then starts with its 256-byte GeosFileHeader. We keep that header
+	; in the extended attributes, so we make one up when the first 256
+	; bytes are read (GFSReadRawHeader). Moving GFE_data back by the
+	; size of the header lets reads beyond it map onto the data as
+	; usual. Tools like the install creator rely on this to copy GEOS
+	; files including their header.
+	;
+		mov	es:[si].GFE_raw, FALSE
+		test	{byte}ss:[accessFlags], mask FFAF_RAW
+		jz	notRaw
+		cmp	al, GFT_NOT_GEOS_FILE
+		je	notRaw			; DOS file: no header anyway
+		mov	es:[si].GFE_raw, TRUE
+		add	es:[si].GFE_size.low, size GeosFileHeader
+		adc	es:[si].GFE_size.high, 0
+		sub	es:[si].GFE_data.low, size GeosFileHeader
+		sbb	es:[si].GFE_data.high, 0
+notRaw:
 if _PCMCIA
 
 	;

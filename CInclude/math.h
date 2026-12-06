@@ -482,9 +482,9 @@ extern int _pascal FloatGetStackPointer(void);
   Float  : same as Geos80
   IEEE64 : standard 64 bit format floating point
   IEEE32 : standard 32 bit format floating point
-  Dword  : 64 bit signed integer
-  Word   : 32 bit signed integer
-  (to go from FloatToWord just use FloatToDword and take low 32 bits)
+  Dword  : 32 bit signed integer
+  Word   : 16 bit signed integer
+  (to go from FloatToWord just use FloatToDword and take low 16 bits)
 ****************************************************************/
 extern void _pascal FloatGeos80ToIEEE64(double *num);
 extern void _pascal FloatGeos80ToIEEE32(float *num);

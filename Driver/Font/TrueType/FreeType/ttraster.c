@@ -77,6 +77,8 @@ extern TEngine_Instance engineInstance;
 #define SMulDiv   TT_MulDiv
 
 
+static void Lock_Render_Pool( RAS_ARG );
+
 #define LOCK_RENDER_POOL    Lock_Render_Pool( RAS_VAR )
 #define UNLOCK_RENDER_POOL  MemUnlock( ras.buffer )
 
@@ -1437,10 +1439,13 @@ extern TEngine_Instance engineInstance;
 
     (void)y;
 
-    if ( e2 >= 0 && e1 < ras.bWidth )   
+    if ( e2 >= 0 && e1 < ras.bWidth )
     {
       if ( e1 < 0 )           e1 = 0;
       if ( e2 >= ras.bWidth ) e2 = ras.bWidth-1;
+
+      /* A subpixel span can contain no whole pixel after rounding. */
+      if ( e1 > e2 ) return;
 
       target[ras.traceIncr++] = ( Short ) e1;
       target[ras.traceIncr++] = ( Short ) e2;

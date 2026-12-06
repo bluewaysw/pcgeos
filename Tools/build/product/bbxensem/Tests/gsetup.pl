@@ -444,8 +444,8 @@ my @paths = (
      'c:\\limit\\aaaaaaaa\\bbbbbbbb\\cccccccc\\dddddddd\\eeeeeeee',
      'NET.INI', 'AAAAAAAA\\BBBBBBBB\\CCCCCCCC\\DDDDDDDD\\EEEEEEEE\\BOOT'],
 );
-# Installations with the BASEBOX host file system driver next to MegaFile:
-# GFS.INI then lists it after MegaFile (EC and non-EC name).
+# Installations with the BASEBOX host file system driver next to MegaFile.
+# NET.INI declares that driver, so GFS.INI lists only MegaFile.
 my %hostfs = (DOTS => 'HOSTFSEC.GEO', LIMIT => 'HOSTFS.GEO');
 for my $case (@paths) {
     my ($local, $source, $dos, $ini) = @$case;
@@ -522,10 +522,9 @@ for my $case (@paths, ['ROOT', 'DIST', 'c:\\dist', 'NET.INI', 'DIST\\BOOT']) {
     index($gfs, "; Do not change this file by hand.\r\n" .
                 "; An update will overwrite changes.\r\n\r\n") == 0
         or die "$local: missing GFS.INI warning\n";
-    my $fs = $hostfs{$local}
-        ? "fs = {\r\nMEGAFILE.GEO\r\n$hostfs{$local}\r\n}"
-        : "fs = MEGAFILE.GEO";
-    for my $entry ($fs, "top = $boot GFS:\\FG",
+    $gfs !~ /HOSTFS/i
+        or die "$local: GFS.INI lists the host file system driver: $gfs\n";
+    for my $entry ("fs = MEGAFILE.GEO", "top = $boot GFS:\\FG",
                    "ini = $boot\\$ini", "file = $boot\\GFS.IMG",
                    "bootstrapPath = $boot") {
         index($gfs, "$entry\r\n") >= 0 or die "$local: wrong GFS.INI: $gfs\n";
@@ -534,7 +533,7 @@ for my $case (@paths, ['ROOT', 'DIST', 'c:\\dist', 'NET.INI', 'DIST\\BOOT']) {
         $line eq uc($line) or die "$local: lowercase path: $line\n";
     }
     print "PASS: $local uppercase paths ($ini" .
-        ($hostfs{$local} ? ", with $hostfs{$local}" : '') . ")\n";
+        ($hostfs{$local} ? ", $hostfs{$local} not listed" : '') . ")\n";
 }
 read_file('MOVED/MOVE.LOG') =~ /Startup check complete/
     or die "Moved installation did not keep its normal startup path\n";

@@ -282,8 +282,28 @@ doRead:
 					;  overshoot
 readCX:
 	;
+	; A GEOS file opened with FFAF_RAW starts with a GeosFileHeader
+	; that we make up from the extended attributes. Copy the part of it
+	; the caller wants; the rest (if any) comes from the data, which
+	; GFE_data has been moved back for at open.
+	;
+		clr	si				; si <- # bytes from
+							;  the header
+		tst	es:[bx].GFE_raw
+		jz	readData
+		tst	es:[bx].GFE_curPos.high
+		jnz	readData
+		cmp	es:[bx].GFE_curPos.low, size GeosFileHeader
+		jae	readData
+		call	GFSReadRawHeader		; si <- # copied,
+							;  di, cx, curPos
+							;  adjusted
+		jc	readComplete
+		jcxz	readDone			; => all from header
+readData:
+	;
 	; Read the number of bytes in CX from the current seek position.
-	; 
+	;
 		movdw	dxax, es:[bx].GFE_data		; dxax <- base o' file
 		adddw	dxax, es:[bx].GFE_curPos	; dxax <- current pos
 		push	es, cx
@@ -294,10 +314,12 @@ readCX:
 	;
 	; Read successful. Adjust the seek position by the number of bytes
 	; read.
-	; 
+	;
 		add	es:[bx].GFE_curPos.low, cx
 		adc	es:[bx].GFE_curPos.high, 0
+readDone:
 		mov_tr	ax, cx
+		add	ax, si				; plus header bytes
 readComplete:
 		pop	dx, cx
 		jmp	done
@@ -500,5 +522,133 @@ GFSCompareFiles	proc	far
 		ret
 GFSCompareFiles	endp
 
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		GFSReadRawHeader
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Read from the GeosFileHeader of a GEOS file opened with
+		FFAF_RAW. The header is built from the file's extended
+		attributes, laid out as the DOS FSDs store it.
+
+CALLED BY:	(INTERNAL) GFSHandleOp (FSHOF_READ)
+PASS:		es:bx	= GFSFileEntry (GFE_raw set, GFE_curPos < size
+			  GeosFileHeader)
+		ds:di	= buffer
+		cx	= # bytes to read (non-zero)
+		device locked
+RETURN:		carry clear if successful:
+			si	= # bytes copied from the header
+			ds:di	= after them
+			cx	= # bytes still to read
+			GFE_curPos advanced by si
+		carry set on error:
+			ax	= FileError
+DESTROYED:	ax, dx (si, di, cx on error)
+SIDE EFFECTS:	gfsRawHeader overwritten
+
+PSEUDO CODE/STRATEGY:
+		Fields of GeosFileHeader that GFSExtAttrs doesn't have
+		(GFH_password, reserved bytes) are zero. The long name is
+		null-terminated.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+;
+; Copy a field of GFSExtAttrs (ds:bx) into gfsRawHeader (es = dgroup).
+;
+GFSRawCopy	macro	dfield, sfield, sz
+		lea	si, ds:[bx].sfield
+		mov	di, offset gfsRawHeader
+		add	di, offset dfield
+		mov	cx, sz
+		rep	movsb
+		endm
+
+GFSRawCopyField	macro	dfield, sfield
+		CheckHack <size dfield eq size sfield>
+		GFSRawCopy	dfield, sfield, <size sfield>
+		endm
+
+;
+; Long name: as much as fits, leaving room for the null.
+;
+GFS_RAW_NAME_SIZE = size GFSLongName
+if GFS_RAW_NAME_SIZE gt (size FileLongName - size TCHAR)
+GFS_RAW_NAME_SIZE = size FileLongName - size TCHAR
+endif
+
+GFSReadRawHeader proc	near
+		uses	bx, es, ds
+		.enter
+		push	di, cx			; caller's offset, count
+		push	ds			; caller's segment
+		push	es, bx			; GFSFileEntry
+	;
+	; Build the header from the extended attributes.
+	;
+		movdw	dxax, es:[bx].GFE_extAttrs
+		call	GFSDevMapEA		; es:di <- GFSExtAttrs
+		jc	mapErr
+		segmov	ds, es
+		mov	bx, di			; ds:bx <- GFSExtAttrs
+		segmov	es, dgroup, ax
+		mov	di, offset gfsRawHeader
+		mov	cx, size GeosFileHeader / 2
+		clr	ax
+		rep	stosw
+		mov	di, offset gfsRawHeader
+		mov	{word}es:[di].GFH_signature[0], GFH_SIG_1_2
+		mov	{word}es:[di].GFH_signature[2], GFH_SIG_3_4
+
+		GFSRawCopy	GFH_longName, GEA_longName, GFS_RAW_NAME_SIZE
+		GFSRawCopyField	GFH_type, GEA_type
+		GFSRawCopyField	GFH_flags, GEA_flags
+		GFSRawCopyField	GFH_release, GEA_release
+		GFSRawCopyField	GFH_protocol, GEA_protocol
+		GFSRawCopyField	GFH_token, GEA_token
+		GFSRawCopyField	GFH_creator, GEA_creator
+		GFSRawCopyField	GFH_userNotes, GEA_userNotes
+		GFSRawCopyField	GFH_notice, GEA_notice
+		GFSRawCopyField	GFH_created, GEA_created
+		GFSRawCopyField	GFH_desktop, GEA_desktop
+
+		call	GFSDevUnmapEA
+	;
+	; Copy the part the caller wants, from the current position to the
+	; end of the header at most.
+	;
+		pop	es, bx			; es:bx <- GFSFileEntry
+		mov	si, es:[bx].GFE_curPos.low ; si <- offset in header
+		pop	dx			; dx <- caller's segment
+		pop	di, cx			; di <- offset, cx <- count
+		mov	ax, size GeosFileHeader
+		sub	ax, si			; ax <- header bytes left
+		cmp	ax, cx
+		jbe	haveCount
+		mov	ax, cx
+haveCount:
+		sub	cx, ax			; cx <- bytes left for data
+		add	es:[bx].GFE_curPos.low, ax
+		adc	es:[bx].GFE_curPos.high, 0
+		push	cx
+		mov_tr	cx, ax			; cx <- # bytes to copy
+		push	cx
+		add	si, offset gfsRawHeader
+		segmov	ds, dgroup, ax		; ds:si <- header part
+		mov	es, dx			; es:di <- caller's buffer
+		rep	movsb
+		pop	si			; si <- # bytes copied
+		pop	cx			; cx <- bytes still to read
+		clc
+done:
+		.leave
+		ret
+
+mapErr:
+		pop	es, bx
+		pop	ds
+		pop	di, cx			; (carry still set)
+		jmp	done
+GFSReadRawHeader endp
 
 Resident	ends

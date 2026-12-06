@@ -68,7 +68,10 @@ connection may be between your host's port 1 and your target's port 2.
 This number must be an integer between one and four.
 
 + The second number specifies the communication speed, measured in 
-baud. This value must be the same on both machines. 
+baud. This value must be the same on both machines. The Swat stub 
+supports 300, 1200, 2400, 4800, 9600, 19200, 38400, 57600 and 115200 baud; 
+the two highest rates need a 16550 UART, whose receive FIFO the stub uses 
+when it is present. 
 
 + The third number, if any, specifies the IRQ level to use when 
 communicating. If there is no third number, then it is assumed that you 

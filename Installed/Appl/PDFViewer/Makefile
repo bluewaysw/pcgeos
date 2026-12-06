@@ -4,22 +4,24 @@
 # If you edit it, you will lose your changes, should it be regenerated.
 #
 GEODE           = pdfviewer
+MAIN            = array.c catalog.c cidFont.c dctStream.c dict.c gfxState.c\
+                  lexer.c obj.c page.c parser.c pdfEngine.c xref.c\
+                  crypt.goc gfx.goc gfxFont.goc stream.goc
 UI              = pdfvu.goc
-MAIN            = catalog.goc stream.goc gfxState.goc page.goc xref.goc\
-                  array.goc gfxFont.goc lexer.goc dict.goc gfx.goc\
-                  parser.goc obj.goc
-UTIL            = gmem.goc gstr.goc
+JPEGERR         = jpegerrManager.asm
+UTIL            = gmem.c gstr.c
 UI_TO_RDFS      =
-OBJS            = pdfvu.obj catalog.obj stream.obj gfxState.obj page.obj\
-                  xref.obj array.obj gfxFont.obj lexer.obj dict.obj gfx.obj\
-                  parser.obj obj.obj gmem.obj gstr.obj
-COMMON          = obj.goh ccitt.h pdfvu.goh stream.goh gfxFont2.goh\
-                  gfxFont.goh pdfGeode.goh catalog.goh gtypes.goh gstr.goh\
-                  gmem.goh lexer.goh xref.goh page.goh array.goh parser.goh\
-                  gfxState.goh diction.goh gfx.goh
-MODULES         =
-CMODULES        = ui main util
-SRCS            = $(UI) $(MAIN) $(UTIL) $(COMMON)
+OBJS            = array.obj catalog.obj cidFont.obj dctStream.obj dict.obj\
+                  gfxState.obj lexer.obj obj.obj page.obj parser.obj\
+                  pdfEngine.obj xref.obj crypt.obj gfx.obj gfxFont.obj\
+                  stream.obj pdfvu.obj gmem.obj gstr.obj
+COMMON          = array.h catalog.h ccitt.goh cidFont.h crypt.h dict.h\
+                  gfx.h gfxFont.h gfxFont2.goh gfxState.h gmem.h gstr.h\
+                  gtypes.h lexer.h obj.h page.h parser.h pdfEngine.h\
+                  pdfGeode.h stream.h xref.h
+MODULES         = JpegErr
+CMODULES        = main ui util
+SRCS            = $(MAIN) $(UI) $(JPEGERR) $(UTIL) $(COMMON)
 LOBJS           =
 
 SYSMAKEFILE     = geode.mk

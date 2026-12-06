@@ -17,12 +17,22 @@
  * limits and the exact scope of the replacement. Do not build this file with
  * the platform's default -3 instruction selection: local.mk appends -0 for
  * both EC and NC builds, keeping generated code usable on an 8086/286.
+ *
+ * openlex.inc reads logical dictionary records. olz2.inc supplies the
+ * optional packed-page decoder. geosbridge.inc binds the reader to GEOS
+ * file and memory handles. icgeos.inc translates the spelling ABI, while
+ * openht.inc translates hyphenation and thesaurus calls. The order makes
+ * these implementations visible to later adapters in this translation unit.
  */
 #ifdef __WATCOMC__
 /* Keep the reader separate so IH/ET need not load spelling-only code. */
 #pragma code_seg("OpenLexCode")
 #endif
 #include "openlex.inc"
+#ifdef __WATCOMC__
+#pragma code_seg("OpenPackedCode")
+#endif
+#include "olz2.inc"
 #include "geosbridge.inc"
 #include "icgeos.inc"
 #include "openht.inc"

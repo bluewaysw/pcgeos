@@ -13,7 +13,10 @@ CCOM_MODEL	= -ml
 ASMFLAGS        += $(.TARGET:X\\[XIP\\]/*:S|XIP| -DFULL_EXECUTE_IN_PLACE=TRUE |g)
 
 #CCOMFLAGS	+= -DGEOS -Hon=Char_is_rep -Hoff=Prototype_override_warnings
-CCOMFLAGS	+= -DGEOS
+# Match the released 0.17 16-bit code generation.
+CCOMFLAGS	+= -DGEOS -0
+# The released EC geode also uses size-optimized C.
+WCCECOPTFLAGS	= -ox
 
 #
 # DBCS/PIZZA flags

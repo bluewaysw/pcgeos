@@ -939,6 +939,8 @@ EC(     ECCheckBounds( (void*)fontBuf ) );
  *      ----      ----      -----------
  *      22.07.23  JK        Initial Revision
  *      19.09.26  JK        adjustmend for sub- and superscript fixed
+ *      03.12.26  JK        round TM_heightY/X, TM_scriptY/X and
+ *                          the scaled font height in FB_pixHeight
  *******************************************************************/
 
 static void AdjustFontBuf( TransformMatrix* transMatrix,
@@ -955,16 +957,25 @@ static void AdjustFontBuf( TransformMatrix* transMatrix,
 
                 fontBuf->FB_flags |= FBF_IS_COMPLEX;
 
-                /* transform baseline and script offset separately */
-                 transMatrix->TM_heightY = INTEGER_OF_WWFIXEDASDWORD(
-                        GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedHeightY ), fontMatrix->FM_22 ) );
+                /*
+                 * Transform baseline and script offset separately.
+                 * The kernel subtracts the integer FB_baselinePos before
+                 * it transforms the draw position. Thus scale this integer
+                 * value and round it. Do not truncate: truncation moves
+                 * the glyphs up by up to one pixel.
+                 */
+                transMatrix->TM_heightY = INTEGER_OF_WWFIXEDASDWORD(
+                        GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedHeightY ), fontMatrix->FM_22 ) + 0x8000 );
 
                 transMatrix->TM_scriptY = INTEGER_OF_WWFIXEDASDWORD(
-                        GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedScriptY ), fontMatrix->FM_22 ) );
+                        GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedScriptY ), fontMatrix->FM_22 ) + 0x8000 );
 
-                /* adjust FB_pixHeight, FB_minTSB */
+                /*
+                 * Adjust FB_pixHeight, FB_minTSB. Round the scaled font
+                 * height, as ConvertHeader does for the unscaled case.
+                 */
                 fontBuf->FB_pixHeight = INTEGER_OF_WWFIXEDASDWORD(
-                        GrMulWWFixed( WBFIXED_TO_WWFIXEDASDWORD( fontBuf->FB_height ), fontMatrix->FM_22 ) );
+                        GrMulWWFixed( WBFIXED_TO_WWFIXEDASDWORD( fontBuf->FB_height ), fontMatrix->FM_22 ) + 0x8000 );
 
                 fontBuf->FB_minTSB = INTEGER_OF_WWFIXEDASDWORD(
                         GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( fontBuf->FB_minTSB ), fontMatrix->FM_22 ) );
@@ -973,12 +984,12 @@ static void AdjustFontBuf( TransformMatrix* transMatrix,
 
                 if( fontMatrix->FM_flags & TF_ROTATED )
                 {
-                        /* transform baseline and script offsets */
+                        /* transform baseline and script offsets, round as above */
                         transMatrix->TM_heightX = INTEGER_OF_WWFIXEDASDWORD(
-                                GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedHeightY ), fontMatrix->FM_21 ) );
+                                GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedHeightY ), fontMatrix->FM_21 ) + 0x8000 );
 
                         transMatrix->TM_scriptX = INTEGER_OF_WWFIXEDASDWORD(
-                                GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedScriptY ), fontMatrix->FM_21 ) );
+                                GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedScriptY ), fontMatrix->FM_21 ) + 0x8000 );
                 }
         }
 }
@@ -1061,24 +1072,32 @@ static void AdjustTransMatrix( TransformMatrix* transMatrix, FontMatrix* windowM
 
 static Boolean IsRegionNeeded( TransformMatrix* transMatrix, FontBuf* fontBuf )
 {
-        sword param1;
-        sword param2;
+        sdword param1;
+        sdword param2;
+        WWFixedAsDWord height;
 
 
-        param1 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.xx, WORD_TO_WWFIXEDASDWORD( fontBuf->FB_pixHeight ) ) );
-        param2 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.yx, WORD_TO_WWFIXEDASDWORD( fontBuf->FB_pixHeight ) ) );
+        /* FB_pixHeight is already transformed and can be zero at 90 degrees.
+         * Apply the glyph matrix once to the original font height. */
+        height = WBFIXED_TO_WWFIXEDASDWORD( fontBuf->FB_height );
+        param1 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.xx, height ) );
+        param2 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.yx, height ) );
         if( ( ABS( param1 ) + ABS( param2 ) ) > MAX_BITMAP_SIZE )
                 return TRUE;
 
-        param1 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.xy, WORD_TO_WWFIXEDASDWORD( fontBuf->FB_pixHeight ) ) );
-        param2 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.yy, WORD_TO_WWFIXEDASDWORD( fontBuf->FB_pixHeight ) ) );
+        param1 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.xy, height ) );
+        param2 = IntegerOf( GrMulWWFixed( transMatrix->TM_matrix.yy, height ) );
         if( ( ABS( param1 ) + ABS( param2 ) ) > MAX_BITMAP_SIZE )
                 return TRUE;
 
-        if( transMatrix->TM_heightX + transMatrix->TM_scriptX > MAX_BITMAP_SIZE )
+        /* Bitmap offsets are signed bytes. Check both directions and use
+         * 32-bit values so that -32768 and the sum cannot overflow. */
+        if( ABS( (sdword)transMatrix->TM_heightX ) +
+            ABS( (sdword)transMatrix->TM_scriptX ) > MAX_BITMAP_SIZE )
                 return TRUE;
 
-        if( transMatrix->TM_heightY + transMatrix->TM_scriptY > MAX_BITMAP_SIZE )
+        if( ABS( (sdword)transMatrix->TM_heightY ) +
+            ABS( (sdword)transMatrix->TM_scriptY ) > MAX_BITMAP_SIZE )
                 return TRUE;
 
         return FALSE;

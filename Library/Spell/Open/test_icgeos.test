@@ -2,10 +2,19 @@
  * SPDX-License-Identifier: Apache-2.0
  * Host-only regression checks of the actual GEOS spelling adapter.
  *
+ * Tests enter through the same spelling calls as GeoWrite. The no-argument
+ * run uses a relocating heap, an in-memory personal dictionary and a small
+ * OLX2 image built below. The optional file-backed runs exercise a reader
+ * against a caller-supplied raw OLX dictionary on disk. This host adapter
+ * reads logical bytes directly. OLZ decompression and QIX lookup run through
+ * separate entry points in the GEOS build.
+ *
  * Build from Library/Spell/Open:
  * cc -x c -std=c89 -Wall -Wextra -Wno-unknown-pragmas -I../../../CInclude \
  *    test_icgeos.test -o test_icgeos && ./test_icgeos
  * ./test_icgeos /absolute/path/to/DICTS
+ * ./test_icgeos --olx2 /absolute/path/to/DE_DE.DCT
+ * ./test_icgeos --olx2-v02 /absolute/path/to/DE_DE.DCT
  *
  * This shim deliberately moves every unlocked heap block and injects file
  * failures. It validates adapter control flow, personal-list transactionality,
@@ -80,6 +89,7 @@ static word FileDelete(const char *);
 static word FileRename(const char *, const char *);
 static word InitFileReadInteger(const char *, const char *, word *);
 static int OpenGeoOpen(OpenGeoFile *, unsigned char, const char *);
+#define OpenGeoOpenHere OpenGeoOpen
 static void OpenGeoClose(OpenGeoFile *);
 static int OpenGeoName(char *, const char *);
 static word OpenGeoLength(const unsigned char *, word);
@@ -103,6 +113,15 @@ static const unsigned char *testCandidatesP = (const unsigned char *)"hello";
 static word testCandidateBytes = 6;
 static const unsigned char *testSuggestionInputP;
 static word testSuggestionCalls;
+
+/* The real notifier is an assembly UI entry point. Verify that calls release
+ * the shared semaphore before raising an error for the user. */
+void OpenUserNotify(word errorCode)
+{
+    assert(!testSemaphore);
+    assert(errorCode >= OPEN_USER_SAVE_ERROR &&
+           errorCode <= OPEN_USER_MEMORY_ERROR);
+}
 
 /* Allocate a zeroed fake GEOS block, optionally forcing memory exhaustion. */
 static MemHandle MemAlloc(word size, word heapFlags, word allocFlags)
@@ -417,7 +436,10 @@ static void testTask(MemHandle bufferH, word task)
     MemUnlock(bufferH);
 }
 
-/* Assert complete projected output, uniqueness and one joint core query. */
+/* The supplied byte counts delimit packed lists of NUL-terminated words.
+ * Verify saves the misspelling, then an empty Correct query consumes it.
+ * Fetch each visible alternate through the legacy API to check that case
+ * projection and duplicate removal survive relocation of the buffer. */
 static void testProjected(MemHandle bufferH, const unsigned char *inputP,
                            const unsigned char *canonicalP, word canonicalBytes,
                            const unsigned char *expectedP, word expectedBytes)
@@ -453,7 +475,9 @@ static void testProjected(MemHandle bufferH, const unsigned char *inputP,
     testTask(bufferH, OPEN_VERIFY);
 }
 
-/* Reject every unterminated tail, including tails shorter than a word buffer. */
+/* Sweep offsets through the one-past-end sentinel. On a missing terminator
+ * the caller must receive an empty string and its remaining destination
+ * bytes must survive. Then exercise the last legal 64-byte alternate. */
 static void testAlternateBounds(MemHandle bufferH)
 {
     ICBuff *bufferP;
@@ -501,6 +525,7 @@ static void testFixtures(void)
     assert(ICGEOSplInitICBuff(firstH) == OPEN_NOMEM);
     testAllocFail = 0;
     assert(ICGEOSplInitICBuff(firstH) == OPEN_OK);
+    assert(testSizes[openUsersH] == 8);
     assert(ICGEOSpl((unsigned char *)"hello", firstH) == OPEN_FOUND);
     assert(ICGEOSpl((unsigned char *)"hello", firstH) == OPEN_FOUND);
     bufferP = (ICBuff *)MemLock(firstH);
@@ -632,12 +657,38 @@ static void testFixtures(void)
     assert(ICGEOSplInitICBuff(firstH) == OPEN_OK);
     assert(ICGEOSpl((unsigned char *)"MyName", firstH) == OPEN_FOUND);
     ICGEOSplExitICBuff(firstH); MemFree(firstH);
+    /* Fill a compact personal list exactly. An 8-byte header leaves room
+     * for 62 65-byte records (64-byte words) and a final 58-byte record. */
+    memset(testFilePresent, 0, sizeof(testFilePresent));
+    firstH = testNewBuffer();
+    assert(ICGEOSplInitICBuff(firstH) == OPEN_OK);
+    for (index = 0; index <= 62; ++index) {
+        memset(longWord, 'z', 64);
+        sprintf((char *)longWord + 60, "%04u", (unsigned int)index);
+        if (index == 62) {
+            memset(longWord, 'a', 57);
+            longWord[57] = 0;
+        }
+        assert((word)IPGEOAddUser(longWord, firstH) == OPEN_OK);
+        assert(testSizes[openUsersH] == testFileSizes[0]);
+    }
+    assert(testSizes[openUsersH] == 4096);
+    assert((word)IPGEOAddUser((const unsigned char *)"full", firstH) == OPEN_NOMEM);
+    ICGEOSplExitICBuff(firstH);
+    assert(ICGEOSplInitICBuff(firstH) == OPEN_OK);
+    assert(testSizes[openUsersH] == 4096);
+    assert(ICGEOSpl(longWord, firstH) == OPEN_FOUND);
+    assert((word)IPGEODeleteUser(longWord, firstH) == OPEN_OK);
+    assert((word)IPGEOAddUser((const unsigned char *)"more", firstH) == OPEN_OK);
+    ICGEOSplExitICBuff(firstH); MemFree(firstH);
     ICGEOSplExit();
     for (index = 1; index < 16; ++index) { assert(!testBlocks[index]); }
     puts("spelling adapter checks passed");
 }
 
-/* Exercise a real misspelling through verification and the legacy empty query. */
+/* Verify the misspelling, switch tasks and ask again with the empty string as
+ * GeoWrite does. The expected spelling must rank first and appear once.
+ * Additional distinct alternatives are allowed by this regression case. */
 static void testRealCorrection(MemHandle bufferH, const unsigned char *inputP,
                                 const unsigned char *expectedP)
 {
@@ -707,13 +758,253 @@ static void testRealDictionaries(const char *directoryP)
     puts("real dictionary adapter checks passed (six corrections)");
 }
 
+/* A small OLX2 extended fixture with no exact entries for transformed forms
+ * or compounds. Offsets below describe the byte format, not host structs. */
+#define TEST_X2_LEAF 129
+#define TEST_X2_RULES (TEST_X2_LEAF + 1024)
+#define TEST_X2_SET (TEST_X2_RULES + 1030 + 2 * 25)
+#define TEST_X2_SIZE (TEST_X2_SET + 18)
+
+static unsigned char testX2Bytes[TEST_X2_SIZE];
+
+/* Emit exactly the requested low-order bytes in disk order so fixture
+ * offsets and rule indices have the same representation on every host. */
+static void testWriteLE(unsigned char *destP, unsigned long value, word bytes)
+{
+    while (bytes--) {
+        *destP++ = (unsigned char)value;
+        value >>= 8;
+    }
+}
+
+/* Append one uncompressed-key entry to the synthetic leaf at offset.
+ * These records carry a rule-set number and compound-position flags. Return
+ * the next offset so the caller can chain records and set the leaf length. */
+static word testX2Entry(word offset, const char *keyP, unsigned char flags,
+                        word set, unsigned char positions)
+{
+    word length;
+    unsigned char *recordP;
+    length = (word)strlen(keyP);
+    recordP = testX2Bytes + TEST_X2_LEAF + offset;
+    recordP[1] = (unsigned char)length;
+    recordP[2] = 6;
+    memcpy(recordP + 4, keyP, length);
+    recordP[4 + length] = flags;
+    testWriteLE(recordP + 5 + length, set, 2);
+    recordP[9 + length] = positions;
+    return offset + 10 + length;
+}
+
+/* Build a single-leaf dictionary with seven stored keys, two affix rules
+ * and explicit permissions. Keep the derived words out of the leaf so a
+ * successful check exercises the rule or compound path. Fixed byte offsets
+ * let testX2Format corrupt one field at a time. */
+static void testMakeX2(void)
+{
+    unsigned char *ruleP;
+    word offset;
+    word index;
+    memset(testX2Bytes, 0, sizeof(testX2Bytes));
+    memcpy(testX2Bytes, "OLX2\1\2\100\1", 8);
+    testWriteLE(testX2Bytes + 8, 64, 2);
+    testWriteLE(testX2Bytes + 10, 1024, 2);
+    testWriteLE(testX2Bytes + 12, 7, 4);
+    testWriteLE(testX2Bytes + 16, 1, 4);
+    testWriteLE(testX2Bytes + 20, 64, 4);
+    testWriteLE(testX2Bytes + 24, TEST_X2_LEAF, 4);
+    testWriteLE(testX2Bytes + 28, TEST_X2_RULES, 4);
+    testWriteLE(testX2Bytes + 32, TEST_X2_SIZE, 4);
+    testWriteLE(testX2Bytes + 44, TEST_X2_RULES, 4);
+    testWriteLE(testX2Bytes + 48, TEST_X2_SET, 4);
+    testX2Bytes[52] = 3;
+    testX2Bytes[53] = '-';
+    memcpy(testX2Bytes + 64, "\4" "Buch", 5);
+    offset = testX2Entry(4, "Buch", 6, 0, 0);
+    offset = testX2Entry(offset, "Buch-Fach", 10, 0, 0);
+    offset = testX2Entry(offset, "Fach", 6, 0, 1);
+    offset = testX2Entry(offset, "Schul", 2, 0, 1);
+    offset = testX2Entry(offset, "abmachen", 5, 1, 0);
+    offset = testX2Entry(offset, "buch", 2, 0, 6);
+    offset = testX2Entry(offset, "regal", 2, 0, 4);
+    testWriteLE(testX2Bytes + TEST_X2_LEAF, offset, 2);
+    testWriteLE(testX2Bytes + TEST_X2_LEAF + 2, 7, 2);
+    ruleP = testX2Bytes + TEST_X2_RULES;
+    ruleP[0] = 2;
+    for (index = 't' + 1; index <= 256; ++index) {
+        ruleP[2 + 2 * index] = 1;
+    }
+    for (index = 0; index <= 256; ++index) {
+        ruleP[516 + 2 * index] = 1;
+    }
+    ruleP += 1030;
+    memcpy(ruleP, "\0\2\2\1", 4);
+    memcpy(ruleP + 8, "ge", 2);
+    memcpy(ruleP + 14, "en", 2);
+    ruleP[18] = 't';
+    ruleP[24] = 2;
+    ruleP += 25;
+    ruleP[1] = 2;
+    memcpy(ruleP + 8, "zu", 2);
+    ruleP[24] = 2;
+    ruleP = testX2Bytes + TEST_X2_SET;
+    ruleP[0] = 2;
+    ruleP[2] = 14;
+    ruleP[6] = 14;
+    ruleP[10] = 18;
+    ruleP[16] = 1;
+}
+
+/* Serve the fixture through the production reader interface. Return zero
+ * on an out-of-range request, including a read extending past the end. */
+static int testReadX2(void *userP, unsigned long offset, word count,
+                      unsigned char *outputP)
+{
+    (void)userP;
+    if (offset > sizeof(testX2Bytes) || count > sizeof(testX2Bytes) - offset) {
+        return 0;
+    }
+    memcpy(outputP, testX2Bytes + offset, count);
+    return 1;
+}
+
+/* Give each check a fresh lookup budget while reusing the caller's lexical
+ * context and workspace. Pass the reader's three-way result to the test. */
+static int testCheckX2(OLContext *lexP, OLMorphWorkspace *workP,
+                       const char *wordP, word budget)
+{
+    unsigned char flag;
+    return olMorphCheck(lexP, workP, (const unsigned char *)wordP,
+                         (word)strlen(wordP), &budget, &flag);
+}
+
+/* Test positive and negative derivations, permitted component positions,
+ * lookup exhaustion and malformed records. Header damage is detected at
+ * open time. Invalid rule and leaf payloads are detected on lookup. */
+static void testX2Format(void)
+{
+    OLContext lex;
+    OLMorphWorkspace work;
+    testMakeX2();
+    memset(&work, 0, sizeof(work));
+    assert(olOpen(&lex, testReadX2, (void *)0, OL_DICTIONARY) == 1);
+    assert(testCheckX2(&lex, &work, "abgemacht", 48) == 1);
+    assert(testCheckX2(&lex, &work, "abzumachen", 48) == 1);
+    assert(testCheckX2(&lex, &work, "xxgemacht", 48) == 0);
+    assert(testCheckX2(&lex, &work, "abgemachen", 48) == 0);
+    assert(testCheckX2(&lex, &work, "Schul", 48) == 0);
+    assert(testCheckX2(&lex, &work, "Fachbuch", 48) == 1);
+    assert(testCheckX2(&lex, &work, "Schulbuchregal", 48) == 1);
+    assert(testCheckX2(&lex, &work, "Schulregalbuch", 48) == 0);
+    assert(testCheckX2(&lex, &work, "Schulbuchbuchregal", 48) == 0);
+    assert(testCheckX2(&lex, &work, "Fachesbuch", 48) == 0);
+    assert(testCheckX2(&lex, &work, "Fachbuch", 1) == 0);
+    assert(testCheckX2(&lex, &work, "Fach-Buch", 48) == 1);
+    assert(testCheckX2(&lex, &work, "Buch-Fach", 48) == 0);
+    assert(testCheckX2(&lex, &work, "Fach--Buch", 48) == 0);
+    assert(testCheckX2(&lex, &work, "Fach-Buch-", 48) == 0);
+
+    testX2Bytes[52] = testX2Bytes[53] = 0;
+    assert(olOpen(&lex, testReadX2, (void *)0, OL_DICTIONARY) == 1);
+    memset(&work, 0, sizeof(work));
+    assert(testCheckX2(&lex, &work, "Fachbuch", 48) == 0);
+    assert(testCheckX2(&lex, &work, "Fach-Buch", 48) == 0);
+    testX2Bytes[52] = 3;
+    testX2Bytes[53] = '-';
+
+    testX2Bytes[7] = 2;
+    assert(olOpen(&lex, testReadX2, (void *)0, OL_DICTIONARY) == -1);
+    testX2Bytes[7] = 1;
+    testX2Bytes[52] = 4;
+    assert(olOpen(&lex, testReadX2, (void *)0, OL_DICTIONARY) == -1);
+    testX2Bytes[52] = 3;
+    testX2Bytes[53] = '/';
+    assert(olOpen(&lex, testReadX2, (void *)0, OL_DICTIONARY) == -1);
+    testX2Bytes[53] = '-';
+    testX2Bytes[54] = 1;
+    assert(olOpen(&lex, testReadX2, (void *)0, OL_DICTIONARY) == -1);
+    testX2Bytes[54] = 0;
+    testX2Bytes[TEST_X2_RULES + 1030 + 24] = 33;
+    assert(olOpen(&lex, testReadX2, (void *)0, OL_DICTIONARY) == 1);
+    memset(&work, 0, sizeof(work));
+    assert(testCheckX2(&lex, &work, "abgemacht", 48) == -1);
+    testX2Bytes[TEST_X2_RULES + 1030 + 24] = 2;
+    testX2Bytes[TEST_X2_LEAF + 17] = 8;
+    assert(olOpen(&lex, testReadX2, (void *)0, OL_DICTIONARY) == 1);
+    memset(&work, 0, sizeof(work));
+    assert(testCheckX2(&lex, &work, "Buch", 48) == -1);
+    puts("OLX2 extended format and bounds checks passed");
+}
+
+/* Check the experimental German dictionary through the legacy Spell ABI.
+ * Corrections are accepted only if verification accepts their visible form. */
+static void testOLX2Dictionary(const char *pathP, int extended)
+{
+    MemHandle bufferH;
+    ICBuff *bufferP;
+    word count;
+    word index;
+    word match;
+    unsigned char alternates[8][65];
+
+    memset(testFilePresent, 0, sizeof(testFilePresent));
+    testDictionaryPathP = pathP;
+    bufferH = testNewBuffer();
+    assert(ICGEOSplInitICBuff(bufferH) == OPEN_OK);
+    assert(ICGEOSpl((const unsigned char *)"Katze", bufferH) == OPEN_FOUND);
+    assert(ICGEOSpl((const unsigned char *)"Katzen", bufferH) == OPEN_FOUND);
+    assert(ICGEOSpl((const unsigned char *)"Buch", bufferH) == OPEN_FOUND);
+    assert(ICGEOSpl((const unsigned char *)"B\x9f" "cher", bufferH) == OPEN_FOUND);
+    assert(ICGEOSpl((const unsigned char *)"Arbeitszeit", bufferH) == OPEN_FOUND);
+    assert(ICGEOSpl((const unsigned char *)"Katzeen", bufferH) == OPEN_NOT_FOUND);
+    assert(ICGEOSpl((const unsigned char *)"Buchkeit", bufferH) == OPEN_NOT_FOUND);
+    assert(ICGEOSpl((const unsigned char *)"xxgemacht", bufferH) == OPEN_NOT_FOUND);
+    if (extended) {
+        assert(ICGEOSpl((const unsigned char *)"Schriftgr\x9a\xa7" "e", bufferH) == OPEN_FOUND);
+        assert(ICGEOSpl((const unsigned char *)"Katzenhaus", bufferH) == OPEN_FOUND);
+        assert(ICGEOSpl((const unsigned char *)"Fachbuch", bufferH) == OPEN_FOUND);
+        assert(ICGEOSpl((const unsigned char *)"Schulbuchregal", bufferH) == OPEN_FOUND);
+        assert(ICGEOSpl((const unsigned char *)"abgemacht", bufferH) == OPEN_FOUND);
+        assert(ICGEOSpl((const unsigned char *)"abzumachen", bufferH) == OPEN_FOUND);
+        assert(ICGEOSpl((const unsigned char *)"Katzenshaus", bufferH) == OPEN_NOT_FOUND);
+    }
+    assert(ICGEOSpl((const unsigned char *)"Katzne", bufferH) == OPEN_NOT_FOUND);
+    testTask(bufferH, OPEN_CORRECT);
+    assert(ICGEOSpl((const unsigned char *)"", bufferH) == OPEN_NOT_FOUND);
+    bufferP = (ICBuff *)MemLock(bufferH);
+    count = bufferP->ICB_numAlts;
+    assert(count > 0 && count <= 8);
+    MemUnlock(bufferH);
+    for (index = 0; index < count; ++index) {
+        ICGEOGetAlternate(alternates[index], (const unsigned char *)"", bufferH, index);
+    }
+    testTask(bufferH, OPEN_VERIFY);
+    match = 0;
+    for (index = 0; index < count; ++index) {
+        assert(ICGEOSpl(alternates[index], bufferH) == OPEN_FOUND);
+        if (!strcmp((const char *)alternates[index], "Katzen")) {
+            ++match;
+        }
+    }
+    assert(match == 1);
+    assert(!testFilePresent[0]);
+    ICGEOSplExitICBuff(bufferH);
+    MemFree(bufferH);
+    testDictionaryPathP = (void *)0;
+    puts("OLX2 German adapter checks passed");
+}
+
 /* Always run fault fixtures; optionally add whole-path release regressions. */
 int main(int argc, char **argv)
 {
-    assert(argc <= 2);
+    assert(argc <= 2 || (argc == 3 && (!strcmp(argv[1], "--olx2") ||
+                                     !strcmp(argv[1], "--olx2-v02"))));
     testFixtures();
+    testX2Format();
     if (argc == 2) {
         testRealDictionaries(argv[1]);
+    } else if (argc == 3) {
+        testOLX2Dictionary(argv[2], !strcmp(argv[1], "--olx2-v02"));
     }
     return 0;
 }

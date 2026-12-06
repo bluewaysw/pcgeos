@@ -13,6 +13,13 @@
  * calling conventions, so keep their entry point declarations explicit.
  */
 
+/*
+ * The bridge selects a HYP or THS companion using the current spelling
+ * dictionary stem and hides raw versus packed page storage. IH folds a word
+ * and returns two 32-bit break masks. ET folds a headword and renders one
+ * sense list or one synonym list into caller storage. These services use
+ * independent memory handles and different status conventions.
+ */
 #include "geosbridge.h"
 
 #define OHT_WORD_LIMIT 64
@@ -82,6 +89,13 @@ typedef char OpenETStateSizeCheck[(sizeof(OpenETState) <= 8192) ? 1 : -1];
  * Missing words succeed with an empty map; guessing syllables is unsafe.
  * ATTENTION: breaks cover only the generated vocabulary. Extend the host
  * vocabulary/pattern inputs for more coverage without increasing runtime RAM.
+ */
+/*
+ * Task 0 opens and retains the language companion in the control block, task
+ * 1 looks up a folded key of 1 to 64 bytes, and task 2 closes the handle.
+ * Disk positions are one-based character boundaries in strictly increasing
+ * order. Validate them before setting the corresponding MSB-first bits in
+ * hypmap so a malformed entry leaves both halves clear.
  */
 int _pascal _export
 IHhyp(const unsigned char *wordP, OpenIHBuffer *bufferP)
@@ -181,6 +195,12 @@ IHhyp(const unsigned char *wordP, OpenIHBuffer *bufferP)
  * encoding is neither required nor appropriate. The only caller owns a
  * 66-byte destination and passes the source length including its terminator.
  */
+/*
+ * Treat length as the destination extent including its final NUL. Copy the
+ * preceding bytes verbatim for lengths 1 through 66. Either conversion
+ * direction uses the same representation; an invalid extent yields an empty
+ * destination and status 8.
+ */
 int _pascal _export
 SLcnv(const unsigned char *sourceP, word length, unsigned char *destinationP,
       word direction)
@@ -206,6 +226,13 @@ SLcnv(const unsigned char *sourceP, word length, unsigned char *destinationP,
  * bounded pass. The old parsers use punctuation delimiters without lengths;
  * this boundary therefore rejects delimiter-bearing synonyms and controls.
  * All sums remain below 8192, including on a compiler with 16-bit unsigned.
+ */
+/*
+ * The packed value starts with a sense count. Each sense has a
+ * part-of-speech byte, a length-prefixed label, then a count of
+ * length-prefixed synonyms. Return one only if the input is consumed exactly
+ * and the complete meanings list and each individual synonym list can fit
+ * their 1600-byte legacy outputs.
  */
 int _pascal
 OpenETValidate(const unsigned char *valueP, unsigned short valueLength)
@@ -306,6 +333,11 @@ OpenThesaurusFilename(char *filenameP)
  * the old mandatory 20 KB resident dictionary. Return 1, -1 for allocation
  * failure, or -2 for an unavailable/invalid database, as the ET ABI requires.
  */
+/*
+ * The OpenETState block holds the reader and a 4096-byte value buffer reused
+ * across words. Publish its handle only after the THS opens. An existing
+ * live handle returns -2; callers close it before starting another session.
+ */
 int _cdecl _export
 et_load(word preloadKilobytes, OpenETControl *controlP)
 {
@@ -360,6 +392,14 @@ et_close(OpenETControl *controlP)
  * Return a count, zero for an absent word/sense, or a negative ET error.
  * ATTENTION: the retained UI limits each synonym to 26 GEOS characters.
  * A future longer-word UI must change both this bound and its chunk parser.
+ */
+/*
+ * The initial output is a period followed by NUL, including for absent words
+ * and out-of-range senses. Return -2 for an unopened session or -3 for
+ * failed reads or malformed values. Option zero fills one part-of-speech
+ * slot per sense; a valid nonzero option returns only that sense's synonyms.
+ * Callers supply the legacy output capacity since the entry point takes no
+ * byte count.
  */
 int _cdecl _export
 et(const unsigned char *wordP, word option, unsigned char *outputP,

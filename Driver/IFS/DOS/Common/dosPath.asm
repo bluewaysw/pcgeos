@@ -2190,10 +2190,23 @@ pathBuf		local	DOS_STD_PATH_LENGTH dup(char)
 	; 
 		jcxz	tooLong
 		segmov	es, dgroup, si
-if _LFN
-		mov	di, offset dos7FindData.W32FD_fileName
-else
 		mov	di, offset dosNativeFFD.FFD_name
+if _LFN
+	;
+	; DOS keeps the current directory as a path of short names, so what
+	; counts is the short form of the new name, not its long name
+	; (W32FD_fileName): FFD_name when the name has an 8.3 form (as is,
+	; or generated), else the alias DOS will give it, which takes at
+	; most DOS_DOT_FILE_NAME_LENGTH characters. Checking the long name
+	; refused long names in directories whose short path was far from
+	; the limit.
+	;
+		tst	{char}es:[di]
+		jnz	checkName
+		cmp	cx, DOS_DOT_FILE_NAME_LENGTH	; room for an alias + null?
+		ja	done		; (carry clear)
+		jmp	tooLong
+checkName:
 endif
 		repne	scasb
 		je	done		; (carry cleared by == comparison)
