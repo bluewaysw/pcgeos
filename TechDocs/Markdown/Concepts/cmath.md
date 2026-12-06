@@ -79,7 +79,7 @@ take and return no arguments of their own.
 Two functions you will need to use if you take this approach are 
 **FloatPushNumber()** and **FloatPopNumber()**. **FloatPushNumber()** 
 takes the address of a variable (of type **FloatNum**) to push onto the FP 
-stack; **FloatPopNumber()** takes the address of a buffer to place an FP 
+stack; **FloatPopNumber()** takes the address of a **FloatNum** variable to receive an FP 
 number popped off the FP stack. Other routines (for example, **FloatAdd()**) 
 can then be called to operate on the FP stack. (See Code Display D-2 for an 
 example using this approach.)
@@ -149,7 +149,7 @@ Code Display D-2 Adding Two FP Numbers
 }
 
 @method MyProcessClass, MSG_SUM_FLOATS_MANUALLY {
-    long double         number1, number2, number3;
+    FloatNum            number1, number2, number3;
 
     number1 = 1.0;
     number2 = 2.0;
@@ -240,7 +240,7 @@ Code Display D-3 Creating a Random Number
  */
 
 @method MyProcessClass, MSG_GET_RANDOM_FLOAT {
-    long double         randomX;
+    FloatNum            randomX;
     /* Prime the random number generator. */
     FloatRandomize(RGIF_USE_SEED, passedSeed);
     randomX = 100;
