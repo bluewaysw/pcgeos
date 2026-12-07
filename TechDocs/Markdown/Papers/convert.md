@@ -9,9 +9,13 @@ and run.
 
 - The file extensions `.goc` and `.goh` must be in lowercase.
 - The names of the following files must be entirely in lowercase:
-  - `.gp` files, e.g., `iconed.gp`.
-  - `.rev` files, e.g., `iconed.rev`.
+  - `.gp` files, e.g., `iconed.gp`
+  - `.rev` files, e.g., `iconed.rev`
   - the `local.mk` file
+- For Windows users: Git is case-sensitive, even on Windows!
+  - Never rename a file managed by Git using Windows Explorer if you are changing the case.
+    Always use `git mv` instead.
+  - As an alternative, you can use a Git-integrated Explorer add-on, such as TortoiseGit, to rename files.
 
 - Notes:
   - The case of code file names does not matter. Lowercase
@@ -24,7 +28,7 @@ and run.
         Instf/Art
         Instf/UI
 
-## 2 The GP File
+## 2 The .gp File
 
 - Resource names must be capitalized exactly as they appear in the UI file.
 - The capitalization of exported classes
@@ -49,11 +53,36 @@ and run.
   - Special compiler flags are normally not required. The default values
     are generally sufficient.
 
-## 4 GOC Files
+## 4 Project .goh File
+
+- Make sure that all structure instance variables are initialized. For example:
+
+      @instance PaletteEntry  MCI_color = { 0, 0, 0 };
+      @instance GeodeToken    MCI_token = { "    ", 0 };
+      @instance Rectangle     MCI_bitmapBounds = { 0, 0, 0, 0 };
+
+- For libraries that use global variables, the exported routines must be declared as `extern`
+  and `_extern _pascal` in both the header file (.goh) and the code file (.goc).
+
+      extern char* _export _pascal FileToolFindLastDotChar(char *text);
+
+## 5 The .rev File
+
+- It is strongly recommended that you maintain a .rev file. This file specifies both the release
+  number and the protocol number of the Geode. A description of this can be found in the
+  Concepts Book, Chapter 6.1.8.
+- A .rev file is mandatory for a library to avoid compatibility issues.
+- Increase the ReleaseNumber when you fix a bug or add a new feature. Use the **grev** tool for this purpose.
+- For Geodes located in the official PC/GEOS repository, the last of the four values in the
+  ReleaseNumber (RN_engineering) is automatically replaced by the build number when the target
+  is build for official release.
+  The corresponding value in the .rev file is not used.
+
+## 6 GOC Code Files
 
 - Formatting
 
-  The following is recommended:
+  The following is strongly recommended:
   - Indent text blocks by 4 spaces.
   - Use a tab width of 8.
 
@@ -64,10 +93,10 @@ and run.
   do this in all text fields (`chunk char`, `GTXI_text`, etc.).
 
   If a hexadecimal representation is followed by a character that is itself a
-  hexadecimal digit, that character must also be written as a hexadecimal code
-  . This applies, for example, to:
+  hexadecimal digit, that character must also be written as a hexadecimal code.
+  This applies, for example, to:
 
-  - `Schließen`, because the code for ‘ß’ is followed by an `e`,
+  - `Schließen`, because the code for `ß` is followed by an `e`,
   - `Zurück`, because the code for `ü` is followed by a `c`.
 
 - Included header files
@@ -84,7 +113,7 @@ and run.
 
     - `float`: 4 bytes (IEEE32).
     - `double`: 8 bytes (IEEE64), approximately 12 decimal places,
-    - `long double`: now also 8 bytes, therefore not recommended.
+    - `long double`: Also 8 bytes, because of the Watcom C compiler, therefore not recommended.
 
   - The definition of `FloatNum` was changed.
 
@@ -117,17 +146,35 @@ and run.
 
         #define PUSHDS __asm push ds /* push ds */
 
-## 5 Compiling in LOCAL_ROOT
+- For libraries that use global variables, the exported routines must be declared as `extern`
+  and `_extern _pascal` in both the header file (.goh) and the code file (.goc).
 
-- For programs and libraries whose code is located in LOCAL_ROOT, `pmake` must be run directly in the project folder,
-  not under `pcgeos/Installed/...`.
+      extern char* _export _pascal FileToolFindLastDotChar(char *text)
+      {
+        <code here>
+      }
+
+
+## 7 Compiling in LOCAL_ROOT
+
+- For programs and libraries whose code is located in LOCAL_ROOT, `pmake` must be run directly in
+  the project folder, not under `pcgeos/Installed/...`.
+
+  This automatically increases the value of RN_engineering in the .rev file.
 
 - The LDF files for libraries compiled in LOCAL_ROOT should be placed in the directory
   `LOCAL_ROOT/Include`, not in `ROOT_DIR/Installed/Include`.
 
   `pmake full` handles this automatically.
 
-## 6. Translation File When Transferring to English
+## 8 Assembler Modules
+
+Assembly sub-modules need a manager-file that is named <downcased_name_of_module_or_dir>Manager.asm. 
+This file is the module entry and includes all the other files. For example, the MSet example library
+has a sub-folder `pcgeos\Library\SDK_C\MSet\AsmCalc`. Then the file "asmcalcManager.asm" 
+is needed in the AsmCalc folder.
+ 
+## 9 Translation File When Transferring to English
 
 Geodes should be present in the PC/GEOS repository in the English version. If the program to be migrated
 is written in another language, such as German, all text in the code should be translated. If a translation file (in this example, from German to English) already exists, it can be used. The procedure
@@ -172,7 +219,7 @@ Once you're done, you'll have code that's entirely in English and a translation 
 can be used to translate the code back into the original language.
 
 
-## 7 Curious Error Messages and Their Real Causes
+## 10 Curious Error Messages and Their Real Causes
 
 ----
 

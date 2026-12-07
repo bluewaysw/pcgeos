@@ -56,16 +56,16 @@ The following are some points to consider for optimizing your Geos application.
   - Put the opening and closing braces of a function definition on separate lines.
   - Inside functions, keep the opening brace of a block on the same line as the statement that introduces it.
 
-Example
+  Example
 
-    void DemoFunc(int value)
-    {
-        if ( value >= 0 ) {
-            MessageBox("positive or zero"); /* zero is not positive */
-        } else {
-            MessageBox("negative");
-        }
-    }
+      void DemoFunc(int value)
+      {                                 /* separate line for opening brace */ 
+          if ( value >= 0 ) {           /* same line as the if-statement for opening brace */ 
+              MessageBox("positive or zero"); /* zero is not positive */
+          } else {
+              MessageBox("negative");
+          }
+      }
 
 - Use CamelCase for function names.
 - Use descriptive names for variables and functions wherever possible.

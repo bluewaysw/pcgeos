@@ -104,8 +104,8 @@ or display templates, can be stored in separate `.goc` files. These resources
 are typically duplicated at runtime, using the kernel routine
 `ObjDuplicateResource()`, and then dynamically added to the application's object
 tree, using `MSG_GEN_ADD_CHILD()`.
-Don’t forget to create a separate .goh for every separate .goc file,
-for example by using the **mkext** tool.
+Don't forget to create a separate .goh file for each .goc file,
+for example, using the **mkext** tool, and to include these files.
 
 Below, we'll explain how you can still split `appui.goc` into
 multiple files if it has become too large or too cluttered.
@@ -174,7 +174,7 @@ multiple files if it has become too large or too cluttered.
 
 ### **Static Objects and Chunks `@extern` Declaration - `appui.goh`**
 
-The `@extern` declarations for objects and chunks, declared in the `appui.goc` file are stored here:
+The `@extern` declarations for objects and chunks, declared in the `appui.goc` file are stored in this file:
 
     @extern object ObjectName;
     @extern chunk ChunkName;

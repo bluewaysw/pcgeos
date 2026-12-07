@@ -6,18 +6,18 @@ This file describes strategies for writing code that is as stable as possible. I
 
 Some of the following explanations refer to ESP code, but also apply similarly to GOC code.
 
-## Use Compiler Warnings
+## Use and Respect Compiler Warnings
 
 Enable all compiler warnings, and pay attention to them
 
 - Do not install code that triggers warnings.
 - Compiler warnings exist to warn you of possible problems. You should pay attention
   to compiler warnings. If you get a warning, you should change your code so that the
-  warning is not triggered. In particular, never ignore warnings related to pointers.
+  warning is not triggered. In particular, **never** ignore warnings related to pointers.
 - If you have warnings about unreferenced variables, comment out the variables, or,
   in ESP code, use the `ForceRef` macro to force a reference to the variable in question.
 
-## Use EC Code to do Parameter Checking
+## Use EC Code and **swat** to do Error Checking
 
 The kernel is rife with EC code. Take advantage of it. None of the EC..() routines or
 EC macros are included in the non-EC version, so they don't take up any memory or time there.
@@ -34,6 +34,34 @@ EC macros are included in the non-EC version, so they don't take up any memory o
   use, you should seriously consider scheduling time to write EC code to validate
   what is passed to these internal APIs.
 - Use assertions to validate function arguments.
+
+- When using *swat*, turn on the the EC flags to catch hidden bugs. Here is a partial
+  list of flags to set.
+  Please note that these flags are only applicable to an EC target.
+
+|General Memory | |
+|:---:|:---|
+|+unlockMove |Force unlocked blocks to move whenever possible. This causes memory leaks to be more onsistently reproducible. It makes the target run very slowly, but it's an extremely effective way to detect memory leaks. |
+|+free |Checks free blocks on the heap, which normally should contain `0xCC`. If they do not, a fatal error is generated, and information about the previous blocks on the heap is dumped. The previous block is useful because often you will simply be writing past the end of a block. Often you can figure out what this previous block is and then track the bug by looking at the code. |
+
+| **LMem** |This applies to chunks, huge arrays, DB, and so on. |
+|:---:|:---|
+|+lmem |Checks the LMem internal structures. If you find that an `LMBH_handle`, or another header field, is messed up, this is frequently useful for finding out when it is happening. |
+|+lmemMove |Forces LMem blocks to move whenever possible. |
+|+high |Simply increases the level of LMem checking. |
+
+|**VM Files** |  |
+|:---:|:---|
+|+vm | Checks VM file consistency. |
+|+vmemDiscard |Forces clean VM blocks to be discarded when unlocked. |
+|+analVM |Performs extensive VM memory checking. |
+
+|**Miscellaneous** |   |
+|:---:|:---|
+|+graphics |Checks GStrings and similar graphics-related data. |
+|+segment |Performs extensive segment checking. |
+| +text |Performs extra error checking on Text objects. |
+
 
 ## Simplify and Solidify Your Code
 

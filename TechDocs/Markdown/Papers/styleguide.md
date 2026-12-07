@@ -57,7 +57,7 @@ Use the following guidelines when creating text monikers. "Text moniker," as it 
 to any text in menus, buttons, dialog boxes, and other areas of the screen that label elements
 of the user interface.
 
-### **2.1 Capitalize Every Word Except Certain Short Words**
+### *2.1 Capitalize Every Word Except Certain Short Words*
 
 Capitalize every word except:
 
@@ -72,7 +72,7 @@ Capitalize every word except:
 - Rate of Insertion Point Blinking
 - Speaker Volume
 
-### **2.2 Capitalize Longer Prepositions**
+### *2.2 Capitalize Longer Prepositions*
 
 Capitalize prepositions of four or more letters.
 
@@ -81,7 +81,7 @@ Capitalize prepositions of four or more letters.
 - Remove Files With Folders
 - Number From First Page
 
-### **2.3 Capitalize the First and Last Words**
+### *2.3 Capitalize the First and Last Words*
 
 Capitalize the first and last words, regardless of their parts of speech.
 
@@ -90,7 +90,7 @@ Capitalize the first and last words, regardless of their parts of speech.
 - About OS/90 Write
 - Position Text At
 
-### **2.4 Capitalize Hyphenated Compound Modifiers**
+### *2.4 Capitalize Hyphenated Compound Modifiers*
 
 Capitalize the second word in hyphenated compound modifiers, except when the second 
 word has two or fewer letters.
@@ -115,11 +115,11 @@ Written by *Matt*.
 Any messages that the user sees should be clear, concise, immediately
 understandable, and consistent with all other messages in the system.
 
-### **3.1 Write Directly and Matter-of-Factly**
+### *3.1 Write Directly and Matter-of-Factly*
 
 Address the user as a peer.
 
-### **3.2 Write Mostly in the Active Voice**
+### *3.2 Write Mostly in the Active Voice*
 
 Most sentences convey action, and the active voice is the best way to do so.
 
@@ -175,7 +175,7 @@ Most sentences convey action, and the active voice is the best way to do so.
 >> and the sentence is not an identity statement - that is, of the form "x is y" - then the
 >> sentence is probably in the passive voice.
 
-### **3.3 Ask a Question When You Want the User to Make a Choice**
+### *3.3 Ask a Question When You Want the User to Make a Choice*
 
 **Use:**
 
@@ -237,7 +237,7 @@ Most sentences convey action, and the active voice is the best way to do so.
   Ask straightforward and concise questions, provide simple sets of responses, and give users a safe
   way out in case they dont know how to respond - for example, a nondestructive "No" or a "Cancel" option.
 
-### **3.4 Use the Imperative Mood for Actions**
+### *3.4 Use the Imperative Mood for Actions*
 
 Use the second-person imperative mood when you want the user to perform an action. The imperative
 mood takes the form of a command or direction.
@@ -248,7 +248,7 @@ mood takes the form of a command or direction.
 
 > You may now turn off your computer.
 
-### **3.5 Avoid the Verb "To Be"**
+### *3.5 Avoid the Verb "To Be"*
 
 Avoid the verb "to be" in all its forms. As the most common verb in the English language,
 it is also the weakest. Use active, empowering verbs instead.
@@ -261,21 +261,21 @@ it is also the weakest. Use active, empowering verbs instead.
 
 > There was an error while reading the disk.
 
-### **3.6 Avoid Chummy or Pretentious Language**
+### *3.6 Avoid Chummy or Pretentious Language*
 
 Be neither chummy nor pretentious. Avoid sophomoric interjections like "Voila!" and
 technical jargon with which the user may not be familiar.
 
-### **3.7 Use Short Sentences and Words**
+### *3.7 Use Short Sentences and Words*
 
 Use short sentences and short words. They aid quick comprehension.
 
-### **3.8 Keep the Subject and Verb Together**
+### *3.8 Keep the Subject and Verb Together*
 
 Place the subject of the sentence near the verb and put them both near the beginning
 of the sentence. Avoid long subjects.
 
-### **3.9 Avoid Anticipatory Phrases**
+### *3.9 Avoid Anticipatory Phrases*
 
 Avoid anticipatory phrases that delay the start of a sentence. In particular, avoid the following:
 
@@ -284,7 +284,7 @@ Avoid anticipatory phrases that delay the start of a sentence. In particular, av
 - It is necessary...
 - It is important...
 
-### **3.10 Use Sentence-Style Capitalization**
+### *3.10 Use Sentence-Style Capitalization*
 
 **Use:**
 
@@ -294,28 +294,28 @@ Avoid anticipatory phrases that delay the start of a sentence. In particular, av
 
 > An Error Occurred While Reading the Disk.
 
-### **3.11 Use Periods After Complete Sentences**
+### *3.11 Use Periods After Complete Sentences*
 
 Use a period at the end of statements that form complete sentences.
 
-### **3.12 Do Not Use Periods After Sentence Fragments**
+### *3.12 Do Not Use Periods After Sentence Fragments*
 
 Do not use periods at the end of sentence fragments.
 
-### **3.13 Do Not Mix Fragments and Full Sentences**
+### *3.13 Do Not Mix Fragments and Full Sentences*
 
 Do not mix sentence fragments and full sentences in the same message.
 The exception to this rule is when a sentence fragment acts as a title.
 
-### **3.14 Use One Space After Punctuation**
+### *3.14 Use One Space After Punctuation*
 
 Place only one space after standard punctuation marks.
 
-### **3.15 Avoid Using Technical Terms as Verbs**
+### *3.15 Avoid Using Technical Terms as Verbs*
 
 Avoid using technical adjectives and nouns as verbs - for example, "interface."
 
-### **3.16 Avoid Certain Abbreviations**
+### *3.16 Avoid Certain Abbreviations*
 
 - `etc.` - use **and so on** or **and so forth** instead.
 - `e.g.` - use **for example** instead.
@@ -325,19 +325,19 @@ Avoid using technical adjectives and nouns as verbs - for example, "interface."
 
 Written by *Andrew*.
 
-### **4.1 Use Standard Dialog Boxes**
+### *4.1 Use Standard Dialog Boxes*
 
 Whenever possible, use one of the `StandardDialogBoxType` options and `UserStandardDialog()`.
 These are standardized boxes and messages for many common file-operation errors.
 
-### **4.2 Avoid Custom Dialog Boxes**
+### *4.2 Avoid Custom Dialog Boxes*
 
 Whenever you cant use one of the `StandardDialogBoxType` options, use `UserStandardDialog()` anyway,
 but pass your own error-message strings.
 
 Do **not** create a custom dialog box in your `.ui` resource. Use the standard one.
 
-### **4.3 Write Informative Error Messages**
+### *4.3 Write Informative Error Messages*
 
 When you create your own error-message string, be simple but also verbose. Give the user
 as much information as possible.

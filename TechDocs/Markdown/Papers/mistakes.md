@@ -4,7 +4,7 @@ This document describes strategies for avoiding common problems that can occur, 
 programmers who are new to GEOS programming. It was written in the
 1990s and adopted for the freeGEOS project in 2026.
 
-## 1. Use EC Coding to Catch Bugs
+## 1 Use EC Coding and Swat to Catch Bugs
 
 Since GEOS is multithreaded and unlocked memory blocks can be moved out from
 under a pointer, debugging memory scribbling is quite difficult. Become familiar
@@ -15,74 +15,11 @@ impact the performance of the shipping version of your application.
 
 Related to this is stress-testing your application with **Swat**. By simply turning
 on many of the EC flags, you can find many bugs that would otherwise take days
-to find and duplicate.
+to find and duplicate. Note that you need the EC target and the EC geode to use the EC flags in swat.
 
-Here is a partial list of flags to set. Please note that these flags are only
-applicable to an EC target.
+Type `help ec` at swat prompt for a list of available ec flags.
 
-- **General Memory**
-
-  - **`+unlockMove`**
-
-    Force unlocked blocks to move whenever possible. This causes memory leaks to
-    be more consistently reproducible. It makes the target run very slowly,
-    but it's an extremely effective way to detect memory leaks.
-
-  - **`+free`**
-
-    Checks free blocks on the heap, which normally should contain `0xCC`. If they
-    do not, a fatal error is generated, and information about the previous blocks
-    on the heap is dumped.
-
-    The previous block is useful because often you will simply be writing past the
-    end of a block. Often you can figure out what this previous block is and then
-    track the bug by looking at the code.
-
-- **LMem** This applies to chunks, huge arrays, DB, and so on.
-
-  - **`+lmem`**
-
-    Checks the LMem internal structures. If you find that an `LMBH_handle`, or
-    another header field, is messed up, this is frequently useful for finding out
-    when it is happening.
-
-  - **`+lmemMove`**
-
-    Forces LMem blocks to move whenever possible.
-
-  - **`+high`**
-
-    Simply increases the level of LMem checking.
-
-- **VM Files**
-
-  - **`+vm`**
-
-    Checks VM file consistency.
-
-  - **`+vmemDiscard`**
-
-    Forces clean VM blocks to be discarded when unlocked.
-
-  - **`+analVM`**
-
-    Performs extensive VM memory checking.
-
-- **Miscellaneous**
-
-  - **`+graphics`**
-
-    Checks GStrings and similar graphics-related data.
-
-  - **`+segment`**
-
-    Performs extensive segment checking.
-
-  - **`+text`**
-
-    Performs extra error checking on Text objects.
-
-## 2. Variables
+## 2 Variables
 
 - Global variables, static variables, and static strings take up space in
   `dgroup`. `dgroup` is a fixed block, so the bigger it gets, the more grief it
@@ -101,7 +38,7 @@ applicable to an EC target.
 
     backtrace -rsp
 
-## 3. Memory
+## 3 Memory
 
 - Make sure to check for failed memory allocations or locks. This can be determined
   by checking for NullHandle or a null pointer.
@@ -128,7 +65,7 @@ applicable to an EC target.
     - Calling a routine that itself performs message calls. Automatic dereferencing of `pself` does not work here.
   - Never pass a pointer to an instance variable to a method. The method could move the object block before it accesses the (now invalid) pointer.
 
-## 4. Pointers
+## 4 Pointers
 
 Understand the difference between pointer variables and pointer parameters.
 
@@ -150,7 +87,7 @@ Understand the difference between pointer variables and pointer parameters.
   The following code contains a common error.
 
       int intVar;
-      int *IntVarPtr;          /* Pointer to an integer variable */
+      int *intVarPtr;          /* Pointer to an integer variable */
         intVarPtr = &intVar;   /* This is correct */
         boolVar = MyRoutine(&intVarPtr);  /* Incorrect. The address of the pointer is passed, not the address of the integer variable. */
         boolVar = MyRoutine(intVarPtr);  /* This is correct. We pass a pointer to an integer variable. */
@@ -184,7 +121,7 @@ Understand the difference between pointer variables and pointer parameters.
 
 - Resolve all compiler warnings related to pointers. Use explicit type casting only if you are absolutely sure that you know what you are doing.
 
-## 5. Threads
+## 5 Threads
 
 - Do not allow your application's UI thread to make calls to its process thread. **Never!**
   This can result in a deadlock because the process thread must occasionally make calls to the
@@ -195,17 +132,17 @@ Understand the difference between pointer variables and pointer parameters.
 - Use a semaphore for synchronization if you want to access the same data structures from different threads.
   Otherwise, another thread might modify the data **while** you are reading or writing it.
 
-- Never use `UserDoDialog()` on the UI thread. `UserDoDialog()` blocks the current thread. If you
-  call `UserDoDialog()` on the UI thread, visual updates will not work while the dialog box is open.
+- Never use `UserDoDialog()` from the UI thread. `UserDoDialog()` blocks the current thread. If you
+  call `UserDoDialog()` from the UI thread, visual updates will not work while the dialog box is open.
 
-## 6. Files
+## 6 Files
 
 Always check whether a file was opened or created successfully. You can simply check whether the
 returned FileHandle is NullHandle.
 
 If the file could not be opened or created and you try to access it, the system will crash.
 
-## 7. Using pself, oself and self
+## 7 Using pself, oself and self
 
 Understand the relationships between **pself**, **oself**, and **self**.
 
@@ -229,7 +166,7 @@ When an object method is executed, the block containing the instance variables i
       pself = ObjDerefGen(oself);   /* for GenericClass objects */
       pself = ObjDerefVis(oself);   /* for VisClass objects */
 
-## 8. UI and Generic Object Trees
+## 8 UI and Generic Object Trees
 
 - GenProcessClass has no instance data. **None!** It is a hybrid class that has no space
   allocated for instance data. If you try to give it instance data, you are guaranteed
@@ -245,7 +182,7 @@ When an object method is executed, the block containing the instance variables i
 
       @start AppMonikerResource, data;
 
-## 9. Localization
+## 9 Localization
 
 - The resource containing chunks to be localized must be marked with the `lmem` flag.
   This can be done in the .gp file by adding `lmem` to the resource declaration.
@@ -255,7 +192,7 @@ When an object method is executed, the block containing the instance variables i
   an explicit length specification, such as `@chunk char MonikerText[16] = “GI_visMoniker”;`,
   cannot be localized.
 
-## 10. Graphics
+## 10 Graphics
 
 Understand the difference between a **GString** and a **GState**.
 
@@ -265,7 +202,7 @@ Understand the difference between a **GString** and a **GState**.
 - In simple terms: a GString contains **what** is drawn, and a GState is the location **where**
   it is drawn. So: **GrDrawGstring()** draws a *GString* into a *GState*.
 
-## 11. Miscellaneous
+## 11 Miscellaneous
 
 - For standard menus such as File or Edit, use:
 
@@ -282,3 +219,5 @@ The `MSG_GEN_PROCESS_CLOSE_APPLICATION` handler is often a suitable place to do 
           @instance GeodeToken MCI_token= { "    ", 0 };
           @instance Rectangle  MCI_rubberBand = { 0, 0, 0, 0 };
       @endc;
+
+- It is strongly recommended that you maintain a .rev file.
