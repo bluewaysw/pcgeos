@@ -269,10 +269,17 @@ int r;
                              &s->sub.trees.tb, s->hufts, z);
       if (t != Z_OK)
       {
-        ZFREE(z, s->sub.trees.blens);
+        /* Claude/jkunze: fix from zlib 1.1.4 (CVE-2002-0059).  Free the
+         * work buffer only on a data error and mark the block BAD.  On a
+         * memory error keep the buffer and the BTREE mode, so that
+         * inflate_blocks_reset frees it exactly once.  The old 1.1.3 code
+         * freed it here but left the mode, which caused a double free. */
         r = t;
         if (r == Z_DATA_ERROR)
+        {
+          ZFREE(z, s->sub.trees.blens);
           s->mode = INFU_BAD;
+        }
         LEAVE
       }
       s->sub.trees.index = 0;
@@ -333,11 +340,16 @@ int r;
         t = inflate_trees_dynamic(257 + (t & 0x1f), 1 + ((t >> 5) & 0x1f),
                                   s->sub.trees.blens, &bl, &bd, &tl, &td,
                                   s->hufts, z);
-        ZFREE(z, s->sub.trees.blens);
         if (t != Z_OK)
         {
+          /* Claude/jkunze: fix from zlib 1.1.4 (CVE-2002-0059).  See the
+           * BTREE case above: free the work buffer only on a data error,
+           * keep the buffer and the DTREE mode on a memory error. */
           if (t == (uInt)Z_DATA_ERROR)
+          {
+            ZFREE(z, s->sub.trees.blens);
             s->mode = INFU_BAD;
+          }
           r = t;
           LEAVE
         }
@@ -349,6 +361,11 @@ int r;
         }
         s->sub.decode.codes = c;
       }
+      /* Claude/jkunze: fix from zlib 1.1.4 (CVE-2002-0059).  Free the work
+       * buffer once here, after both trees are built.  On a memory error
+       * above the block mode is still DTREE, so inflate_blocks_reset frees
+       * it instead; this way it is freed exactly once on every path. */
+      ZFREE(z, s->sub.trees.blens);
       s->mode = CODES;
     case CODES:
       UPDATE

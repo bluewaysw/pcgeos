@@ -230,8 +230,13 @@ uIntf *v;               /* working area: values in order of bit length */
         z = 1 << j;             /* table entries for j-bit table */
 
         /* allocate new table */
+        /* Claude/jkunze: fix from zlib 1.1.4 (CVE-2002-0059). An invalid
+         * code set can overflow the fixed hufts space.  This is bad data,
+         * not a memory shortage, so return Z_DATA_ERROR.  With Z_MEM_ERROR
+         * the caller in INFBLOCK.c did not mark the block BAD and freed the
+         * work buffer twice on inflateEnd (double free). */
         if (*hn + z > MANY)     /* (note: doesn't matter for fixed) */
-          return Z_MEM_ERROR;   /* not enough memory */
+          return Z_DATA_ERROR;  /* overflow of MANY: invalid input */
         u[h] = q = hp + *hn;
         *hn += z;
 
