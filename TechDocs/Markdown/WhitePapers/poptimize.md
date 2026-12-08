@@ -94,4 +94,28 @@ The following are some points to consider for optimizing your Geos application.
 
 - Take a look at some of the code in the PC/GEOS repository to get a feeling for the
   style in which PC/GEOS programs are written.
+
+## Version Management
+
+- Use git. Git is used for the official PC/GEOS repository. You should also use git
+  for your LOCAL_ROOT repository.
+
+- It is strongly recommended that you maintain a .rev file.
+  - This file specifies both the release
+    number and the protocol number of the Geode. A description of this can be found in the
+    Concepts Book, Chapter 6.1.8.
+  - A .rev file is mandatory for a library to avoid compatibility issues.
+  - The Uni-Installer also uses the ReleaseNumber to determine whether a file should be
+    replaced by a newer version or not.
+  - Increase the ReleaseNumber when you fix a bug or add a new feature. Use the *grev* tool for this purpose.
+  - For Geodes located in the your private PC/GEOS repository (%LOCAL_ROOT%/pcgeos), `pmake` automatically
+    increases the low significat ReleaseNumber value (RN_engineering).
+  - For Geodes located in the official PC/GEOS repository (%ROOT_DIR%/pcgeos), `pmake` does not touch the
+    release number automatically. Furthermore the RN_engineering value is replaced by the build number
+    when the target is build for official release.
+    The corresponding value in the .rev file is not used.
+
+- Use the Install Creator Tool to distribute programs. The corresponding Universal Installer handles the
+  installation process intelligently. It will not replace any library or program with a older
+  version - unless you explicitly specify this.
   
