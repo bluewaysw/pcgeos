@@ -1,10 +1,10 @@
-# Common Mistakes of New GEOS Programmers
+# 3 Common Mistakes of New GEOS Programmers
 
 This document describes strategies for avoiding common problems that can occur, especially for
 programmers who are new to GEOS programming. It was written in the
 1990s and adopted for the freeGEOS project in 2026.
 
-## 1 Use EC Coding and Swat to Catch Bugs
+## 3.1 Use EC Coding and Swat to Catch Bugs
 
 Since GEOS is multithreaded and unlocked memory blocks can be moved out from
 under a pointer, debugging memory scribbling is quite difficult. Become familiar
@@ -19,7 +19,7 @@ to find and duplicate. Note that you need the EC target and the EC geode to use 
 
 Type `help ec` at swat prompt for a list of available ec flags.
 
-## 2 Variables
+## 3.2 Variables
 
 - Global variables, static variables, and static strings take up space in
   `dgroup`. `dgroup` is a fixed block, so the bigger it gets, the more grief it
@@ -38,7 +38,7 @@ Type `help ec` at swat prompt for a list of available ec flags.
 
     backtrace -rsp
 
-## 3 Memory
+## 3.3 Memory
 
 - Make sure to check for failed memory allocations or locks. This can be determined
   by checking for NullHandle or a null pointer.
@@ -65,7 +65,7 @@ Type `help ec` at swat prompt for a list of available ec flags.
     - Calling a routine that itself performs message calls. Automatic dereferencing of `pself` does not work here.
   - Never pass a pointer to an instance variable to a method. The method could move the object block before it accesses the (now invalid) pointer.
 
-## 4 Pointers
+## 3.4 Pointers
 
 Understand the difference between pointer variables and pointer parameters.
 
@@ -121,7 +121,7 @@ Understand the difference between pointer variables and pointer parameters.
 
 - Resolve all compiler warnings related to pointers. Use explicit type casting only if you are absolutely sure that you know what you are doing.
 
-## 5 Threads
+## 3.5 Threads
 
 - Do not allow your application's UI thread to make calls to its process thread. **Never!**
   This can result in a deadlock because the process thread must occasionally make calls to the
@@ -135,14 +135,14 @@ Understand the difference between pointer variables and pointer parameters.
 - Never use `UserDoDialog()` from the UI thread. `UserDoDialog()` blocks the current thread. If you
   call `UserDoDialog()` from the UI thread, visual updates will not work while the dialog box is open.
 
-## 6 Files
+## 3.6 Files
 
 Always check whether a file was opened or created successfully. You can simply check whether the
 returned FileHandle is NullHandle.
 
 If the file could not be opened or created and you try to access it, the system will crash.
 
-## 7 Using pself, oself and self
+## 3.7 Using pself, oself and self
 
 Understand the relationships between **pself**, **oself**, and **self**.
 
@@ -166,7 +166,7 @@ When an object method is executed, the block containing the instance variables i
       pself = ObjDerefGen(oself);   /* for GenericClass objects */
       pself = ObjDerefVis(oself);   /* for VisClass objects */
 
-## 8 UI and Generic Object Trees
+## 3.8 UI and Generic Object Trees
 
 - GenProcessClass has no instance data. **None!** It is a hybrid class that has no space
   allocated for instance data. If you try to give it instance data, you are guaranteed
@@ -182,7 +182,7 @@ When an object method is executed, the block containing the instance variables i
 
       @start AppMonikerResource, data;
 
-## 9 Localization
+## 3.9 Localization
 
 - The resource containing chunks to be localized must be marked with the `lmem` flag.
   This can be done in the .gp file by adding `lmem` to the resource declaration.
@@ -192,7 +192,7 @@ When an object method is executed, the block containing the instance variables i
   an explicit length specification, such as `@chunk char MonikerText[16] = “GI_visMoniker”;`,
   cannot be localized.
 
-## 10 Graphics
+## 3.10 Graphics
 
 Understand the difference between a **GString** and a **GState**.
 
@@ -202,7 +202,7 @@ Understand the difference between a **GString** and a **GState**.
 - In simple terms: a GString contains **what** is drawn, and a GState is the location **where**
   it is drawn. So: **GrDrawGstring()** draws a *GString* into a *GState*.
 
-## 11 Miscellaneous
+## 3.11 Miscellaneous
 
 - For standard menus such as File or Edit, use:
 
@@ -221,3 +221,5 @@ The `MSG_GEN_PROCESS_CLOSE_APPLICATION` handler is often a suitable place to do 
       @endc;
 
 - It is strongly recommended that you maintain a .rev file.
+
+[Migrating Programs to the Current SDK](pmigrate.md) <-- &nbsp;&nbsp; [Table of Contents](../papers.md) &nbsp;&nbsp; --> [Style Guide for PC/GEOS](pstyleguide.md)

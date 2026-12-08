@@ -1,9 +1,9 @@
-# Optimizing your Application
+# 6 Optimizing your Application
 
 This document contains some tips how to optimize your application. It was written in the
 1990s and adopted for the freeGEOS project in 2026.
 
-## For Speed and Heap Usage
+## 6.1 Speed and Heap Usage
 
 The following are some points to consider for optimizing your Geos application.
 
@@ -48,7 +48,7 @@ The following are some points to consider for optimizing your Geos application.
 
 - Prefer MemAlloc() over malloc(). Use malloc() only for small memory allocations that will be released after a short time.
 
-## Readability and Maintainability
+## 6.2 Readability and Maintainability
 
 - Formatting
   - Indent text blocks by 4 spaces.
@@ -95,7 +95,7 @@ The following are some points to consider for optimizing your Geos application.
 - Take a look at some of the code in the PC/GEOS repository to get a feeling for the
   style in which PC/GEOS programs are written.
 
-## Version Management
+## 6.3 Version Management
 
 - Use git. Git is used for the official PC/GEOS repository. You should also use git
   for your LOCAL_ROOT repository.
@@ -119,3 +119,4 @@ The following are some points to consider for optimizing your Geos application.
   installation process intelligently. It will not replace any library or program with a older
   version - unless you explicitly specify this.
   
+[Writing Solid Code in GEOS](psolidcode.md) <-- &nbsp;&nbsp; [Table of Contents](../papers.md) &nbsp;&nbsp; --> [Creating Applications with Multiple Source Files](pmultiplesource.md)

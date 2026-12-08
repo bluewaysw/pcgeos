@@ -1,11 +1,11 @@
-# Migrating Programs to the Current SDK
+# 2 Migrating Programs to the Current SDK
 
 The current PC/GEOS SDK requires the Watcom C compiler, whereas the older,
 DOS-based SDK required the Borland 4.5 compiler. This results in
 several changes that must be made to the code so that the program can be compiled
 and run.
 
-## 1 File and Directory Names
+## 2.1 File and Directory Names
 
 - The file extensions `.goc` and `.goh` must be in lowercase.
 - The names of the following files must be entirely in lowercase:
@@ -28,7 +28,7 @@ and run.
         Instf/Art
         Instf/UI
 
-## 2 The .gp File
+## 2.2 The .gp File
 
 - Resource names must be capitalized exactly as they appear in the UI file.
 - The capitalization of exported classes
@@ -39,7 +39,7 @@ and run.
     only if you want compatibility with earlier GEOS versions, e.g., with
     Breadbox 4.1.3, which cannot be achieved otherwise.
 
-## 3 The local.mk File
+## 2.3 The local.mk File
 
 - Copyright Notice in `LINKFLAGS`
   - The copyright notice must be enclosed in quotation marks; replace `\20` with normal
@@ -53,7 +53,7 @@ and run.
   - Special compiler flags are normally not required. The default values
     are generally sufficient.
 
-## 4 Project .goh File
+## 2.4 Project .goh File
 
 - Make sure that all structure instance variables are initialized. For example:
 
@@ -66,7 +66,7 @@ and run.
 
       extern char* _export _pascal FileToolFindLastDotChar(char *text);
 
-## 5 The .rev File
+## 2.5 The .rev File
 
 - It is strongly recommended that you maintain a .rev file. This file specifies both the release
   number and the protocol number of the Geode. A description of this can be found in the
@@ -78,7 +78,7 @@ and run.
   is build for official release.
   The corresponding value in the .rev file is not used.
 
-## 6 GOC Code Files
+## 2.6 GOC Code Files
 
 - Formatting
 
@@ -155,7 +155,7 @@ and run.
       }
 
 
-## 7 Compiling in LOCAL_ROOT
+## 2.7 Compiling in LOCAL_ROOT
 
 - For programs and libraries whose code is located in LOCAL_ROOT, `pmake` must be run directly in
   the project folder, not under `pcgeos/Installed/...`.
@@ -167,14 +167,14 @@ and run.
 
   `pmake full` handles this automatically.
 
-## 8 Assembler Modules
+## 2.8 Assembler Modules
 
 Assembly sub-modules need a manager-file that is named <downcased_name_of_module_or_dir>Manager.asm. 
 This file is the module entry and includes all the other files. For example, the MSet example library
 has a sub-folder `pcgeos\Library\SDK_C\MSet\AsmCalc`. Then the file "asmcalcManager.asm" 
 is needed in the AsmCalc folder.
  
-## 9 Translation File When Transferring to English
+## 2.9 Translation File When Transferring to English
 
 Geodes should be present in the PC/GEOS repository in the English version. If the program to be migrated
 is written in another language, such as German, all text in the code should be translated. If a translation file (in this example, from German to English) already exists, it can be used. The procedure
@@ -219,7 +219,7 @@ Once you're done, you'll have code that's entirely in English and a translation 
 can be used to translate the code back into the original language.
 
 
-## 10 Curious Error Messages and Their Real Causes
+## 2.10 Curious Error Messages and Their Real Causes
 
 ----
 
@@ -290,3 +290,5 @@ could itself be a hexadecimal character - for example, an `e` - then that charac
       Document/database.goc(326): Error! E1149: Expecting constant but found ppnumber
 
 **Cause:** A closing parenthesis `)` is missing in an EC macro.
+
+[About](pabout.md) <-- &nbsp;&nbsp; [Table of Contents](../papers.md) &nbsp;&nbsp; --> [Common Mistakes of New GEOS Programmers](pmistakes.md)

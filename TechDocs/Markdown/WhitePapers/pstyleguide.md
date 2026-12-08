@@ -1,4 +1,4 @@
-# Style Guide for PC/GEOS
+# 4 Style Guide for PC/GEOS
 
 This document describes guidelines for ensuring a consistent and
 easy-to-understand user interface in PC/GEOS.
@@ -9,7 +9,7 @@ The original of this file is stored in `/Library/User/Doc` as `StyleGuide.doc`.
 In this folder, you can find many more files explaining the concepts behind the GEOS user
 interface and the associated objects.
 
-## 1 Thoughts on Style Guide for PC/GEOS
+## 4.1 Thoughts on Style Guide for PC/GEOS
 
 Written by *Doug*.
 
@@ -49,7 +49,7 @@ the proper appearance for a print dialog, and so on.
 
 Ill start collecting pertinent information as I run into it and place it in `/Library/User/Doc/StyleGuide.doc`.
 
-## 2 Moniker Guidelines
+## 4.2 Moniker Guidelines
 
 Written by *Matt*.
 
@@ -57,306 +57,304 @@ Use the following guidelines when creating text monikers. "Text moniker," as it 
 to any text in menus, buttons, dialog boxes, and other areas of the screen that label elements
 of the user interface.
 
-### *2.1 Capitalize Every Word Except Certain Short Words*
+- **Capitalize Every Word Except Certain Short Words**
 
-Capitalize every word except:
+  Capitalize every word except:
 
-- Coordinating conjunctions, such as "and," "but," and "or"
-- Articles, such as "the," "a," and "an"
-- Prepositions of three or fewer letters, such as "on," "in," and "of"
+  - Coordinating conjunctions, such as "and," "but," and "or"
+  - Articles, such as "the," "a," and "an"
+  - Prepositions of three or fewer letters, such as "on," "in," and "of"
 
-**Examples:**
+  *Examples:*
 
-- Baud Rate
-- Characters per Second
-- Rate of Insertion Point Blinking
-- Speaker Volume
+  - Baud Rate
+  - Characters per Second
+  - Rate of Insertion Point Blinking
+  - Speaker Volume
 
-### *2.2 Capitalize Longer Prepositions*
+- **Capitalize prepositions of four or more letters**
 
-Capitalize prepositions of four or more letters.
+  *Examples:*
 
-**Examples:**
+  - Remove Files With Folders
+  - Number From First Page
 
-- Remove Files With Folders
-- Number From First Page
+- **Capitalize the first and last words, regardless of their parts of speech.**
 
-### *2.3 Capitalize the First and Last Words*
+  *Examples:*
 
-Capitalize the first and last words, regardless of their parts of speech.
+  - About OS/90 Write
+  - Position Text At
 
-**Examples:**
+- **Capitalize Hyphenated Compound Modifiers**
 
-- About OS/90 Write
-- Position Text At
+  Capitalize the second word in hyphenated compound modifiers, except when the second 
+  word has two or fewer letters.
 
-### *2.4 Capitalize Hyphenated Compound Modifiers*
+  *Examples:*
 
-Capitalize the second word in hyphenated compound modifiers, except when the second 
-word has two or fewer letters.
+  - Use Large-Capacity Disk Device
+  - Copy From Built-in Disk Drive
 
-**Examples:**
+  > **Note:** A compound modifier is a modifier, such as an adjective, that consists
+  > of more than one word. For example, the adjectival modifier "large-capacity" in
+  > the phrase "large-capacity disk drive" is considered a compound modifier because
+  > it consists of more than one word and modifies the noun "disk drive."
+  >
+  > The modifier "large" in the noun phrase "large disk drive" is a singular
+  > modifier because it consists of only one word.
 
-- Use Large-Capacity Disk Device
-- Copy From Built-in Disk Drive
+- **Do Not Place Spaces Before or After Text Monikers to Make the UI Look "Better"**
+  
+  This applies especially to buttons. Leave that job to the UI.
 
-> **Note:** A compound modifier is a modifier, such as an adjective, that consists
-> of more than one word. For example, the adjectival modifier "large-capacity" in
-> the phrase "large-capacity disk drive" is considered a compound modifier because
-> it consists of more than one word and modifies the noun "disk drive."
->
-> The modifier "large" in the noun phrase "large disk drive" is a singular
-> modifier because it consists of only one word.
-
-## 3 Message Guidelines
+## 4.3 Message Guidelines
 
 Written by *Matt*.
 
 Any messages that the user sees should be clear, concise, immediately
 understandable, and consistent with all other messages in the system.
 
-### *3.1 Write Directly and Matter-of-Factly*
+- **Write Directly and Matter-of-Factly.**
+  
+  Address the user as a peer.
 
-Address the user as a peer.
+- **Write Mostly in the Active Voice**
 
-### *3.2 Write Mostly in the Active Voice*
+  Most sentences convey action, and the active voice is the best way to do so.
 
-Most sentences convey action, and the active voice is the best way to do so.
+  *Use*
 
-**Use:**
+  > Please insert the system disk into drive A.
 
-> Please insert the system disk into drive A.
+  *Not*
 
-**Not:**
+  > The system disk should be inserted into drive A. *(Passive voice)*
 
-> The system disk should be inserted into drive A. *(Passive voice)*
+  ***Technical Note***
+  >
+  >You can think of the active voice as a way to write sentences so that they use active,
+  >empowering verbs to do their work rather than some weak form of the verb "to be."
+  >
+  >Technically, whether the grammatical subject of the sentence is the performer of the
+  >action or the recipient of an action determines whether the sentence is active or passive.
+  >
+  >In an active-voice sentence, the grammatical subject of the sentence performs an action. For example:
+  >
+  >> Ted threw the ball.
+  >
+  >Ted, the grammatical subject of the sentence, is the performer of the action - namely,
+  >throwing the ball.
+  >
+  >In contrast, in a passive-voice sentence, the grammatical subject of the sentence doesnt
+  >perform an action but is instead the recipient of one. For example:
+  >
+  >> The ball was thrown by Ted.
+  >
+  >The ball, the grammatical subject of the sentence, is the recipient of an action - namely,
+  >being thrown.
+  >
+  >In both example sentences, the actual performer of the action is the same: Ted throws the
+  >ball. However, only in the active-voice sentence is Ted the grammatical subject of the sentence.
+  >
+  >Sometimes a sentence has an implied subject, as in these examples:
+  >
+  >> Please insert the system disk.
+  >
+  >> The system disk should be inserted.
+  >
+  >Both sentences have an implied "you" as the subject:
+  >
+  >> [Will you] please insert the system disk.
+  >
+  >> The system disk should be inserted [by you].
+  >
+  >The same rules still apply.
+  >
+  >> **Rule of thumb:** If the main verb in a sentence contains some form of the verb "to be,"
+  >> and the sentence is not an identity statement - that is, of the form "x is y" - then the
+  >> sentence is probably in the passive voice.
 
-***Technical Note***
->
->You can think of the active voice as a way to write sentences so that they use active,
->empowering verbs to do their work rather than some weak form of the verb "to be."
->
->Technically, whether the grammatical subject of the sentence is the performer of the
->action or the recipient of an action determines whether the sentence is active or passive.
->
->In an active-voice sentence, the grammatical subject of the sentence performs an action. For example:
->
->> Ted threw the ball.
->
->Ted, the grammatical subject of the sentence, is the performer of the action - namely,
->throwing the ball.
->
->In contrast, in a passive-voice sentence, the grammatical subject of the sentence doesnt
->perform an action but is instead the recipient of one. For example:
->
->> The ball was thrown by Ted.
->
->The ball, the grammatical subject of the sentence, is the recipient of an action - namely,
->being thrown.
->
->In both example sentences, the actual performer of the action is the same: Ted throws the
->ball. However, only in the active-voice sentence is Ted the grammatical subject of the sentence.
->
->Sometimes a sentence has an implied subject, as in these examples:
->
->> Please insert the system disk.
->
->> The system disk should be inserted.
->
->Both sentences have an implied "you" as the subject:
->
->> [Will you] please insert the system disk.
->
->> The system disk should be inserted [by you].
->
->The same rules still apply.
->
->> **Rule of thumb:** If the main verb in a sentence contains some form of the verb "to be,"
->> and the sentence is not an identity statement - that is, of the form "x is y" - then the
->> sentence is probably in the passive voice.
+- **Ask a Question When You Want the User to Make a Choice**
 
-### *3.3 Ask a Question When You Want the User to Make a Choice*
+  *Use*
 
-**Use:**
+  > Do you wish to save the file "My Document" before quitting?
 
-> Do you wish to save the file "My Document" before quitting?
+  *Not*
 
-**Not:**
+  > The file will be saved before quitting.
 
-> The file will be saved before quitting.
+  - *Do not add redundant instructions to a question.*
 
-- ***Do Not Add Redundant Imperatives***
+    *Not*
 
-  Do not add redundant instructions to a question.
+    > Do you wish to save the file "My Document" before quitting? Click "Yes" to save the file.
+    > Click "No" to quit without saving.
 
-  **Not:**
+  - *Never Use Imperatives in Place of a Question*
 
-  > Do you wish to save the file "My Document" before quitting? Click "Yes" to save the file.
-  > Click "No" to quit without saving.
+    *Not*
 
-- ***Never Use Imperatives in Place of a Question***
+    > Click "Yes" to save the file "My Document" before quitting. Click "No" to quit
+    > without saving the file.
 
-  **Not:**
+  - *Use the Second-Person Indicative*
 
-  > Click "Yes" to save the file "My Document" before quitting. Click "No" to quit
-  > without saving the file.
+    Ask questions using the second person indicative ("you").
 
-- ***Use the Second-Person Indicative***
+    *Examples:*
 
-  Ask questions using the second person indicative ("you").
+    > Do you wish to delete the file "My Document"?
 
-  **Examples:**
+    > Do you wish to allocate more memory to print this document?
 
-  > Do you wish to delete the file "My Document"?
+    > The disk "Your Stuff" has documents on it. Do you wish to erase them?
 
-  > Do you wish to allocate more memory to print this document?
+    *Not*
 
-  > The disk "Your Stuff" has documents on it. Do you wish to erase them?
+    > Should I delete the file "My Document"?
 
-  **Not:**
+    > The disk will be formatted.
 
-  > Should I delete the file "My Document"?
+  - *Prefer Questions with Yes/No Responses*
 
-  > The disk will be formatted.
+    Whenever possible, use questions that have "Yes" or "No" responses.
 
-- ***Prefer Questions with Yes/No Responses***
+    When "Yes" and "No" result in a progressive action - that is, when they both do something - you
+    should also provide a "Cancel" option.
 
-  Whenever possible, use questions that have "Yes" or "No" responses.
+    However, when "No" does not result in a progressive action - that is, when it is synonymous
+    with "Cancel" - the "Cancel" option is not necessary.
 
-  When "Yes" and "No" result in a progressive action - that is, when they both do something - you
-  should also provide a "Cancel" option.
+  - *Keep Questions Concise*
 
-  However, when "No" does not result in a progressive action - that is, when it is synonymous
-  with "Cancel" - the "Cancel" option is not necessary.
+    Assume the user can figure out how to respond to a question without the benefit of an explanation.
+    In other words, leave elaborations to the manual.
 
-- ***Keep Questions Concise***
+    Ask straightforward and concise questions, provide simple sets of responses, and give users a safe
+    way out in case they dont know how to respond - for example, a nondestructive "No" or a "Cancel" option.
 
-  Assume the user can figure out how to respond to a question without the benefit of an explanation.
-  In other words, leave elaborations to the manual.
+- **Use the Imperative Mood for Actions**
 
-  Ask straightforward and concise questions, provide simple sets of responses, and give users a safe
-  way out in case they dont know how to respond - for example, a nondestructive "No" or a "Cancel" option.
+  Use the second-person imperative mood when you want the user to perform an action. The imperative
+  mood takes the form of a command or direction.
 
-### *3.4 Use the Imperative Mood for Actions*
+  *Examples:*
 
-Use the second-person imperative mood when you want the user to perform an action. The imperative
-mood takes the form of a command or direction.
+  > Please insert the disk "Steves Stuff" into Drive A.
 
-**Examples:**
+  > You may now turn off your computer.
 
-> Please insert the disk "Steves Stuff" into Drive A.
+- **Avoid the Verb "To Be" in All its Forms.**
+ 
+  As the most common verb in the English language,
+  it is also the weakest. Use active, empowering verbs instead.
 
-> You may now turn off your computer.
+  *Use*
 
-### *3.5 Avoid the Verb "To Be"*
+  > An error occurred while reading the disk.
 
-Avoid the verb "to be" in all its forms. As the most common verb in the English language,
-it is also the weakest. Use active, empowering verbs instead.
+  *Not*
 
-**Use:**
+  > There was an error while reading the disk.
 
-> An error occurred while reading the disk.
+- **Avoid Chummy or Pretentious Language**
 
-**Not:**
+  Be neither chummy nor pretentious. Avoid sophomoric interjections like "Voila!" and
+  technical jargon with which the user may not be familiar.
 
-> There was an error while reading the disk.
+- **Use short sentences and short words.**
+  
+  They aid quick comprehension.
 
-### *3.6 Avoid Chummy or Pretentious Language*
+- **Keep the Subject and Verb Together**
 
-Be neither chummy nor pretentious. Avoid sophomoric interjections like "Voila!" and
-technical jargon with which the user may not be familiar.
+  Place the subject of the sentence near the verb and put them both near the beginning
+  of the sentence. Avoid long subjects.
 
-### *3.7 Use Short Sentences and Words*
+- **Avoid Anticipatory Phrases**
 
-Use short sentences and short words. They aid quick comprehension.
+  Avoid anticipatory phrases that delay the start of a sentence. In particular, avoid the following:
 
-### *3.8 Keep the Subject and Verb Together*
+  - It is...
+  - There are...
+  - It is necessary...
+  - It is important...
 
-Place the subject of the sentence near the verb and put them both near the beginning
-of the sentence. Avoid long subjects.
+- **Use Sentence-Style Capitalization**
 
-### *3.9 Avoid Anticipatory Phrases*
+  *Use*
 
-Avoid anticipatory phrases that delay the start of a sentence. In particular, avoid the following:
+  > An error occurred while reading the disk.
 
-- It is...
-- There are...
-- It is necessary...
-- It is important...
+  *Not*
 
-### *3.10 Use Sentence-Style Capitalization*
+  > An Error Occurred While Reading the Disk.
 
-**Use:**
+- **Use Periods After Complete Sentences**
 
-> An error occurred while reading the disk.
+  Use a period at the end of statements that form complete sentences.
 
-**Not:**
+- **Do Not Use Periods After Sentence Fragments**
 
-> An Error Occurred While Reading the Disk.
+  Do not use periods at the end of sentence fragments.
 
-### *3.11 Use Periods After Complete Sentences*
+- **Do Not Mix Fragments and Full Sentences**
 
-Use a period at the end of statements that form complete sentences.
+  Do not mix sentence fragments and full sentences in the same message.
+  The exception to this rule is when a sentence fragment acts as a title.
 
-### *3.12 Do Not Use Periods After Sentence Fragments*
+- **Place only one space after standard punctuation marks.**
 
-Do not use periods at the end of sentence fragments.
+- **Avoid Using Technical Terms as Verbs**
 
-### *3.13 Do Not Mix Fragments and Full Sentences*
+  Avoid using technical adjectives and nouns as verbs - for example, "interface."
 
-Do not mix sentence fragments and full sentences in the same message.
-The exception to this rule is when a sentence fragment acts as a title.
+- **Avoid Certain Abbreviations**
 
-### *3.14 Use One Space After Punctuation*
+  - `etc.` - use **and so on** or **and so forth** instead.
+  - `e.g.` - use **for example** instead.
+  - `i.e.` - use **that is** instead.
 
-Place only one space after standard punctuation marks.
-
-### *3.15 Avoid Using Technical Terms as Verbs*
-
-Avoid using technical adjectives and nouns as verbs - for example, "interface."
-
-### *3.16 Avoid Certain Abbreviations*
-
-- `etc.` - use **and so on** or **and so forth** instead.
-- `e.g.` - use **for example** instead.
-- `i.e.` - use **that is** instead.
-
-## 4 Dialog Guidelines
+## 4.4 Dialog Guidelines
 
 Written by *Andrew*.
 
-### *4.1 Use Standard Dialog Boxes*
+- **Use Standard Dialog Boxes**
 
-Whenever possible, use one of the `StandardDialogBoxType` options and `UserStandardDialog()`.
-These are standardized boxes and messages for many common file-operation errors.
+  Whenever possible, use one of the `StandardDialogBoxType` options and `UserStandardDialog()`.
+  These are standardized boxes and messages for many common file-operation errors.
 
-### *4.2 Avoid Custom Dialog Boxes*
+- **Avoid Custom Dialog Boxes**
 
-Whenever you cant use one of the `StandardDialogBoxType` options, use `UserStandardDialog()` anyway,
-but pass your own error-message strings.
+    Whenever you cant use one of the `StandardDialogBoxType` options, use `UserStandardDialog()` anyway,
+    but pass your own error-message strings.
 
-Do **not** create a custom dialog box in your `.ui` resource. Use the standard one.
+    Do **not** create a custom dialog box in your `.ui` resource. Use the standard one whenever possible.
 
-### *4.3 Write Informative Error Messages*
+- **Write Informative Error Messages**
 
-When you create your own error-message string, be simple but also verbose. Give the user
-as much information as possible.
+  When you create your own error-message string, be simple but also verbose. Give the user
+  as much information as possible.
 
-If the disk is full, dont display a box saying:
+  If the disk is full, dont display a box saying:
 
-> Error Creating File
+  > Error Creating File
 
-Instead, display a message such as:
+  Instead, display a message such as:
 
-> There is not enough room on the disk to create Foo Document. Use GeoManager to delete files.
+  > There is not enough room on the disk to create Foo Document. Use GeoManager to delete files.
 
-Always attempt to give the user an idea of what they can do to resolve the problem. For example:
+  Always attempt to give the user an idea of what they can do to resolve the problem. For example:
 
-> The spelling dictionary file is missing. Try re-installing PC/GEOS.
+  > The spelling dictionary file is missing. Try re-installing PC/GEOS.
 
-It can be a pain to give good error messages to the user, but it is one of the most
-important aspects of a truly user-friendly environment.
+  It can be a pain to give good error messages to the user, but it is one of the most
+  important aspects of a truly user-friendly environment.
 
-For some great error-message strings, look at the `SDS_*` strings in:
+  For some great error-message strings, look at the `SDS_*` strings in:
 
-`pcgeos/Library/SpecUI/CommonUI/CMain/cmainUIDocumentControl.ui`
+  `pcgeos/Library/SpecUI/CommonUI/CMain/cmainUIDocumentControl.ui`
+
+[Common Mistakes of New GEOS Programmers](pmistakes.md) <-- &nbsp;&nbsp; [Table of Contents](../papers.md) &nbsp;&nbsp; --> [Writing Solid Code in GEOS](psolidcode.md)

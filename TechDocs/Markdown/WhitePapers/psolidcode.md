@@ -1,5 +1,5 @@
 
-# Writing Solid Code in GEOS
+# 5 Writing Solid Code in GEOS
 
 This file describes strategies for writing code that is as stable as possible. It was written in the
 1990s and adopted for the freeGEOS project in 2026.
@@ -61,7 +61,6 @@ EC macros are included in the non-EC version, so they don't take up any memory o
 |+graphics |Checks GStrings and similar graphics-related data. |
 |+segment |Performs extensive segment checking. |
 | +text |Performs extra error checking on Text objects. |
-
 
 ## Simplify and Solidify Your Code
 
@@ -200,3 +199,5 @@ EC macros are included in the non-EC version, so they don't take up any memory o
 - In a switch statement, use a `default` branch whenever possible to handle unexpected cases.
   In the EC variant, this branch can display an error message in such cases; in the NC variant,
   the case should be handled safely.
+
+[Style Guide for PC/GEOS](pstyleguide.md) <-- &nbsp;&nbsp; [Table of Contents](../papers.md) &nbsp;&nbsp; --> [Optimizing your Application](poptimize.md)
