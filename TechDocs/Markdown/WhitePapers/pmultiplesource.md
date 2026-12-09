@@ -33,7 +33,7 @@ The following folder structure has proven to be effective. For subfolder names, 
 
 - **MyProject**
 
-  This is the top-level folder for your project. It contains the files *myproject.goh*, *global.goh*, *myproject.gp*, *local.mk* (if you have one), and *myproject.rev*, as well as any additional header files as needed.
+  This is the top-level folder for your project. It contains the files *myproject.goh*, *globals.goh*, *myproject.gp*, *local.mk* (if you have one), and *myproject.rev*, as well as any additional header files as needed.
 
 - **MyProject/Art**
   
@@ -75,13 +75,19 @@ the following kinds of statements in this file:
     @class
     @endc
 
-### **Global Header - `global.goh`**
+### **Global Header - `globals.goh`**
 
 This header file will declare as `extern` all the global variables. Any globally used routines
-can have their prototype declarations here as well.
+can have their prototype declarations here as well. You may also put `typedef` and `#define`
+or `@define` statements here if you wish.
+
+    #ifndef _GLOBALS_GOH
+    #define _GLOBALS_GOH
 
     extern dataType globalVar;
     returnType MyGloballyUsedRoutine(dataType arg1, dataType arg2);
+
+    #endif
 
 If needed, the `@extern` declarations for the `@visMoniker` chunks in the `.goh`
 files in the `Art` folder can also be stored here.
@@ -118,9 +124,10 @@ multiple files if it has become too large or too cluttered.
          @include <Objects/gViewCC.goh>   /* An example of case sensitivity */
          #include <whatever.h>
          @include "myproject.goh"
+         @include "globals.goh"           /* if you need this file here */
 
 2. You may define all the global variables that you declared as `extern` in the
-   `global.goh` file:
+   `globals.goh` file:
 
          dataType globalVar1;
          dataType globalVar2;
@@ -128,6 +135,8 @@ multiple files if it has become too large or too cluttered.
    There is no rule specifying which file global variables must be declared in.
    The appui.goc file is a location that normally does not contain any code, and
    this makes it easy to find the global declarations.
+
+   On the other hand, some people prefer to declare global variables in the `process.goc` file.
 
 3. Define static objects in user-defined object resources. You should declare
    your resources using the GOC `@start` and `@end` keywords, and define your
@@ -231,8 +240,8 @@ objects - in a separate file, since data chunks are never connected to an object
 
 Resources that include monikers from the `Art` folder should not be moved to
 separate .goc files; otherwise, you must declare the moniker names somewhere as `@extern`,
-for example, in the global.goh file. Otherwise, the compiler will not recognize
-the names of the monikers.
+for example, in the globals.goh file. If you forget to do this, the compiler
+will not recognize the names of the monikers.
 
 Don’t forget to create a separate .goh file for every separate .goc file, for example using the **mkext** tool.
 
@@ -255,11 +264,11 @@ process class is named `process.goc`.
        #include <whatever.h>
        @include <whatever.goh>
        @include "myproject.goh"
-       @include "global.goh"
+       @include "globals.goh"
        @include "UI/appui.goh"
 
 2. Declare prototypes for the functions local to this file. Remember that the prototypes for
-   globally used routines were declared in `global.goh`.
+   globally used routines were declared in `globals.goh`.
 
         dataType RoutineDefinedInThisFile(dataType var);
 

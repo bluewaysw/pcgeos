@@ -101,13 +101,19 @@ The following are some points to consider for optimizing your Geos application.
   for your LOCAL_ROOT repository.
 
 - It is strongly recommended that you maintain a .rev file.
-  - This file specifies both the release
-    number and the protocol number of the Geode. A description of this can be found in the
-    Concepts Book, Chapter 6.1.8.
-  - A .rev file is mandatory for a library to avoid compatibility issues.
-  - The Uni-Installer also uses the ReleaseNumber to determine whether a file should be
+  - This file specifies both the ReleaseNumber and the ProtocolNumber of the Geode.
+    A description of this structures can be found in the
+    [Concepts Book, Chapter 6.1.8](../Concepts/cappl.md#618-geode-protocols-and-release-levels).
+  - A .rev file is mandatory for a library to avoid compatibility issues. In this context the
+    ProtocolNumber is very important. See documentation for details.
+  - The ReleaseNumber is not used by the system for comatibility checking. But the Uni-Installer
+    uses the ReleaseNumber to determine whether a file should be
     replaced by a newer version or not.
   - Increase the ReleaseNumber when you fix a bug or add a new feature. Use the *grev* tool for this purpose.
+    In short, if you
+    - fix a bug: increase RN_change
+    - add a new feature: increase RN_minor
+    - do major changes like a new look and feel or major feature updates: increase RN_major
   - For Geodes located in the your private PC/GEOS repository (%LOCAL_ROOT%/pcgeos), `pmake` automatically
     increases the low significat ReleaseNumber value (RN_engineering).
   - For Geodes located in the official PC/GEOS repository (%ROOT_DIR%/pcgeos), `pmake` does not touch the

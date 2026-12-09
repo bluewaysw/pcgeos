@@ -37,11 +37,11 @@ nav_order: 10
     [4.4 Dialog Guidelines](WhitePapers/pstyleguide.md#44-dialog-guidelines)  
 
 **[5 Writing Solid Code in GEOS](WhitePapers/psolidcode.md)**  
-    [Use and Respect Compiler Warnings](WhitePapers/psolidcode.md#use-and-respect-compiler-warnings)  
-    [Use EC Code and **swat** to do Error Checking](WhitePapers/psolidcode.md#use-ec-code-and-swat-to-do-error-checking)  
-    [Simplify and Solidify Your Code](WhitePapers/psolidcode.md#simplify-and-solidify-your-code)  
-    [Write EC Code to Verify Data Structures](WhitePapers/psolidcode.md#write-ec-code-to-verify-data-structures)  
-    [Code with Testing and Error Detection in Mind](WhitePapers/psolidcode.md#code-with-testing-and-error-detection-in-mind)  
+    [5.1 Use and Respect Compiler Warnings](WhitePapers/psolidcode.md#51-use-and-respect-compiler-warnings)  
+    [5.2 Use EC Code and **swat** to do Error Checking](WhitePapers/psolidcode.md#52-use-ec-code-and-swat-to-do-error-checking)  
+    [5.3 Simplify and Solidify Your Code](WhitePapers/psolidcode.md#53-simplify-and-solidify-your-code)  
+    [5.4 Write EC Code to Verify Data Structures](WhitePapers/psolidcode.md#54-write-ec-code-to-verify-data-structures)  
+    [5.5 Code with Testing and Error Detection in Mind](WhitePapers/psolidcode.md#55-code-with-testing-and-error-detection-in-mind)  
 
 **[6 Optimizing your Application](WhitePapers/poptimize.md)**  
     [6.1 Speed and Heap Usage](WhitePapers/poptimize.md#61-speed-and-heap-usage)  

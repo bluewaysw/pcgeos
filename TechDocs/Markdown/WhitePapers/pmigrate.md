@@ -68,15 +68,12 @@ and run.
 
 ## 2.5 The .rev File
 
-- It is strongly recommended that you maintain a .rev file. This file specifies both the release
-  number and the protocol number of the Geode. A description of this can be found in the
-  Concepts Book, Chapter 6.1.8.
-- A .rev file is mandatory for a library to avoid compatibility issues.
-- Increase the ReleaseNumber when you fix a bug or add a new feature. Use the **grev** tool for this purpose.
-- For Geodes located in the official PC/GEOS repository, the last of the four values in the
-  ReleaseNumber (RN_engineering) is automatically replaced by the build number when the target
-  is build for official release.
-  The corresponding value in the .rev file is not used.
+- It is strongly recommended that you maintain a .rev file. If you have none, create one
+  using the **grev** tool.
+- The .rev file specifies the ProtocolNumber and the ReleaseNumber for your Geode. See 
+  documentation in [Concepts Book, Chapter 6.1.8](../Concepts/cappl.md#618-geode-protocols-and-release-levels)
+  for details on these structures.
+- A short description can be found in the paper [Optimizing your Application](poptimize.html#63-version-management).
 
 ## 2.6 GOC Code Files
 
@@ -180,12 +177,19 @@ Geodes should be present in the PC/GEOS repository in the English version. If th
 is written in another language, such as German, all text in the code should be translated. If a translation file (in this example, from German to English) already exists, it can be used. The procedure
 using the *ResEdit* tool is described here. You should save the files after each step.
 
-1. Export the current translation (from German to English) so that the
+In the step-by-step procedure described below, Step 5 can be handled quite well by AI. Of course,
+there may be alternative ways to use AI. Relying entirely on AI to translate the texts can be risky,
+as you should verify whether the translation is still accurate in the given context.
+Care should also be taken to ensure that keyboard shortcuts are assigned in a meaningful
+and unambiguous way.
+
+1. Open the existing translation file (from German to English) in *REsEdit*. Export the current
+   translation so that the
    English and German texts are saved. Menu item: File ->  `Export ASCII Translation File`
 
 2. Create a new translation file for the Geode.
-   - Compile with `pmake full`. This automatically calls the `loc` tool, which creates the required `.vm` file.
-   - Copy the NC-Geode and the `.vm` file to the source directory of *ResEdit*.
+   - Compile with `pmake full`. This automatically calls the *loc* tool, which creates the required `.vm` file.
+   - Copy the NC-Geode and the `.vm` file to the source installation specified in *ResEdit*.
    - Use *ResEdit* to create a new translation file for the Geode.
    The German texts are now displayed on the left and right sides.
 
@@ -210,14 +214,13 @@ using the *ResEdit* tool is described here. You should save the files after each
 
 6. Update the translation file after each step.
    - Compile using `pmake full` and copy the NC-Geode and the `.vm` file as in Step 2.
-   - In *ResEdit*, update the translation file: File menu -> Update -> Update Translation File.
+   - In *ResEdit*, update the translation file: File menu -> Update -> `Update Translation File`.
    Due to the
    changes made in Step 4, the English texts should now appear on the left, while the
    German texts remain on the right.
 
 Once you're done, you'll have code that's entirely in English and a translation file that
 can be used to translate the code back into the original language.
-
 
 ## 2.10 Curious Error Messages and Their Real Causes
 

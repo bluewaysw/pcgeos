@@ -6,7 +6,7 @@ This file describes strategies for writing code that is as stable as possible. I
 
 Some of the following explanations refer to ESP code, but also apply similarly to GOC code.
 
-## Use and Respect Compiler Warnings
+## 5.1 Use and Respect Compiler Warnings
 
 Enable all compiler warnings, and pay attention to them
 
@@ -17,7 +17,7 @@ Enable all compiler warnings, and pay attention to them
 - If you have warnings about unreferenced variables, comment out the variables, or,
   in ESP code, use the `ForceRef` macro to force a reference to the variable in question.
 
-## Use EC Code and **swat** to do Error Checking
+## 5.2 Use EC Code and **swat** to do Error Checking
 
 The kernel is rife with EC code. Take advantage of it. None of the EC..() routines or
 EC macros are included in the non-EC version, so they don't take up any memory or time there.
@@ -62,7 +62,7 @@ EC macros are included in the non-EC version, so they don't take up any memory o
 |+segment |Performs extensive segment checking. |
 | +text |Performs extra error checking on Text objects. |
 
-## Simplify and Solidify Your Code
+## 5.3 Simplify and Solidify Your Code
 
 - Use assertions to detect "impossible" conditions.
 - EC code can be valuable internally, not only for situations where you wish to
@@ -83,7 +83,7 @@ EC macros are included in the non-EC version, so they don't take up any memory o
   Remember, not all bugs will cause corruption of data or a crash. It is possible that a
   bad value in CX might only cause some delay, or possibly an attempt to interpret bad data.
 
-## Write EC Code to Verify Data Structures
+## 5.4 Write EC Code to Verify Data Structures
 
 - Do not wait for bugs to happen.
 - Use EC code to validate your internal data structures.
@@ -146,7 +146,7 @@ EC macros are included in the non-EC version, so they don't take up any memory o
   and records. Take advantage of these to produce code which is more readable and which gives
   a clearer indication of what you mean.
 
-## Code with Testing and Error Detection in Mind
+## 5.5 Code with Testing and Error Detection in Mind
 
 - Destroy garbage so that it cannot be accidentally used later.
 
