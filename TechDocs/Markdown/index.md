@@ -25,4 +25,6 @@ Here are some entry points to the main volumes:
 - [Device Specifics](devices.md): developer information about various "historic" PDAs and smartphones that were shipped with GEOS.
   - Casio Z-7000 ("Zoomer")
   - Nokia 9000/9110 Communicator
+- [WhitePapers](papers.md): some documents that contain important information for PC/GEOS programmers that helps keep the code
+  stable and well-organized and ensures that PC/GEOS maintains a consistent appearance.
 - Original [credits](credits.md) of the GEOS Software Development Kit Library 2.0
