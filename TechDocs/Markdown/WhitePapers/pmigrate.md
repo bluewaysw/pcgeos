@@ -45,7 +45,7 @@ and run.
   - The copyright notice must be enclosed in quotation marks; replace `\20` with normal
     spaces.
 
-        LINKFLAGS += -N “Made for freeGEOS”
+        LINKFLAGS += -N "Made for freeGEOS"
 
 - C Compiler Flags `XCCOMFLAGS`
   - All Borland-specific flags must be removed. In particular, the
@@ -68,12 +68,12 @@ and run.
 
 ## 2.5 The .rev File
 
-- It is strongly recommended that you maintain a .rev file. If you have none, create one
-  using the **grev** tool.
-- The .rev file specifies the ProtocolNumber and the ReleaseNumber for your Geode. See 
+- It is strongly recommended that you maintain a `.rev` file. If you have none, create one
+  using the *grev* tool.
+- The `.rev` file specifies the ProtocolNumber and the ReleaseNumber for your geode. See
   documentation in [Concepts Book, Chapter 6.1.8](../Concepts/cappl.md#618-geode-protocols-and-release-levels)
   for details on these structures.
-- A short description can be found in the paper [Optimizing your Application](poptimize.html#63-version-management).
+- A short description can be found in the paper [Optimizing your Application](poptimize.md#63-version-management).
 
 ## 2.6 GOC Code Files
 
@@ -151,26 +151,25 @@ and run.
         <code here>
       }
 
-
 ## 2.7 Compiling in LOCAL_ROOT
 
-- For programs and libraries whose code is located in LOCAL_ROOT, `pmake` must be run directly in
+- For programs and libraries whose code is located in your %LOCAL_ROOT%, `pmake` must be run directly in
   the project folder, not under `pcgeos/Installed/...`.
 
   This automatically increases the value of RN_engineering in the .rev file.
 
-- The LDF files for libraries compiled in LOCAL_ROOT should be placed in the directory
+- The LDF files for libraries compiled in your %LOCAL_ROOT% should be placed in the directory
   `LOCAL_ROOT/Include`, not in `ROOT_DIR/Installed/Include`.
 
   `pmake full` handles this automatically.
 
 ## 2.8 Assembler Modules
 
-Assembly sub-modules need a manager-file that is named <downcased_name_of_module_or_dir>Manager.asm. 
+Assembly sub-modules need a manager-file that is named <downcased_name_of_module_or_dir>Manager.asm.
 This file is the module entry and includes all the other files. For example, the MSet example library
-has a sub-folder `pcgeos\Library\SDK_C\MSet\AsmCalc`. Then the file "asmcalcManager.asm" 
+has a sub-folder `pcgeos\Library\SDK_C\MSet\AsmCalc`. Then the file "asmcalcManager.asm"
 is needed in the AsmCalc folder.
- 
+
 ## 2.9 Translation File When Transferring to English
 
 Geodes should be present in the PC/GEOS repository in the English version. If the program to be migrated
@@ -183,14 +182,14 @@ as you should verify whether the translation is still accurate in the given cont
 Care should also be taken to ensure that keyboard shortcuts are assigned in a meaningful
 and unambiguous way.
 
-1. Open the existing translation file (from German to English) in *REsEdit*. Export the current
-   translation so that the
-   English and German texts are saved. Menu item: File ->  `Export ASCII Translation File`
+1. Open the existing translation file (from German to English) in *ResEdit*. Export the current
+   translation so that the English and German texts are saved.
+   This is done using the menu item: File ->  `Export ASCII Translation File`
 
-2. Create a new translation file for the Geode.
+2. Create a new translation file for the geode.
    - Compile with `pmake full`. This automatically calls the *loc* tool, which creates the required `.vm` file.
    - Copy the NC-Geode and the `.vm` file to the source installation specified in *ResEdit*.
-   - Use *ResEdit* to create a new translation file for the Geode.
+   - Use *ResEdit* to create a new translation file for the geode.
    The German texts are now displayed on the left and right sides.
 
 3. Create a backup of both translation files - hoping we won’t need them.

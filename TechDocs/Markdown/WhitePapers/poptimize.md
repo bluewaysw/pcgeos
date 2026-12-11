@@ -78,9 +78,18 @@ The following are some points to consider for optimizing your Geos application.
 - Follow the C89 standard.
 - Use only /* ... */ for comments.
 - Use comments to explain the ideas behind your code. Don't assume that the code is "self-explanatory."
+  Don't forget to explain what the parameters mean.
 
+  Note: The structure of the comment block above the function is just one possible example.
+
+      /*--------------------- DrawFullPalette ---------------------
+       *  Purpose:   Draw 256 color palette for icon editors special color selectors
+       *  Strategy:
+       *  Parameters: gstate: Handle of the gstate to draw to
+       *  Return:    -
+       ---------------------------------------------------------------------------*/
       void DrawFullPalette(GStateHandle gstate) {
-      PaletteEntry	* palette;
+      PaletteEntry  *palette;
           /*
            * Find a valid palette pointer, then draw palette. 
            * IconLockGlobalPalette() locks the bitmaps custom palette, if
@@ -88,24 +97,24 @@ The following are some points to consider for optimizing your Geos application.
            */
           palette = IconLockGlobalPalette();
           ITDrawFullPalette(gstate, palette, 256, global.currentPaletteIndex,
-      			MORE_COLORS_TOP_BLOCK_SIZE, MORE_COLORS_BOTTOM_BLOCK_SIZE, MORE_COLORS_MARGIN );
+                            MORE_COLORS_TOP_BLOCK_SIZE, MORE_COLORS_BOTTOM_BLOCK_SIZE, MORE_COLORS_MARGIN );
           IconUnlockGlobalPalette();
       }
 
-- Take a look at some of the code in the PC/GEOS repository to get a feeling for the
-  style in which PC/GEOS programs are written.
+- Take a look at the code in the PC/GEOS repository to get a feeling for
+  the style in which PC/GEOS programs are written and how the code is commented.
 
 ## 6.3 Version Management
 
 - Use git. Git is used for the official PC/GEOS repository. You should also use git
   for your LOCAL_ROOT repository.
 
-- It is strongly recommended that you maintain a .rev file.
-  - This file specifies both the ReleaseNumber and the ProtocolNumber of the Geode.
+- It is strongly recommended that you maintain a `.rev` file.
+  - This file specifies both the ReleaseNumber and the ProtocolNumber of the geode.
     A description of this structures can be found in the
     [Concepts Book, Chapter 6.1.8](../Concepts/cappl.md#618-geode-protocols-and-release-levels).
-  - A .rev file is mandatory for a library to avoid compatibility issues. In this context the
-    ProtocolNumber is very important. See documentation for details.
+  - A `.rev` file is mandatory for a library to avoid compatibility issues. In this context the
+    ProtocolNumber is very important. See documentation in [Concepts Book, Chapter 6.1.8](../Concepts/cappl.md#618-geode-protocols-and-release-levels) for details.
   - The ReleaseNumber is not used by the system for comatibility checking. But the Uni-Installer
     uses the ReleaseNumber to determine whether a file should be
     replaced by a newer version or not.
@@ -119,7 +128,7 @@ The following are some points to consider for optimizing your Geos application.
   - For Geodes located in the official PC/GEOS repository (%ROOT_DIR%/pcgeos), `pmake` does not touch the
     release number automatically. Furthermore the RN_engineering value is replaced by the build number
     when the target is build for official release.
-    The corresponding value in the .rev file is not used.
+    The corresponding value in the `.rev` file is not used.
 
 - Use the Install Creator Tool to distribute programs. The corresponding Universal Installer handles the
   installation process intelligently. It will not replace any library or program with a older

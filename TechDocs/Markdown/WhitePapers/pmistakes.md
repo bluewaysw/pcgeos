@@ -36,7 +36,7 @@ Type `help ec` at swat prompt for a list of available ec flags.
 - You can see the value of the stack-pointer register for each frame on the
   stack by entering the following command in Swat:
 
-    backtrace -rsp
+    `backtrace -rsp`
 
 ## 3.3 Memory
 
@@ -89,8 +89,8 @@ Understand the difference between pointer variables and pointer parameters.
       int intVar;
       int *intVarPtr;          /* Pointer to an integer variable */
         intVarPtr = &intVar;   /* This is correct */
-        boolVar = MyRoutine(&intVarPtr);  /* Incorrect. The address of the pointer is passed, not the address of the integer variable. */
-        boolVar = MyRoutine(intVarPtr);  /* This is correct. We pass a pointer to an integer variable. */
+        boolVar = MyRoutine(&intVarPtr);  /* NOT correct. The address of the pointer is passed, not the address of the integer variable. */
+        boolVar = MyRoutine(intVarPtr);   /* This is correct. We pass a pointer to an integer variable. */
         
 
 - Pointers to pointers
@@ -104,6 +104,7 @@ Understand the difference between pointer variables and pointer parameters.
                                      * Size of element is written here */
                                       
   The correct usage is therefore as follows. `HugeArrayLock()` is one of the rare cases where typecasting makes sense. We assume that all other parameters are set up properly.
+  We assume that the HugeArray elements contain data of type `MyDataStruct`.
 
       MyDataStruct *elemPtr;    /* A pointer to my own structure */
       word         elemSize; 
@@ -192,6 +193,13 @@ When an object method is executed, the block containing the instance variables i
   an explicit length specification, such as `@chunk char MonikerText[16] = “GI_visMoniker”;`,
   cannot be localized.
 
+- Further information can be found here
+  - White Paper [Localizing GEOS Programs](plocalize.md#8-localize-geos-programs): A step-by-step instruction how to localize a geode.
+  - Tools Book, [Chapter 8: Resource Editor](../Tools/tresed.md#8-resource-editor): A
+    complete description of the Resource Editor tool.
+  - Concepts Book, [Chapter 8: Localization](../Concepts/clocal.md#8-localization): A
+    description of how to design your program code so that it is easily localizable.
+  
 ## 3.10 Graphics
 
 Understand the difference between a **GString** and a **GState**.
@@ -216,7 +224,7 @@ The `MSG_GEN_PROCESS_CLOSE_APPLICATION` handler is often a suitable place to do 
 - Instance variables that contain a structure should be initialized with zeros when the class is defined.
 
       @class MyContentClass, VisContentClass;
-          @instance GeodeToken MCI_token= { "    ", 0 };
+          @instance GeodeToken MCI_token = { "    ", 0 };
           @instance Rectangle  MCI_rubberBand = { 0, 0, 0, 0 };
       @endc;
 
