@@ -1112,9 +1112,7 @@ local block_state deflate_stored(s, flush)
             Assert(s->strstart < s->w_size+MAX_DIST(s) ||
 		   s->block_start >= (long)s->w_size, "slide too late");
 
-{char *p = malloc(1024); free(p); }
             fill_window(s);
-{char *p = malloc(1024); free(p); }
             if (s->lookahead == 0 && flush == Z_NO_FLUSH) return need_more;
 
             if (s->lookahead == 0) break; /* flush the current block */
@@ -1137,11 +1135,9 @@ local block_state deflate_stored(s, flush)
          */
         if (s->strstart - (uInt)s->block_start >= MAX_DIST(s)) {
             FLUSH_BLOCK(s, 0);
-{char *p = malloc(1024); free(p); }
         }
     }
     FLUSH_BLOCK(s, flush == Z_FINISH);
-{char *p = malloc(1024); free(p); }
     return flush == Z_FINISH ? finish_done : block_done;
 }
 
