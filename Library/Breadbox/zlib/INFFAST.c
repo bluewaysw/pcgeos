@@ -102,6 +102,10 @@ z_streamp z;
             else                        /* else offset after destination */
             {
               e = d - (uInt)(q - s->window); /* bytes from offset to end */
+              /* Wrap an invalid distance larger than the window into the window (zlib 1.1.4). */
+              /* Use offsets, not pointer compares: the GEOS window starts at offset 0. */
+              while (e > (uInt)(s->end - s->window))
+                e -= (uInt)(s->end - s->window);
               r = s->end - e;           /* pointer to offset */
               if (c > e)                /* if source crosses, */
               {

@@ -200,15 +200,18 @@ int r;
       Tracevv((stderr, "inflate:         distance %u\n", C->sub.copy.dist));
       C->mode = COPY;
     case COPY:          /* o: copying bytes in window, waiting for space */
-#ifndef __TURBOC__ /* Turbo C bug for following expression */
-      f = (uInt)(q - s->window) < C->sub.copy.dist ?
-          s->end - (C->sub.copy.dist - (q - s->window)) :
-          q - C->sub.copy.dist;
-#else
-      f = q - C->sub.copy.dist;
-      if ((uInt)(q - s->window) < C->sub.copy.dist)
-        f = s->end - (C->sub.copy.dist - (uInt)(q - s->window));
-#endif
+      if ((uInt)(q - s->window) >= C->sub.copy.dist)
+        f = q - C->sub.copy.dist;
+      else
+      {
+        /* j: bytes from the copy source to the end of the window. */
+        /* Wrap an invalid distance larger than the window into the window (zlib 1.1.4). */
+        /* Use offsets, not pointer compares: the GEOS window starts at offset 0. */
+        j = C->sub.copy.dist - (uInt)(q - s->window);
+        while (j > (uInt)(s->end - s->window))
+          j -= (uInt)(s->end - s->window);
+        f = s->end - j;
+      }
       while (C->len)
       {
         NEEDOUT
