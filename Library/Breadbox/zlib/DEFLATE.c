@@ -71,11 +71,6 @@ typedef enum {
     finish_done     /* finish done, accept no more input or output */
 } block_state;
 
-typedef block_state (*compress_func) OF((deflate_state *s, int flush));
-typedef block_state (*pcfm_compress_func) \
-  OF((void far *, deflate_state *s, int flush));
-/* Compression function. Returns the block state after the call. */
-
 local void fill_window    OF((deflate_state *s));
 local block_state deflate_stored OF((deflate_state *s, int flush));
 local block_state deflate_fast   OF((deflate_state *s, int flush));
@@ -123,22 +118,24 @@ typedef struct config_s {
    ush max_lazy;    /* do not perform lazy search above this match length */
    ush nice_length; /* quit search above this match length */
    ush max_chain;
-   compress_func func;
 } config;
 
 local const config configuration_table[10] = {
 /*      good lazy nice chain */
-/* 0 */ {0,    0,  0,    0, deflate_stored},  /* store only */
-/* 1 */ {4,    4,  8,    4, deflate_fast}, /* maximum speed, no lazy matches */
-/* 2 */ {4,    5, 16,    8, deflate_fast},
-/* 3 */ {4,    6, 32,   32, deflate_fast},
+/* 0 */ {0,    0,  0,    0},  /* store only */
+/* 1 */ {4,    4,  8,    4}, /* maximum speed, no lazy matches */
+/* 2 */ {4,    5, 16,    8},
+/* 3 */ {4,    6, 32,   32},
 
-/* 4 */ {4,    4, 16,   16, deflate_slow},  /* lazy matches */
-/* 5 */ {8,   16, 32,   32, deflate_slow},
-/* 6 */ {8,   16, 128, 128, deflate_slow},
-/* 7 */ {8,   32, 128, 256, deflate_slow},
-/* 8 */ {32, 128, 258, 1024, deflate_slow},
-/* 9 */ {32, 258, 258, 4096, deflate_slow}}; /* maximum compression */
+/* 4 */ {4,    4, 16,   16},  /* lazy matches */
+/* 5 */ {8,   16, 32,   32},
+/* 6 */ {8,   16, 128, 128},
+/* 7 */ {8,   32, 128, 256},
+/* 8 */ {32, 128, 258, 1024},
+/* 9 */ {32, 258, 258, 4096}}; /* maximum compression */
+
+/* Compression function per level: 0 deflate_stored, 1..3 deflate_fast, 4..9 deflate_slow. */
+#define FUNC_CLASS(level) ((level) == 0 ? 0 : ((level) <= 3 ? 1 : 2))
 
 /* Note: the deflate() code requires max_lazy >= MIN_MATCH and max_chain >= 4
  * For deflate_fast() (levels <= 3) good is ignored and lazy has a different
@@ -370,7 +367,6 @@ int ZEXPORT deflateParams(strm, level, strategy)
     int strategy;
 {
     deflate_state *s;
-    compress_func func;
     int err = Z_OK;
 
     if (strm == Z_NULL || STRM_STATE == Z_NULL) return Z_STREAM_ERROR;
@@ -382,9 +378,7 @@ int ZEXPORT deflateParams(strm, level, strategy)
     if (level < 0 || level > 9 || strategy < 0 || strategy > Z_HUFFMAN_ONLY) {
 	return Z_STREAM_ERROR;
     }
-    func = configuration_table[s->level].func;
-
-    if (func != configuration_table[level].func && strm->total_in != 0) {
+    if (FUNC_CLASS(s->level) != FUNC_CLASS(level) && strm->total_in != 0) {
 	/* Flush the last buffer: */
 	err = deflate(strm, Z_PARTIAL_FLUSH);
     }
@@ -518,12 +512,14 @@ int ZEXPORT deflate (strm, flush)
         (flush != Z_NO_FLUSH && s->status != FINISH_STATE)) {
         block_state bstate;
 
-#ifdef __GEOS__
-        bstate = ((pcfm_compress_func)ProcCallFixedOrMovable_cdecl)
-          (configuration_table[s->level].func, s, flush);
-#else
-        bstate = (*(configuration_table[s->level].func))(s, flush);
-#endif
+        /* Direct calls in the same segment, no function pointer table. */
+        if (s->level == 0) {
+            bstate = deflate_stored(s, flush);
+        } else if (s->level <= 3) {
+            bstate = deflate_fast(s, flush);
+        } else {
+            bstate = deflate_slow(s, flush);
+        }
 
         if (bstate == finish_started || bstate == finish_done) {
             s->status = FINISH_STATE;
