@@ -94,11 +94,6 @@ local ct_data static_ltree[L_CODES+2];
  * below).
  */
 
-local ct_data static_dtree[D_CODES];
-/* The static distance tree. (Actually a trivial tree since all codes use
- * 5 bits.)
- */
-
 uch _dist_code[DIST_CODE_LEN];
 /* Distance codes. The first 256 values correspond to the distances
  * 3 .. 258, the last 256 values correspond to the top 8 bits of
@@ -130,7 +125,8 @@ local trees_static_tree_desc  static_l_desc =
 {static_ltree, extra_lbits, LITERALS+1, L_CODES, MAX_BITS};
 
 local trees_static_tree_desc  static_d_desc =
-{static_dtree, extra_dbits, 0,          D_CODES, MAX_BITS};
+{(const ct_data *)0, extra_dbits, 0,   D_CODES, MAX_BITS};
+/* The static distance tree has no table: all codes use 5 bits, code is bi_reverse(n, 5). */
 
 local trees_static_tree_desc  static_bl_desc =
 {(const ct_data *)0, extra_blbits, 0,   BL_CODES, MAX_BL_BITS};
@@ -253,7 +249,6 @@ local void tr_static_init()
     /* For some embedded targets, global variables are not initialized: */
     static_l_desc.static_tree = static_ltree;
     static_l_desc.extra_bits = extra_lbits;
-    static_d_desc.static_tree = static_dtree;
     static_d_desc.extra_bits = extra_dbits;
     static_bl_desc.extra_bits = extra_blbits;
 
@@ -302,12 +297,6 @@ local void tr_static_init()
      * all ones)
      */
     gen_codes((ct_data *)static_ltree, L_CODES+1, bl_count);
-
-    /* The static distance tree is trivial: */
-    for (n = 0; n < D_CODES; n++) {
-        static_dtree[n].Len = 5;
-        static_dtree[n].Code = bi_reverse((unsigned)n, 5);
-    }
     static_init_done = 1;
 
 #  ifdef GEN_TREES_H
@@ -341,12 +330,6 @@ void gen_trees_header()
     for (i = 0; i < L_CODES+2; i++) {
 	fprintf(header, "{{%3u},{%3u}}%s", static_ltree[i].Code,
 		static_ltree[i].Len, SEPARATOR(i, L_CODES+1, 5));
-    }
-
-    fprintf(header, "local const ct_data static_dtree[D_CODES] = {\n");
-    for (i = 0; i < D_CODES; i++) {
-	fprintf(header, "{{%2u},{%2u}}%s", static_dtree[i].Code,
-		static_dtree[i].Len, SEPARATOR(i, D_CODES-1, 5));
     }
 
     fprintf(header, "const uch _dist_code[DIST_CODE_LEN] = {\n");
@@ -928,6 +911,7 @@ void _tr_flush_block(s, buf, stored_len, eof)
 {
     ulg opt_lenb, static_lenb; /* opt_len and static_len in bytes */
     int max_blindex = 0;  /* index of last bit length code of non zero freq */
+    int n;                /* iterates over the distance codes */
 
     /* Build the Huffman trees unless a stored block is forced */
     if (s->level > 0) {
@@ -940,6 +924,11 @@ void _tr_flush_block(s, buf, stored_len, eof)
 	Tracev((stderr, "\nlit data: dyn %ld, stat %ld", s->opt_len,
 		s->static_len));
 
+	/* Static distance codes all use 5 bits; d_desc has no static tree. */
+	/* Count them before build_tree, because gen_codes overwrites Freq. */
+	for (n = 0; n < D_CODES; n++) {
+	    s->static_len += (ulg)s->dyn_dtree[n].Freq * (5 + extra_dbits[n]);
+	}
 	build_tree(s, (tree_desc *)(&(s->d_desc)));
 	Tracev((stderr, "\ndist data: dyn %ld, stat %ld", s->opt_len,
 		s->static_len));
@@ -987,7 +976,13 @@ void _tr_flush_block(s, buf, stored_len, eof)
     } else if (static_lenb == opt_lenb) {
 #endif
         send_bits(s, (STATIC_TREES<<1)+eof, 3);
-        compress_block(s, (ct_data *)static_ltree, (ct_data *)static_dtree);
+        /* Put the static distance codes (5 bits, reversed index) into dyn_dtree. */
+        /* dyn_dtree is free here: init_block() below clears it for the next block. */
+        for (n = 0; n < D_CODES; n++) {
+            s->dyn_dtree[n].Code = (ush)bi_reverse((unsigned)n, 5);
+            s->dyn_dtree[n].Len = 5;
+        }
+        compress_block(s, (ct_data *)static_ltree, (ct_data *)s->dyn_dtree);
 #ifdef DEBUG
         s->compressed_len += 3 + s->static_len;
 #endif
