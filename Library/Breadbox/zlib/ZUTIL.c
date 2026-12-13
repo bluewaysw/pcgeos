@@ -52,6 +52,8 @@ void z_error (m)
 const char * ZEXPORT zError(err)
     int err;
 {
+    /* An unknown code gives the empty last entry, not a read outside z_errmsg. */
+    if (err > Z_NEED_DICT || err < Z_VERSION_ERROR) return z_errmsg[9];
     return ERR_MSG(err);
 }
 
