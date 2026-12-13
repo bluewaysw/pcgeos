@@ -16,11 +16,16 @@
 // struct internal_state {int dummy;}; /* for buggy compilers */
 
 #ifndef Z_BUFSIZE
-#  ifdef MAXSEG_64K
+/* GEOS does not define MSDOS, thus also not MAXSEG_64K: select the small size here. */
+#  if defined(MAXSEG_64K) || defined(__GEOS__)
 #    define Z_BUFSIZE 4096 /* minimize memory usage for 16-bit DOS */
 #  else
 #    define Z_BUFSIZE 16384
 #  endif
+#endif
+/* The gzseek helper buffer is the buffer of the other mode, it is never used for file I/O. */
+#ifndef Z_SEEKBUFSIZE
+#  define Z_SEEKBUFSIZE 1024
 #endif
 #ifndef Z_PRINTF_BUFSIZE
 #  define Z_PRINTF_BUFSIZE 4096
@@ -704,13 +709,13 @@ z_off_t ZEXPORT gzseek (file, offset, whence)
 
 	/* At this point, offset is the number of zero bytes to write. */
 	if (s->inbuf == Z_NULL) {
-	    s->inbuf = (Byte*)ALLOC(Z_BUFSIZE); /* for seeking */
+	    s->inbuf = (Byte*)ALLOC(Z_SEEKBUFSIZE); /* for seeking */
 	    if (s->inbuf == Z_NULL) return -1L; /* out of memory */
-	    zmemzero(s->inbuf, Z_BUFSIZE);
+	    zmemzero(s->inbuf, Z_SEEKBUFSIZE);
 	}
 	while (offset > 0)  {
-	    uInt size = Z_BUFSIZE;
-	    if (offset < Z_BUFSIZE) size = (uInt)offset;
+	    uInt size = Z_SEEKBUFSIZE;
+	    if (offset < Z_SEEKBUFSIZE) size = (uInt)offset;
 
 	    size = gzwrite(file, s->inbuf, size);
 	    if (size == 0) return -1L;
@@ -747,12 +752,12 @@ z_off_t ZEXPORT gzseek (file, offset, whence)
     /* offset is now the number of bytes to skip. */
 
     if (offset != 0 && s->outbuf == Z_NULL) {
-	s->outbuf = (Byte*)ALLOC(Z_BUFSIZE);
+	s->outbuf = (Byte*)ALLOC(Z_SEEKBUFSIZE); /* for seeking */
 	if (s->outbuf == Z_NULL) return -1L; /* out of memory */
     }
     while (offset > 0)  {
-	int size = Z_BUFSIZE;
-	if (offset < Z_BUFSIZE) size = (int)offset;
+	int size = Z_SEEKBUFSIZE;
+	if (offset < Z_SEEKBUFSIZE) size = (int)offset;
 
 	size = gzread(file, s->outbuf, (uInt)size);
 	if (size <= 0) return -1L;
