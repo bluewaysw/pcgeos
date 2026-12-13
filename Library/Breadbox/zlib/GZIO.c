@@ -8,6 +8,8 @@
 /* @(#) $Id$ */
 
 #include <Ansi/stdio.h>
+#include <heap.h>
+#include <ec.h>
 
 #include "zutil.h"
 
@@ -534,21 +536,33 @@ int ZEXPORT gzwrite (file, buf, len)
 
 int ZEXPORTVA gzprintf (gzFile file, const char *format, /* args */ ...)
 {
-    char buf[Z_PRINTF_BUFSIZE];
+    MemHandle bufH;
+    char *buf;
     va_list va;
     int len;
 
+    /* GEOS: the buffer is a heap block, a 4 KB stack array overflows the thread stack. */
+    /* ATTENTION: ansic has no vsnprintf, thus text of Z_PRINTF_BUFSIZE or more chars */
+    /* overflows the buffer (as zlib 1.1.3 without vsnprintf). Callers must keep it shorter. */
+    /* Upgrade path: use vsnprintf when ansic gets it. */
+    bufH = MemAlloc(Z_PRINTF_BUFSIZE, HF_SWAPABLE, HAF_ZERO_INIT);
+    if (bufH == 0) return 0;
+    buf = (char *)MemLock(bufH);
+
     va_start(va, format);
 #ifdef HAS_vsnprintf
-    (void)vsnprintf(buf, sizeof(buf), format, va);
+    (void)vsnprintf(buf, Z_PRINTF_BUFSIZE, format, va);
 #else
     (void)vsprintf(buf, format, va);
 #endif
     va_end(va);
     len = strlen(buf); /* some *sprintf don't return the nb of bytes written */
-    if (len <= 0) return 0;
+    EC_ERROR_IF(len >= Z_PRINTF_BUFSIZE, ERROR_GZPRINTF_BUFFER_OVERFLOW);
+    if (len > 0) len = gzwrite(file, buf, (unsigned)len);
+    else len = 0;
 
-    return gzwrite(file, buf, (unsigned)len);
+    MemFree(bufH);
+    return len;
 }
 #else /* not ANSI C */
 

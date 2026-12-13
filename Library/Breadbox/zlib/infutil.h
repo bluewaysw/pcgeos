@@ -86,14 +86,6 @@ struct inflate_blocks_state {
 
  #ifdef __GEOS__
 
-  typedef enum {
-    /* Stream access while the window buf is already locked, which is unexpected. */
-    ERROR_SLIDING_WINDOW_ALREAEDY_LOCKED,
-    /* Stream access while the window buf is not locked, which is required. */
-    ERROR_SLIDING_WINDOW_UNLOCKED
-  } FatalErrors;
-  extern FatalErrors shme;  /* For swat to use. */
-
   #define IF_GEOS_LOCK_SLIDING_WINDOW(s) { \
     /* if s->window is NOT 0 as of now, something is wrong, fatal error */ \
     EC_ERROR_IF(s->window != (Bytef*) 0, ERROR_SLIDING_WINDOW_ALREAEDY_LOCKED); \

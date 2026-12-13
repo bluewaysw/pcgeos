@@ -35,6 +35,19 @@ typedef unsigned short ush;
 typedef ush FAR ushf;
 typedef unsigned long  ulg;
 
+#ifdef __GEOS__
+  /* EC fatal error codes of the zlib geode. Add new codes only at the end. */
+  typedef enum {
+    /* Stream access while the window buf is already locked, which is unexpected. */
+    ERROR_SLIDING_WINDOW_ALREAEDY_LOCKED,
+    /* Stream access while the window buf is not locked, which is required. */
+    ERROR_SLIDING_WINDOW_UNLOCKED,
+    /* gzprintf: the formatted text did not fit into Z_PRINTF_BUFSIZE, memory is damaged. */
+    ERROR_GZPRINTF_BUFFER_OVERFLOW
+  } FatalErrors;
+  extern FatalErrors shme;  /* For swat to use. */
+#endif
+
 extern const char *z_errmsg[10]; /* indexed by 2-zlib_error */
 /* (size given to avoid silly warnings with Visual C++) */
 
