@@ -352,7 +352,7 @@ uInt  dictLength;
 
   if (length >= ((uInt)1<<Z_STATE->wbits))
   {
-    length = (1<<Z_STATE->wbits)-1;
+    length = ((uInt)1<<Z_STATE->wbits)-1;
     dictionary += dictLength - length;
   }
 
