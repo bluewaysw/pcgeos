@@ -1205,7 +1205,12 @@ local void copy_block(s, buf, len, header)
 #ifdef DEBUG
     s->bits_sent += (ulg)len<<3;
 #endif
-    while (len--) {
-        put_byte(s, *buf++);
+    /* buf is in the window, pending_buf is a separate block: no overlap. */
+    /* An empty block (sync flush) gives buf == NULL, thus no copy for len 0. */
+    if (len != 0) {
+        EC_BOUNDS(&(s->pending_buf[s->pending]));
+        EC_BOUNDS(&(s->pending_buf[s->pending + len - 1]));
+        zmemcpy(s->pending_buf + s->pending, (Bytef *)buf, len);
+        s->pending += len;
     }
 }
