@@ -1050,6 +1050,32 @@ int _tr_tally (s, dist, lc)
 /* ===========================================================================
  * Send the block data compressed using the given Huffman trees
  */
+
+/* send_bits for compress_block(): the bit buffer and the output pointer are local variables. */
+#ifdef DEBUG
+#  define bits_sent_local(n) {s->bits_sent += (ulg)(n);}
+#else
+#  define bits_sent_local(n)
+#endif
+#define send_bits_local(value, length) \
+{ int len = length;\
+  bits_sent_local(len);\
+  if (bivalid > (int)Buf_size - len) {\
+    int val = value;\
+    bibuf |= (val << bivalid);\
+    EC_BOUNDS(outP);\
+    EC_BOUNDS(outP + 1);\
+    *outP++ = (uch)(bibuf & 0xff);\
+    *outP++ = (uch)(bibuf >> 8);\
+    bibuf = (ush)val >> (Buf_size - bivalid);\
+    bivalid += len - Buf_size;\
+  } else {\
+    bibuf |= (value) << bivalid;\
+    bivalid += len;\
+  }\
+}
+#define send_code_local(c, tree) send_bits_local(tree[c].Code, tree[c].Len)
+
 local void compress_block(s, ltree, dtree)
     deflate_state *s;
     ct_data *ltree; /* literal tree */
@@ -1060,41 +1086,49 @@ local void compress_block(s, ltree, dtree)
     unsigned lx = 0;    /* running index in l_buf */
     unsigned code;      /* the code to send */
     int extra;          /* number of extra bits to send */
+    ush bibuf = s->bi_buf;      /* local copy of s->bi_buf */
+    int bivalid = s->bi_valid;  /* local copy of s->bi_valid */
+    uchf *outP = s->pending_buf + s->pending; /* next free byte in pending_buf */
 
     if (s->last_lit != 0) do {
         dist = s->d_buf[lx];
         lc = s->l_buf[lx++];
         if (dist == 0) {
-            send_code(s, lc, ltree); /* send a literal byte */
+            send_code_local(lc, ltree); /* send a literal byte */
             Tracecv(isgraph(lc), (stderr," '%c' ", lc));
         } else {
             /* Here, lc is the match length - MIN_MATCH */
             code = _length_code[lc];
-            send_code(s, code+LITERALS+1, ltree); /* send the length code */
+            send_code_local(code+LITERALS+1, ltree); /* send the length code */
             extra = extra_lbits[code];
             if (extra != 0) {
                 lc -= inflate_lbase[code] - MIN_MATCH; /* lc is the length - MIN_MATCH */
-                send_bits(s, lc, extra);       /* send the extra length bits */
+                send_bits_local(lc, extra);    /* send the extra length bits */
             }
             dist--; /* dist is now the match distance - 1 */
             code = d_code(dist);
             Assert (code < D_CODES, "bad d_code");
 
-            send_code(s, code, dtree);       /* send the distance code */
+            send_code_local(code, dtree);    /* send the distance code */
             extra = extra_dbits[code];
             if (extra != 0) {
                 dist -= inflate_dbase[code] - 1;    /* dist is the distance - 1 */
-                send_bits(s, dist, extra);   /* send the extra distance bits */
+                send_bits_local(dist, extra); /* send the extra distance bits */
             }
         } /* literal or match pair ? */
 
         /* Check that the overlay between pending_buf and d_buf+l_buf is ok: */
-        Assert(s->pending < s->lit_bufsize + 2*lx, "pendingBuf overflow");
+        Assert((unsigned)(outP - s->pending_buf) < s->lit_bufsize + 2*lx, "pendingBuf overflow");
 
     } while (lx < s->last_lit);
 
-    send_code(s, END_BLOCK, ltree);
+    send_code_local(END_BLOCK, ltree);
     s->last_eob_len = ltree[END_BLOCK].Len;
+
+    /* Write the local copies back. outP and pending_buf are in the same block. */
+    s->pending = (unsigned)(outP - s->pending_buf);
+    s->bi_buf = bibuf;
+    s->bi_valid = bivalid;
 }
 
 /* ===========================================================================
