@@ -65,7 +65,7 @@ local int do_flush        OF((gzFile file, int flush));
 local int    get_byte     OF((gz_stream *s));
 local void   check_header OF((gz_stream *s));
 local int    destroy      OF((gz_stream *s));
-local void   putLong      OF((FILE *file, uLong x));
+local int    putLong      OF((FILE *file, uLong x));
 local uLong  getLong      OF((gz_stream *s));
 
 /* ===========================================================================
@@ -450,7 +450,8 @@ int ZEXPORT gzread (file, buf, len)
                  * be different from s->stream.total_out) in case of
 		 * concatenated .gz files. Check for such files:
 		 */
-		check_header(s);
+		/* A cut ISIZE gives Z_DATA_ERROR: do not let check_header overwrite it. */
+		if (s->z_err != Z_DATA_ERROR) check_header(s);
 		if (s->z_err == Z_OK) {
 		    uLong total_in = s->stream.total_in;
 		    uLong total_out = s->stream.total_out;
@@ -750,6 +751,7 @@ z_off_t ZEXPORT gzseek (file, offset, whence)
 	s->stream.next_in = s->inbuf;
         if (fseek(s->file, offset, SEEK_SET) < 0) return -1L;
 
+	s->z_eof = 0; /* the next read sets it again at the end of the file */
 	s->stream.total_in = s->stream.total_out = (uLong)offset;
 	return offset;
     }
@@ -794,6 +796,7 @@ int ZEXPORT gzrewind (file)
     s->crc = crc32(0L, Z_NULL, 0);
 	
     if (s->startpos == 0) { /* not a compressed file */
+	s->stream.total_in = s->stream.total_out = 0; /* inflateReset does this for a gzip file */
 #ifdef __GEOS__
         fseek(s->file, 0, SEEK_SET);
 #else
@@ -830,20 +833,21 @@ int ZEXPORT gzeof (file)
 }
 
 /* ===========================================================================
-   Outputs a long in LSB order to the given file
+   Outputs a long in LSB order to the given file. Returns 0 on a write error.
 */
-local void putLong (file, x)
+local int putLong (file, x)
     FILE *file;
     uLong x;
 {
 #ifdef __GEOS__
-    fwrite(&x, 4, 1, file);
+    return fwrite(&x, 4, 1, file) == 1;
 #else
     int n;
     for (n = 0; n < 4; n++) {
-        fputc((int)(x & 0xff), file);
+        if (fputc((int)(x & 0xff), file) == EOF) return 0;
         x >>= 8;
     }
+    return 1;
 #endif
 }
 
@@ -884,8 +888,10 @@ int ZEXPORT gzclose (file)
         err = do_flush (file, Z_FINISH);
         if (err != Z_OK) return destroy((gz_stream*)file);
 
-        putLong (s->file, s->crc);
-        putLong (s->file, s->stream.total_in);
+        /* A write error here gives a damaged file: report it through destroy. */
+        if (!putLong (s->file, s->crc) || !putLong (s->file, s->stream.total_in)) {
+            s->z_err = Z_ERRNO;
+        }
 #endif
     }
     return destroy((gz_stream*)file);
