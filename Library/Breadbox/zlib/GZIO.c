@@ -101,6 +101,10 @@ local gzFile gz_open (path, mode, fd)
     s->stream.next_in = s->inbuf = Z_NULL;
     s->stream.next_out = s->outbuf = Z_NULL;
     s->stream.avail_in = s->stream.avail_out = 0;
+    /* A plain file gets no inflateInit2, thus set the fields that it sets. destroy reads state. */
+    s->stream.state = Z_NULL;
+    s->stream.msg = Z_NULL;
+    s->stream.total_in = s->stream.total_out = 0;
     s->file = NULL;
     s->z_err = Z_OK;
     s->z_eof = 0;
@@ -145,17 +149,10 @@ local gzFile gz_open (path, mode, fd)
         }
     } else {
         s->stream.next_in  = s->inbuf = (Byte*)ALLOC(Z_BUFSIZE);
-
-        err = inflateInit2(&(s->stream), -MAX_WBITS);
-        /* windowBits is passed < 0 to tell that there is no zlib header.
-         * Note that in this case inflate *requires* an extra "dummy" byte
-         * after the compressed stream in order to complete decompression and
-         * return Z_STREAM_END. Here the gzip CRC32 ensures that 4 bytes are
-         * present after the compressed stream.
-         */
-        if (err != Z_OK || s->inbuf == Z_NULL) {
+        if (s->inbuf == Z_NULL) {
             return destroy(s), (gzFile)Z_NULL;
         }
+        /* inflateInit2 follows after check_header: a plain file needs no inflate state. */
     }
     s->stream.avail_out = Z_BUFSIZE;
 
@@ -189,6 +186,20 @@ local gzFile gz_open (path, mode, fd)
     } else {
 	check_header(s); /* skip the .gz header */
 	s->startpos = (ftell(s->file) - s->stream.avail_in);
+
+	/* transparent is never reset, thus inflate and inflateReset are never called without a state. */
+	if (!s->transparent) {
+	    err = inflateInit2(&(s->stream), -MAX_WBITS);
+	    /* windowBits is passed < 0 to tell that there is no zlib header.
+	     * Note that in this case inflate *requires* an extra "dummy" byte
+	     * after the compressed stream in order to complete decompression and
+	     * return Z_STREAM_END. Here the gzip CRC32 ensures that 4 bytes are
+	     * present after the compressed stream.
+	     */
+	    if (err != Z_OK) {
+		return destroy(s), (gzFile)Z_NULL;
+	    }
+	}
     }
     
     return (gzFile)s;
