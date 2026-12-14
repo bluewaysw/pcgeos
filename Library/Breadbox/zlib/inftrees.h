@@ -54,8 +54,10 @@ typedef struct {
    inflate_table() calls in inflate.c and infback.c.  If the root table size is
    changed, then these maximum sizes would be need to be recalculated and
    updated. */
-#define ENOUGH_LENS 852
-#define ENOUGH_DISTS 592
+/* GEOS uses root table sizes 8 and 7 (inflate.c) to make codes[] smaller:
+   "enough 286 8 15" returns 660 and "enough 30 7 15" returns 400, 1060 in total. */
+#define ENOUGH_LENS 660
+#define ENOUGH_DISTS 400
 #define ENOUGH (ENOUGH_LENS+ENOUGH_DISTS)
 
 /* Type of code to build for inflate_table() */
