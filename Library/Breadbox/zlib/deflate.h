@@ -279,11 +279,9 @@ void _tr_stored_block OF((deflate_state *s, charf *buf, ulg stored_len,
                           int eof));
 
 #define d_code(dist) \
-   ((dist) < 256 ? _dist_code[dist] : _dist_code[256+((dist)>>7)])
-/* Mapping from a distance to a distance code. dist is the distance - 1 and
- * must not have side effects. _dist_code[256] and _dist_code[257] are never
- * used.
- */
+   ((dist) < 256 ? _dist_code[dist] : _dist_code[(dist)>>7] + 14)
+/* Mapping from a distance to a distance code. dist is the distance - 1 and must not have side effects. */
+/* For dist >= 256, dist>>7 is 2 .. 255; the code is the code of dist>>7 plus 14 (2 codes per shifted bit). */
 
 #ifndef DEBUG
 /* Inline versions of _tr_tally for speed: */
