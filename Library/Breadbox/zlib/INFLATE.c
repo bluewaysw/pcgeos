@@ -371,22 +371,30 @@ local int updatewindow(z_streamp strm, const Bytef *end, unsigned copy) {
         bits = 0; \
     } while (0)
 
+/* GEOS: PULLBYTE() and NEEDBITS() do not pull the input bytes themselves.
+   They set pullneed and jump to inf_pull in inflateRun(). inf_pull pulls
+   bytes until bits >= pullneed (or goes to inf_leave if there is no more
+   input) and then starts the current mode again. Each place that uses these
+   macros must be safe to start again, but zlib already requires that: if the
+   input stops at that place, the next inflate() call starts the mode again.
+   Each macro expansion was about 80 bytes, now it is about 20 bytes. */
+
 /* Get a byte of input into the bit accumulator, or return from inflate()
    if there is no input available. */
 #define PULLBYTE() \
     do { \
-        if (have == 0) goto inf_leave; \
-        have--; \
-        hold += (unsigned long)(*next++) << bits; \
-        bits += 8; \
+        pullneed = bits + 8; \
+        goto inf_pull; \
     } while (0)
 
 /* Assure that there are at least n bits in the bit accumulator.  If there is
    not enough available input to do that, then return from inflate(). */
 #define NEEDBITS(n) \
     do { \
-        while (bits < (unsigned)(n)) \
-            PULLBYTE(); \
+        if (bits < (unsigned)(n)) { \
+            pullneed = (unsigned)(n); \
+            goto inf_pull; \
+        } \
     } while (0)
 
 /* Return the low n bits of the bit accumulator (n < 16) */
@@ -497,6 +505,7 @@ local int inflateRun(z_streamp strm, int flush) {
     unsigned have, left;        /* available input and output */
     unsigned long hold;         /* bit buffer */
     unsigned bits;              /* bits in bit buffer */
+    unsigned pullneed;          /* GEOS: bits that inf_pull must get */
     unsigned in, out;           /* save starting available input and output */
     unsigned copy;              /* number of stored or match bytes to copy */
     unsigned char FAR *from;    /* where to copy match bytes from */
@@ -520,7 +529,7 @@ local int inflateRun(z_streamp strm, int flush) {
     in = have;
     out = left;
     ret = Z_OK;
-    for (;;)
+    for (;;) {
         switch (state->mode) {
         case HEAD:
             if (state->wrap == 0) {
@@ -1122,6 +1131,18 @@ local int inflateRun(z_streamp strm, int flush) {
         default:
             return Z_STREAM_ERROR;
         }
+        continue;
+
+        /* GEOS: shared byte pull of NEEDBITS() and PULLBYTE(), then the
+           current mode starts again. */
+    inf_pull:
+        while (bits < pullneed) {
+            if (have == 0) goto inf_leave;
+            have--;
+            hold += (unsigned long)(*next++) << bits;
+            bits += 8;
+        }
+    }
 
     /*
        Return from inflate(), updating the total counts and the check value.
