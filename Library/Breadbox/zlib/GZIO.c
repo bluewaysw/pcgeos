@@ -128,6 +128,8 @@ local gzFile gz_open (path, mode, fd)
 	  strategy = Z_FILTERED;
 	} else if (*p == 'h') {
 	  strategy = Z_HUFFMAN_ONLY;
+	} else if (*p == 'b') {
+	  /* Binary is the only file mode; ansic fopen does not accept b. */
 	} else {
 	    *m++ = *p; /* copy the mode */
 	}
