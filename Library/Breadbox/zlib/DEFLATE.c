@@ -86,6 +86,7 @@ local void flush_pending  OF((z_streamp strm));
 local int read_buf        OF((z_streamp strm, Bytef *buf, unsigned size));
 local voidpf deflate_zalloc OF((z_streamp strm, unsigned items, unsigned size));
 local void deflate_try_free OF((z_streamp strm, voidpf p));
+local int deflate_alloc_bufs OF((z_streamp strm, deflate_state *s));
 #ifdef ASMV
       void match_init OF((void)); /* asm code initialization */
       uInt longest_match  OF((deflate_state *s, IPos cur_match));
@@ -210,6 +211,38 @@ local void deflate_try_free(strm, p)
     TRY_FREE(strm, p);
 }
 
+/* ===========================================================================
+ * Allocate window, prev, head and pending_buf for deflateInit2_() and
+ * deflateCopy(). w_size, hash_size and lit_bufsize must be set. If an
+ * allocation fails, free the stream state with deflateEnd() and return
+ * Z_MEM_ERROR.
+ */
+local int deflate_alloc_bufs(strm, s)
+    z_streamp strm;
+    deflate_state *s;
+{
+    ushf *overlay;
+    /* We overlay pending_buf and d_buf+l_buf. This works since the average
+     * output size for (length,distance) codes is <= 24 bits.
+     */
+
+    s->window = (Bytef *) deflate_zalloc(strm, s->w_size, 2*sizeof(Byte));
+    s->prev   = (Posf *)  deflate_zalloc(strm, s->w_size, sizeof(Pos));
+    s->head   = (Posf *)  deflate_zalloc(strm, s->hash_size, sizeof(Pos));
+    overlay = (ushf *) deflate_zalloc(strm, s->lit_bufsize, sizeof(ush)+2);
+    s->pending_buf = (uchf *) overlay;
+
+    if (s->window == Z_NULL || s->prev == Z_NULL || s->head == Z_NULL ||
+        s->pending_buf == Z_NULL) {
+        s->status = INIT_STATE; /* prevent an abort in deflateEnd() */
+        deflateEnd(strm);
+        return Z_MEM_ERROR;
+    }
+    s->d_buf = overlay + s->lit_bufsize/sizeof(ush);
+    s->l_buf = s->pending_buf + (1+sizeof(ush))*s->lit_bufsize;
+    return Z_OK;
+}
+
 /* ========================================================================= */
 int ZEXPORT deflateInit_(strm, level, version, stream_size)
     z_streamp strm;
@@ -239,11 +272,6 @@ int ZEXPORT deflateInit2_(strm, level, method, windowBits, memLevel, strategy,
     static alloc_func pf_zcalloc = zcalloc;
     static free_func pf_zcfree = zcfree;
     static const char* my_version = ZLIB_VERSION;
-
-    ushf *overlay;
-    /* We overlay pending_buf and d_buf+l_buf. This works since the average
-     * output size for (length,distance) codes is <= 24 bits.
-     */
 
     if (version == Z_NULL || version[0] != my_version[0] ||
         stream_size != sizeof(z_stream)) {
@@ -287,26 +315,13 @@ int ZEXPORT deflateInit2_(strm, level, method, windowBits, memLevel, strategy,
     s->hash_mask = s->hash_size - 1;
     s->hash_shift =  ((s->hash_bits+MIN_MATCH-1)/MIN_MATCH);
 
-    s->window = (Bytef *) deflate_zalloc(strm, s->w_size, 2*sizeof(Byte));
-    s->prev   = (Posf *)  deflate_zalloc(strm, s->w_size, sizeof(Pos));
-    s->head   = (Posf *)  deflate_zalloc(strm, s->hash_size, sizeof(Pos));
-
     s->lit_bufsize = 1 << (memLevel + 6); /* 16K elements by default */
-
-    overlay = (ushf *) deflate_zalloc(strm, s->lit_bufsize, sizeof(ush)+2);
-    s->pending_buf = (uchf *) overlay;
     s->pending_buf_size = (ulg)s->lit_bufsize * (sizeof(ush)+2L);
 
-    if (s->window == Z_NULL || s->prev == Z_NULL || s->head == Z_NULL ||
-        s->pending_buf == Z_NULL) {
+    if (deflate_alloc_bufs(strm, s) != Z_OK) {
 	strm->msg = (char*)ERR_MSG(Z_MEM_ERROR);
-	// prevent deflateEnd() from abort
-	STRM_STATE->status = INIT_STATE;
-	deflateEnd (strm);
 	return Z_MEM_ERROR;
     }
-    s->d_buf = overlay + s->lit_bufsize/sizeof(ush);
-    s->l_buf = s->pending_buf + (1+sizeof(ush))*s->lit_bufsize;
 
     s->level = level;
     s->strategy = strategy;
@@ -638,7 +653,6 @@ int ZEXPORT deflateCopy (dest, source)
 #else
     deflate_state *ds;
     deflate_state *ss;
-    ushf *overlay;
 
 
     if (source == Z_NULL || dest == Z_NULL || source->state == Z_NULL) {
@@ -655,19 +669,7 @@ int ZEXPORT deflateCopy (dest, source)
     *ds = *ss;
     ds->strm = dest;
 
-    ds->window = (Bytef *) deflate_zalloc(dest, ds->w_size, 2*sizeof(Byte));
-    ds->prev   = (Posf *)  deflate_zalloc(dest, ds->w_size, sizeof(Pos));
-    ds->head   = (Posf *)  deflate_zalloc(dest, ds->hash_size, sizeof(Pos));
-    overlay = (ushf *) deflate_zalloc(dest, ds->lit_bufsize, sizeof(ush)+2);
-    ds->pending_buf = (uchf *) overlay;
-
-    if (ds->window == Z_NULL || ds->prev == Z_NULL || ds->head == Z_NULL ||
-        ds->pending_buf == Z_NULL) {
-	// prevent deflateEnd() from abort
-	ds->status = INIT_STATE;
-	deflateEnd (dest);
-        return Z_MEM_ERROR;
-    }
+    if (deflate_alloc_bufs(dest, ds) != Z_OK) return Z_MEM_ERROR;
     /* following zmemcpy do not work for 16-bit MSDOS */
     zmemcpy(ds->window, ss->window, ds->w_size * 2 * sizeof(Byte));
     zmemcpy(ds->prev, ss->prev, ds->w_size * sizeof(Pos));
@@ -675,8 +677,6 @@ int ZEXPORT deflateCopy (dest, source)
     zmemcpy(ds->pending_buf, ss->pending_buf, (uInt)ds->pending_buf_size);
 
     ds->pending_out = ds->pending_buf + (ss->pending_out - ss->pending_buf);
-    ds->d_buf = overlay + ds->lit_bufsize/sizeof(ush);
-    ds->l_buf = ds->pending_buf + (1+sizeof(ush))*ds->lit_bufsize;
 
     ds->l_desc.dyn_tree = ds->dyn_ltree;
     ds->d_desc.dyn_tree = ds->dyn_dtree;
