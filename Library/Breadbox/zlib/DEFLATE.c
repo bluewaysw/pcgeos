@@ -1087,9 +1087,10 @@ local void fill_window(s)
  * IN assertion: strstart is set to the end of the current match.
  */
 /* A function and not a macro: it runs once for each block, and each macro expansion costs much code. */
-local void flush_block_only OF((deflate_state *s, int eof));
+/* Return 1 if the output buffer is full after the flush, else 0. */
+local int flush_block_only OF((deflate_state *s, int eof));
 
-local void flush_block_only(s, eof)
+local int flush_block_only(s, eof)
     deflate_state *s;
     int eof;
 {
@@ -1101,14 +1102,14 @@ local void flush_block_only(s, eof)
    s->block_start = s->strstart;
    flush_pending(s->strm);
    Tracev((stderr,"[FLUSH]"));
+   return s->strm->avail_out == 0;
 }
 
 #define FLUSH_BLOCK_ONLY(s, eof) flush_block_only(s, eof)
 
 /* Same but force premature exit if necessary. */
 #define FLUSH_BLOCK(s, eof) { \
-   FLUSH_BLOCK_ONLY(s, eof); \
-   if (s->strm->avail_out == 0) return (eof) ? finish_started : need_more; \
+   if (FLUSH_BLOCK_ONLY(s, eof)) return (eof) ? finish_started : need_more; \
 }
 
 /* ===========================================================================
