@@ -51,6 +51,11 @@
 
 #include "deflate.h"
 
+/* x86 permits word reads at odd addresses: longest_match() compares 2 bytes at a time. */
+#if defined(__GEOS__) && !defined(UNALIGNED_OK)
+#  define UNALIGNED_OK
+#endif
+
 
 const char deflate_copyright[] =
    " deflate 1.1.3 Copyright 1995-1998 Jean-loup Gailly ";
