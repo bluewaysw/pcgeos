@@ -87,13 +87,6 @@ local const uch bl_order[BL_CODES]
 #if defined(GEN_TREES_H) || !defined(STDC)
 /* non ANSI compilers may not accept trees.h */
 
-local ct_data static_ltree[L_CODES+2];
-/* The static literal tree. Since the bit lengths are imposed, there is no
- * need for the L_CODES extra codes used during heap construction. However
- * The codes 286 and 287 are needed to build a canonical tree (see _tr_init
- * below).
- */
-
 uch _dist_code[DIST_CODE_LEN];
 /* Distance codes. The first 256 values correspond to the distances
  * 3 .. 258, the last 256 values correspond to the top 8 bits of
@@ -122,7 +115,8 @@ typedef struct trees_static_tree_desc_s {
 } trees_static_tree_desc;
 
 local trees_static_tree_desc  static_l_desc =
-{static_ltree, extra_lbits, LITERALS+1, L_CODES, MAX_BITS};
+{(const ct_data *)0, extra_lbits, LITERALS+1, L_CODES, MAX_BITS};
+/* The static literal tree has no table: static_lit_tree() makes it when a block needs it. */
 
 local trees_static_tree_desc  static_d_desc =
 {(const ct_data *)0, extra_dbits, 0,   D_CODES, MAX_BITS};
@@ -140,6 +134,8 @@ local void init_block     OF((deflate_state *s));
 local void pqdownheap     OF((deflate_state *s, ct_data *tree, int k));
 local void gen_bitlen     OF((deflate_state *s, tree_desc *desc));
 local void gen_codes      OF((ct_data *tree, int max_code, ushf *bl_count));
+local void static_lit_tree OF((deflate_state *s));
+local int  static_lit_len OF((int n));
 local void build_tree     OF((deflate_state *s, tree_desc *desc));
 local void scan_tree      OF((deflate_state *s, ct_data *tree, int max_code));
 local void send_tree      OF((deflate_state *s, ct_data *tree, int max_code));
@@ -237,17 +233,13 @@ local void tr_static_init()
 #if defined(GEN_TREES_H) || !defined(STDC)
     static int static_init_done = 0;
     int n;        /* iterates over tree elements */
-    int bits;     /* bit counter */
     int length;   /* length value */
     int code;     /* code value */
     int dist;     /* distance index */
-    ush bl_count[MAX_BITS+1];
-    /* number of codes at each bit length for an optimal tree */
 
     if (static_init_done) return;
 
     /* For some embedded targets, global variables are not initialized: */
-    static_l_desc.static_tree = static_ltree;
     static_l_desc.extra_bits = extra_lbits;
     static_d_desc.extra_bits = extra_dbits;
     static_bl_desc.extra_bits = extra_blbits;
@@ -284,19 +276,6 @@ local void tr_static_init()
         }
     }
     Assert (dist == 256, "tr_static_init: 256+dist != 512");
-
-    /* Construct the codes of the static literal tree */
-    for (bits = 0; bits <= MAX_BITS; bits++) bl_count[bits] = 0;
-    n = 0;
-    while (n <= 143) static_ltree[n++].Len = 8, bl_count[8]++;
-    while (n <= 255) static_ltree[n++].Len = 9, bl_count[9]++;
-    while (n <= 279) static_ltree[n++].Len = 7, bl_count[7]++;
-    while (n <= 287) static_ltree[n++].Len = 8, bl_count[8]++;
-    /* Codes 286 and 287 do not exist, but we must include them in the
-     * tree construction to get a canonical Huffman tree (longest code
-     * all ones)
-     */
-    gen_codes((ct_data *)static_ltree, L_CODES+1, bl_count);
     static_init_done = 1;
 
 #  ifdef GEN_TREES_H
@@ -325,12 +304,6 @@ void gen_trees_header()
     Assert (header != NULL, "Can't open trees.h");
     fprintf(header,
 	    "/* header created automatically with -DGEN_TREES_H */\n\n");
-
-    fprintf(header, "local const ct_data static_ltree[L_CODES+2] = {\n");
-    for (i = 0; i < L_CODES+2; i++) {
-	fprintf(header, "{{%3u},{%3u}}%s", static_ltree[i].Code,
-		static_ltree[i].Len, SEPARATOR(i, L_CODES+1, 5));
-    }
 
     fprintf(header, "const uch _dist_code[DIST_CODE_LEN] = {\n");
     for (i = 0; i < DIST_CODE_LEN; i++) {
@@ -589,7 +562,7 @@ local void gen_codes (tree, max_code, bl_count)
         /* Now reverse the bits */
         tree[n].Code = bi_reverse(next_code[len]++, len);
 
-        Tracecv(tree != static_ltree, (stderr,"\nn %3d %c l %2d c %4x (%x) ",
+        Tracecv(tree != (ct_data *)0, (stderr,"\nn %3d %c l %2d c %4x (%x) ",
              n, (isgraph(n) ? n : ' '), len, tree[n].Code, next_code[len]-1));
     }
 }
@@ -878,7 +851,7 @@ void _tr_align(s)
     deflate_state *s;
 {
     send_bits(s, STATIC_TREES<<1, 3);
-    send_code(s, END_BLOCK, static_ltree);
+    send_bits(s, 0, 7); /* static code of END_BLOCK: 7 zero bits */
 #ifdef DEBUG
     s->compressed_len += 10L; /* 3 for block type, 7 for EOB */
 #endif
@@ -890,13 +863,39 @@ void _tr_align(s)
      */
     if (1 + s->last_eob_len + 10 - s->bi_valid < 9) {
         send_bits(s, STATIC_TREES<<1, 3);
-        send_code(s, END_BLOCK, static_ltree);
+        send_bits(s, 0, 7); /* static code of END_BLOCK: 7 zero bits */
 #ifdef DEBUG
         s->compressed_len += 10L;
 #endif
         bi_flush(s);
     }
     s->last_eob_len = 7;
+}
+
+/* Return the bit length of static literal/length code n (RFC 1951, 3.2.6). */
+local int static_lit_len(n)
+    int n;
+{
+    if (n < 144) return 8;
+    if (n < 256) return 9;
+    if (n < 280) return 7;
+    return 8;
+}
+
+/* Put the static literal tree into dyn_ltree; it replaces the static_ltree table. */
+/* dyn_ltree and bl_count are free here: init_block() clears dyn_ltree, gen_bitlen() sets bl_count again. */
+local void static_lit_tree(s)
+    deflate_state *s;
+{
+    int n;
+
+    for (n = 0; n <= MAX_BITS; n++) s->bl_count[n] = 0;
+    s->bl_count[7] = 24;
+    s->bl_count[8] = 144 + 8;
+    s->bl_count[9] = 112;
+    for (n = 0; n <= L_CODES+1; n++) s->dyn_ltree[n].Len = (ush)static_lit_len(n);
+    /* Codes 286 and 287 do not exist, but they make the tree canonical (longest code all ones). */
+    gen_codes((ct_data *)s->dyn_ltree, L_CODES+1, s->bl_count);
 }
 
 /* ===========================================================================
@@ -911,13 +910,20 @@ void _tr_flush_block(s, buf, stored_len, eof)
 {
     ulg opt_lenb, static_lenb; /* opt_len and static_len in bytes */
     int max_blindex = 0;  /* index of last bit length code of non zero freq */
-    int n;                /* iterates over the distance codes */
+    int n;                /* iterates over the literal and distance codes */
 
     /* Build the Huffman trees unless a stored block is forced */
     if (s->level > 0) {
 
 	 /* Check if the file is ascii or binary */
 	if (s->data_type == Z_UNKNOWN) set_data_type(s);
+
+	/* Static literal codes: 0-143 8 bits, 144-255 9 bits, 256-279 7 bits, 280-287 8 bits. */
+	/* Count them before build_tree, because gen_codes overwrites Freq. */
+	for (n = 0; n < L_CODES; n++) {
+	    s->static_len += (ulg)s->dyn_ltree[n].Freq *
+		(static_lit_len(n) + (n > LITERALS ? extra_lbits[n - LITERALS - 1] : 0));
+	}
 
 	/* Construct the literal and distance trees */
 	build_tree(s, (tree_desc *)(&(s->l_desc)));
@@ -982,7 +988,8 @@ void _tr_flush_block(s, buf, stored_len, eof)
             s->dyn_dtree[n].Code = (ush)bi_reverse((unsigned)n, 5);
             s->dyn_dtree[n].Len = 5;
         }
-        compress_block(s, (ct_data *)static_ltree, (ct_data *)s->dyn_dtree);
+        static_lit_tree(s);
+        compress_block(s, (ct_data *)s->dyn_ltree, (ct_data *)s->dyn_dtree);
 #ifdef DEBUG
         s->compressed_len += 3 + s->static_len;
 #endif
