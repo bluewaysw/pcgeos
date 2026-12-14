@@ -93,15 +93,13 @@ uch _dist_code[DIST_CODE_LEN];
 uch _length_code[MAX_MATCH-MIN_MATCH+1];
 /* length code for each normalized match length (0 == MIN_MATCH) */
 
-local uch base_length[LENGTH_CODES];
-/* First normalized length for each code (0 = MIN_MATCH) */
-
-local int base_dist[D_CODES];
-/* First normalized distance for each code (0 = distance of 1) */
-
 #else
 #  include "trees.h"
 #endif /* GEN_TREES_H */
+
+extern const unsigned short FAR inflate_lbase[];
+extern const unsigned short FAR inflate_dbase[];
+/* Base tables of inflate (INFTREES.c): first length of a length code, first distance of a distance code. */
 
 typedef struct trees_static_tree_desc_s {
     const ct_data *static_tree;  /* static tree or NULL */
@@ -244,7 +242,6 @@ local void tr_static_init()
     /* Initialize the mapping length (0..255) -> length code (0..28) */
     length = 0;
     for (code = 0; code < LENGTH_CODES-1; code++) {
-        base_length[code] = length;
         for (n = 0; n < (1<<extra_lbits[code]); n++) {
             _length_code[length++] = (uch)code;
         }
@@ -259,7 +256,6 @@ local void tr_static_init()
     /* Initialize the mapping dist (0..32K) -> dist code (0..29) */
     dist = 0;
     for (code = 0 ; code < 16; code++) {
-        base_dist[code] = dist;
         for (n = 0; n < (1<<extra_dbits[code]); n++) {
             _dist_code[dist++] = (uch)code;
         }
@@ -267,7 +263,6 @@ local void tr_static_init()
     Assert (dist == 256, "tr_static_init: dist != 256");
     dist >>= 7; /* from now on, all distances are divided by 128 */
     for ( ; code < D_CODES; code++) {
-        base_dist[code] = dist << 7;
         dist += 1 << (extra_dbits[code]-7);
     }
     Assert (dist == 256, "tr_static_init: 256+dist != 512");
@@ -310,18 +305,6 @@ void gen_trees_header()
     for (i = 0; i < MAX_MATCH-MIN_MATCH+1; i++) {
 	fprintf(header, "%2u%s", _length_code[i],
 		SEPARATOR(i, MAX_MATCH-MIN_MATCH, 20));
-    }
-
-    fprintf(header, "local const uch base_length[LENGTH_CODES] = {\n");
-    for (i = 0; i < LENGTH_CODES; i++) {
-	fprintf(header, "%1u%s", (unsigned)base_length[i],
-		SEPARATOR(i, LENGTH_CODES-1, 20));
-    }
-
-    fprintf(header, "local const int base_dist[D_CODES] = {\n");
-    for (i = 0; i < D_CODES; i++) {
-	fprintf(header, "%5u%s", base_dist[i],
-		SEPARATOR(i, D_CODES-1, 10));
     }
 
     fclose(header);
@@ -1090,7 +1073,7 @@ local void compress_block(s, ltree, dtree)
             send_code(s, code+LITERALS+1, ltree); /* send the length code */
             extra = extra_lbits[code];
             if (extra != 0) {
-                lc -= base_length[code];
+                lc -= inflate_lbase[code] - MIN_MATCH; /* lc is the length - MIN_MATCH */
                 send_bits(s, lc, extra);       /* send the extra length bits */
             }
             dist--; /* dist is now the match distance - 1 */
@@ -1100,7 +1083,7 @@ local void compress_block(s, ltree, dtree)
             send_code(s, code, dtree);       /* send the distance code */
             extra = extra_dbits[code];
             if (extra != 0) {
-                dist -= base_dist[code];
+                dist -= inflate_dbase[code] - 1;    /* dist is the distance - 1 */
                 send_bits(s, dist, extra);   /* send the extra distance bits */
             }
         } /* literal or match pair ? */
