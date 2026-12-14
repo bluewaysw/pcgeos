@@ -124,7 +124,10 @@ local trees_static_tree_desc  static_bl_desc =
  * Local (static) routines in this file.
  */
 
+#if defined(GEN_TREES_H) || !defined(STDC)
+/* Only these builds fill the tables at run time; with STDC the tables come from trees.h. */
 local void tr_static_init OF((void));
+#endif
 local void init_block     OF((deflate_state *s));
 local void pqdownheap     OF((deflate_state *s, ct_data *tree, int k));
 local void gen_bitlen     OF((deflate_state *s, tree_desc *desc));
@@ -223,9 +226,9 @@ local void send_bits(s, value, length)
 /* ===========================================================================
  * Initialize the various 'constant' tables.
  */
+#if defined(GEN_TREES_H) || !defined(STDC)
 local void tr_static_init()
 {
-#if defined(GEN_TREES_H) || !defined(STDC)
     static int static_init_done = 0;
     int n;        /* iterates over tree elements */
     int length;   /* length value */
@@ -271,8 +274,8 @@ local void tr_static_init()
 #  ifdef GEN_TREES_H
     gen_trees_header();
 #  endif
-#endif /* defined(GEN_TREES_H) || !defined(STDC) */
 }
+#endif /* defined(GEN_TREES_H) || !defined(STDC) */
 
 /* ===========================================================================
  * Genererate the file trees.h describing the static trees.
@@ -317,7 +320,9 @@ void gen_trees_header()
 void _tr_init(s)
     deflate_state *s;
 {
+#if defined(GEN_TREES_H) || !defined(STDC)
     tr_static_init();
+#endif
 
     s->l_desc.dyn_tree = s->dyn_ltree;
     s->l_desc.stat_desc = (static_tree_desc *)&static_l_desc;
@@ -996,6 +1001,8 @@ void _tr_flush_block(s, buf, stored_len, eof)
            s->compressed_len-7*eof));
 }
 
+#ifdef DEBUG
+/* Only DEBUG builds call _tr_tally(); other builds use the inline macros in deflate.h. */
 /* ===========================================================================
  * Save the match info and tally the frequency counts. Return true if
  * the current block must be flushed.
@@ -1046,6 +1053,7 @@ int _tr_tally (s, dist, lc)
      * 64K-1 bytes.
      */
 }
+#endif /* DEBUG */
 
 /* ===========================================================================
  * Send the block data compressed using the given Huffman trees

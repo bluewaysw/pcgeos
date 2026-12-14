@@ -271,7 +271,9 @@ typedef struct def_internal_state {
 
         /* in trees.c */
 void _tr_init         OF((deflate_state *s));
+#ifdef DEBUG
 int  _tr_tally        OF((deflate_state *s, unsigned dist, unsigned lc));
+#endif
 void _tr_flush_block  OF((deflate_state *s, charf *buf, ulg stored_len,
 			  int eof));
 void _tr_align        OF((deflate_state *s));
