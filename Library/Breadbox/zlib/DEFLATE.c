@@ -1065,16 +1065,24 @@ local void fill_window(s)
  * Flush the current block, with given end-of-file flag.
  * IN assertion: strstart is set to the end of the current match.
  */
-#define FLUSH_BLOCK_ONLY(s, eof) { \
-   _tr_flush_block(s, (s->block_start >= 0L ? \
-                   (charf *)&s->window[(unsigned)s->block_start] : \
-                   (charf *)Z_NULL), \
-		(ulg)((long)s->strstart - s->block_start), \
-		(eof)); \
-   s->block_start = s->strstart; \
-   flush_pending(s->strm); \
-   Tracev((stderr,"[FLUSH]")); \
+/* A function and not a macro: it runs once for each block, and each macro expansion costs much code. */
+local void flush_block_only OF((deflate_state *s, int eof));
+
+local void flush_block_only(s, eof)
+    deflate_state *s;
+    int eof;
+{
+   _tr_flush_block(s, (s->block_start >= 0L ?
+                   (charf *)&s->window[(unsigned)s->block_start] :
+                   (charf *)Z_NULL),
+		(ulg)((long)s->strstart - s->block_start),
+		eof);
+   s->block_start = s->strstart;
+   flush_pending(s->strm);
+   Tracev((stderr,"[FLUSH]"));
 }
+
+#define FLUSH_BLOCK_ONLY(s, eof) flush_block_only(s, eof)
 
 /* Same but force premature exit if necessary. */
 #define FLUSH_BLOCK(s, eof) { \
