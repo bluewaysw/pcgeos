@@ -137,7 +137,8 @@ struct inflate_state {
     unsigned ndist;             /* number of distance code lengths */
     unsigned have;              /* number of code lengths in lens[] */
     code FAR *next;             /* next available space in codes[] */
-    unsigned short lens[320];   /* temporary storage for code lengths */
+    unsigned char lens[320];    /* temporary storage for code lengths */
+    /* GEOS: lens is unsigned char (values 0..15), 320 bytes less than unsigned short. */
     unsigned short work[288];   /* work area for code table building */
     code codes[ENOUGH];         /* space for code tables */
     int sane;                   /* if false, allow invalid distance too far */

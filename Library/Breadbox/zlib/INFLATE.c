@@ -507,7 +507,7 @@ local int inflateRun(z_streamp strm, int flush) {
 #ifdef GUNZIP
     unsigned char hbuf[4];      /* buffer for gzip header crc calculation */
 #endif
-    static const unsigned short order[19] = /* permutation of code lengths */
+    static const unsigned char order[19] = /* permutation of code lengths */
         {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
 
     if (inflateStateCheck(strm) || strm->next_out == Z_NULL ||
@@ -821,7 +821,7 @@ local int inflateRun(z_streamp strm, int flush) {
         case LENLENS:
             while (state->have < state->ncode) {
                 NEEDBITS(3);
-                state->lens[order[state->have++]] = (unsigned short)BITS(3);
+                state->lens[order[state->have++]] = (unsigned char)BITS(3);
                 DROPBITS(3);
             }
             while (state->have < 19)
@@ -849,7 +849,7 @@ local int inflateRun(z_streamp strm, int flush) {
                 }
                 if (here.val < 16) {
                     DROPBITS(here.bits);
-                    state->lens[state->have++] = here.val;
+                    state->lens[state->have++] = (unsigned char)here.val;
                 }
                 else {
                     if (here.val == 16) {
@@ -886,7 +886,7 @@ local int inflateRun(z_streamp strm, int flush) {
                         break;
                     }
                     while (copy--)
-                        state->lens[state->have++] = (unsigned short)len;
+                        state->lens[state->have++] = (unsigned char)len;
                 }
             }
 
