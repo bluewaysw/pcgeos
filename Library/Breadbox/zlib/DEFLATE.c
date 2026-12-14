@@ -84,6 +84,8 @@ local void lm_init        OF((deflate_state *s));
 local void putShortMSB    OF((deflate_state *s, uInt b));
 local void flush_pending  OF((z_streamp strm));
 local int read_buf        OF((z_streamp strm, Bytef *buf, unsigned size));
+local voidpf deflate_zalloc OF((z_streamp strm, unsigned items, unsigned size));
+local void deflate_try_free OF((z_streamp strm, voidpf p));
 #ifdef ASMV
       void match_init OF((void)); /* asm code initialization */
       uInt longest_match  OF((deflate_state *s, IPos cur_match));
@@ -189,6 +191,25 @@ local const config configuration_table[10] = {
     s->head[s->hash_size-1] = NIL; \
     zmemzero((Bytef *)s->head, (unsigned)(s->hash_size-1)*sizeof(*s->head));
 
+/* ===========================================================================
+ * Functions and not the ZALLOC and TRY_FREE macros: each macro expansion costs
+ * much code, and these calls occur only in init, copy and end.
+ */
+local voidpf deflate_zalloc(strm, items, size)
+    z_streamp strm;
+    unsigned items;
+    unsigned size;
+{
+    return ZALLOC(strm, items, size);
+}
+
+local void deflate_try_free(strm, p)
+    z_streamp strm;
+    voidpf p;
+{
+    TRY_FREE(strm, p);
+}
+
 /* ========================================================================= */
 int ZEXPORT deflateInit_(strm, level, version, stream_size)
     z_streamp strm;
@@ -251,7 +272,7 @@ int ZEXPORT deflateInit2_(strm, level, method, windowBits, memLevel, strategy,
 	strategy < 0 || strategy > Z_HUFFMAN_ONLY) {
         return Z_STREAM_ERROR;
     }
-    s = (deflate_state *) ZALLOC(strm, 1, sizeof(deflate_state));
+    s = (deflate_state *) deflate_zalloc(strm, 1, sizeof(deflate_state));
     if (s == Z_NULL) return Z_MEM_ERROR;
     STRM_STATE = (struct def_internal_state FAR *)s;
     s->strm = strm;
@@ -266,13 +287,13 @@ int ZEXPORT deflateInit2_(strm, level, method, windowBits, memLevel, strategy,
     s->hash_mask = s->hash_size - 1;
     s->hash_shift =  ((s->hash_bits+MIN_MATCH-1)/MIN_MATCH);
 
-    s->window = (Bytef *) ZALLOC(strm, s->w_size, 2*sizeof(Byte));
-    s->prev   = (Posf *)  ZALLOC(strm, s->w_size, sizeof(Pos));
-    s->head   = (Posf *)  ZALLOC(strm, s->hash_size, sizeof(Pos));
+    s->window = (Bytef *) deflate_zalloc(strm, s->w_size, 2*sizeof(Byte));
+    s->prev   = (Posf *)  deflate_zalloc(strm, s->w_size, sizeof(Pos));
+    s->head   = (Posf *)  deflate_zalloc(strm, s->hash_size, sizeof(Pos));
 
     s->lit_bufsize = 1 << (memLevel + 6); /* 16K elements by default */
 
-    overlay = (ushf *) ZALLOC(strm, s->lit_bufsize, sizeof(ush)+2);
+    overlay = (ushf *) deflate_zalloc(strm, s->lit_bufsize, sizeof(ush)+2);
     s->pending_buf = (uchf *) overlay;
     s->pending_buf_size = (ulg)s->lit_bufsize * (sizeof(ush)+2L);
 
@@ -592,12 +613,12 @@ int ZEXPORT deflateEnd (strm)
     }
 
     /* Deallocate in reverse order of allocations: */
-    TRY_FREE(strm, STRM_STATE->pending_buf);
-    TRY_FREE(strm, STRM_STATE->head);
-    TRY_FREE(strm, STRM_STATE->prev);
-    TRY_FREE(strm, STRM_STATE->window);
+    deflate_try_free(strm, STRM_STATE->pending_buf);
+    deflate_try_free(strm, STRM_STATE->head);
+    deflate_try_free(strm, STRM_STATE->prev);
+    deflate_try_free(strm, STRM_STATE->window);
 
-    ZFREE(strm, STRM_STATE);
+    deflate_try_free(strm, STRM_STATE);
     STRM_STATE = Z_NULL;
 
     return status == BUSY_STATE ? Z_DATA_ERROR : Z_OK;
@@ -628,16 +649,16 @@ int ZEXPORT deflateCopy (dest, source)
 
     *dest = *source;
 
-    ds = (deflate_state *) ZALLOC(dest, 1, sizeof(deflate_state));
+    ds = (deflate_state *) deflate_zalloc(dest, 1, sizeof(deflate_state));
     if (ds == Z_NULL) return Z_MEM_ERROR;
     dest->state = (struct internal_state FAR *) ds;
     *ds = *ss;
     ds->strm = dest;
 
-    ds->window = (Bytef *) ZALLOC(dest, ds->w_size, 2*sizeof(Byte));
-    ds->prev   = (Posf *)  ZALLOC(dest, ds->w_size, sizeof(Pos));
-    ds->head   = (Posf *)  ZALLOC(dest, ds->hash_size, sizeof(Pos));
-    overlay = (ushf *) ZALLOC(dest, ds->lit_bufsize, sizeof(ush)+2);
+    ds->window = (Bytef *) deflate_zalloc(dest, ds->w_size, 2*sizeof(Byte));
+    ds->prev   = (Posf *)  deflate_zalloc(dest, ds->w_size, sizeof(Pos));
+    ds->head   = (Posf *)  deflate_zalloc(dest, ds->hash_size, sizeof(Pos));
+    overlay = (ushf *) deflate_zalloc(dest, ds->lit_bufsize, sizeof(ush)+2);
     ds->pending_buf = (uchf *) overlay;
 
     if (ds->window == Z_NULL || ds->prev == Z_NULL || ds->head == Z_NULL ||

@@ -546,13 +546,11 @@ local int inflateRun(z_streamp strm, int flush) {
 #endif
                 ((BITS(8) << 8) + (hold >> 8)) % 31) {
                 strm->msg = (z_const char *)"incorrect header check";
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
             if (BITS(4) != Z_DEFLATED) {
                 strm->msg = (z_const char *)"unknown compression method";
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
             DROPBITS(4);
             len = BITS(4) + 8;
@@ -560,8 +558,7 @@ local int inflateRun(z_streamp strm, int flush) {
                 state->wbits = len;
             if (len > 15 || len > state->wbits) {
                 strm->msg = (z_const char *)"invalid window size";
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
             state->dmax = 1U << len;
             state->flags = 0;               /* indicate zlib header */
@@ -576,13 +573,11 @@ local int inflateRun(z_streamp strm, int flush) {
             state->flags = (int)(hold);
             if ((state->flags & 0xff) != Z_DEFLATED) {
                 strm->msg = (z_const char *)"unknown compression method";
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
             if (state->flags & 0xe000) {
                 strm->msg = (z_const char *)"unknown header flags set";
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
             if (state->head != Z_NULL)
                 state->head->text = (int)((hold >> 8) & 1);
@@ -697,8 +692,7 @@ local int inflateRun(z_streamp strm, int flush) {
                 NEEDBITS(16);
                 if ((state->wrap & 4) && hold != (state->check & 0xffff)) {
                     strm->msg = (z_const char *)"header crc mismatch";
-                    state->mode = BAD;
-                    break;
+                    goto inf_bad;
                 }
                 INITBITS();
             }
@@ -768,8 +762,7 @@ local int inflateRun(z_streamp strm, int flush) {
             NEEDBITS(32);
             if ((hold & 0xffff) != ((hold >> 16) ^ 0xffff)) {
                 strm->msg = (z_const char *)"invalid stored block lengths";
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
             state->length = (unsigned)hold & 0xffff;
             Tracev((stderr, "inflate:       stored length %u\n",
@@ -810,8 +803,7 @@ local int inflateRun(z_streamp strm, int flush) {
             if (state->nlen > 286 || state->ndist > 30) {
                 strm->msg = (z_const char *)
                     "too many length or distance symbols";
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
 #endif
             Tracev((stderr, "inflate:       table sizes ok\n"));
@@ -833,8 +825,7 @@ local int inflateRun(z_streamp strm, int flush) {
                                 &(state->lenbits), state->work);
             if (ret) {
                 strm->msg = (z_const char *)"invalid code lengths set";
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
             Tracev((stderr, "inflate:       code lengths ok\n"));
             state->have = 0;
@@ -858,8 +849,7 @@ local int inflateRun(z_streamp strm, int flush) {
                         if (state->have == 0) {
                             strm->msg = (z_const char *)
                                 "invalid bit length repeat";
-                            state->mode = BAD;
-                            break;
+                            goto inf_bad;
                         }
                         len = state->lens[state->have - 1];
                         copy = 3 + BITS(2);
@@ -882,8 +872,7 @@ local int inflateRun(z_streamp strm, int flush) {
                     if (state->have + copy > state->nlen + state->ndist) {
                         strm->msg = (z_const char *)
                             "invalid bit length repeat";
-                        state->mode = BAD;
-                        break;
+                        goto inf_bad;
                     }
                     while (copy--)
                         state->lens[state->have++] = (unsigned char)len;
@@ -897,8 +886,7 @@ local int inflateRun(z_streamp strm, int flush) {
             if (state->lens[256] == 0) {
                 strm->msg = (z_const char *)
                     "invalid code -- missing end-of-block";
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
 
             /* build code tables -- note: do not change the lenbits or distbits
@@ -911,8 +899,7 @@ local int inflateRun(z_streamp strm, int flush) {
                                 &(state->lenbits), state->work);
             if (ret) {
                 strm->msg = (z_const char *)"invalid literal/lengths set";
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
             state->distcode = (const code FAR *)(state->next);
             state->distbits = 7;
@@ -920,8 +907,7 @@ local int inflateRun(z_streamp strm, int flush) {
                             &(state->next), &(state->distbits), state->work);
             if (ret) {
                 strm->msg = (z_const char *)"invalid distances set";
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
             Tracev((stderr, "inflate:       codes ok\n"));
             state->mode = LEN_;
@@ -974,8 +960,7 @@ local int inflateRun(z_streamp strm, int flush) {
             }
             if (here.op & 64) {
                 strm->msg = (z_const char *)inflate_msg_lit_code;
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
             state->extra = (unsigned)(here.op) & 15;
             state->mode = LENEXT;
@@ -1012,8 +997,7 @@ local int inflateRun(z_streamp strm, int flush) {
             state->back += here.bits;
             if (here.op & 64) {
                 strm->msg = (z_const char *)inflate_msg_dist_code;
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
             state->offset = (unsigned)here.val;
             state->extra = (unsigned)(here.op) & 15;
@@ -1029,8 +1013,7 @@ local int inflateRun(z_streamp strm, int flush) {
 #ifdef INFLATE_STRICT
             if (state->offset > state->dmax) {
                 strm->msg = (z_const char *)inflate_msg_too_far;
-                state->mode = BAD;
-                break;
+                goto inf_bad;
             }
 #endif
             Tracevv((stderr, "inflate:         distance %u\n", state->offset));
@@ -1044,8 +1027,7 @@ local int inflateRun(z_streamp strm, int flush) {
                 if (copy > state->whave) {
                     if (state->sane) {
                         strm->msg = (z_const char *)inflate_msg_too_far;
-                        state->mode = BAD;
-                        break;
+                        goto inf_bad;
                     }
 #ifdef INFLATE_ALLOW_INVALID_DISTANCE_TOOFAR_ARRR
                     Trace((stderr, "inflate.c too far\n"));
@@ -1103,8 +1085,7 @@ local int inflateRun(z_streamp strm, int flush) {
 #endif
                      ZSWAP32(hold)) != state->check) {
                     strm->msg = (z_const char *)"incorrect data check";
-                    state->mode = BAD;
-                    break;
+                    goto inf_bad;
                 }
                 INITBITS();
                 Tracev((stderr, "inflate:   check matches trailer\n"));
@@ -1117,8 +1098,7 @@ local int inflateRun(z_streamp strm, int flush) {
                 NEEDBITS(32);
                 if ((state->wrap & 4) && hold != (state->total & 0xffffffff)) {
                     strm->msg = (z_const char *)"incorrect length check";
-                    state->mode = BAD;
-                    break;
+                    goto inf_bad;
                 }
                 INITBITS();
                 Tracev((stderr, "inflate:   length matches trailer\n"));
@@ -1130,6 +1110,9 @@ local int inflateRun(z_streamp strm, int flush) {
             ret = Z_STREAM_END;
             goto inf_leave;
         case BAD:
+        inf_bad:
+            /* Shared end of the error paths: each path sets strm->msg and jumps here. */
+            state->mode = BAD;
             ret = Z_DATA_ERROR;
             goto inf_leave;
         case MEM:
