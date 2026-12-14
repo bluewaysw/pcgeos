@@ -130,18 +130,19 @@ typedef struct config_s {
    ush max_chain;
 } config;
 
+/* Levels 1-8 are tuned for less hash chain search on 8086 (plan 7.4); level 9 is unchanged. */
 local const config configuration_table[10] = {
 /*      good lazy nice chain */
 /* 0 */ {0,    0,  0,    0},  /* store only */
-/* 1 */ {4,    4,  8,    4}, /* maximum speed, no lazy matches */
-/* 2 */ {4,    5, 16,    8},
-/* 3 */ {4,    6, 32,   32},
+/* 1 */ {4,    8,  8,    3}, /* maximum speed, no lazy matches */
+/* 2 */ {4,    7, 32,    4},
+/* 3 */ {4,    9, 24,    8},
 
-/* 4 */ {4,    4, 16,   16},  /* lazy matches */
-/* 5 */ {8,   16, 32,   32},
-/* 6 */ {8,   16, 128, 128},
-/* 7 */ {8,   32, 128, 256},
-/* 8 */ {32, 128, 258, 1024},
+/* 4 */ {4,    4, 24,   12},  /* lazy matches */
+/* 5 */ {4,   16, 32,   32},
+/* 6 */ {4,   24, 64,   48},
+/* 7 */ {32,  48, 96,   64},
+/* 8 */ {4,   64, 193, 256},
 /* 9 */ {32, 258, 258, 4096}}; /* maximum compression */
 
 /* Compression function per level: 0 deflate_stored, 1..3 deflate_fast, 4..9 deflate_slow. */
