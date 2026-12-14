@@ -246,10 +246,4 @@ void   zcfree  OF((voidpf opaque, voidpf ptr));
   ((pcfm_free_func)ProcCallFixedOrMovable_cdecl)((strm)->zfree, (strm)->opaque, (voidpf)(addr))
 #define TRY_FREE(s, p) {if (p) ZFREE(s, p);}
 
-typedef uLong ZEXPORT (*pcfm_check_func)
-  OF((uLong check, const Bytef *buf, uInt len, voidpf));
-
-#define CHECK(_s, _c, _q, _n) \
-  ((pcfm_check_func)ProcCallFixedOrMovable_pascal)(_c, _q, _n, (_s)->checkfn)
-
 #endif /* _Z_UTIL_H */
