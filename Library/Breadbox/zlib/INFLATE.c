@@ -91,6 +91,10 @@
 #include "inflate.h"
 #include "inffast.h"
 
+const char inflate_msg_too_far[] = "invalid distance too far back";
+const char inflate_msg_dist_code[] = "invalid distance code";
+const char inflate_msg_lit_code[] = "invalid literal/length code";
+
 local int inflateStateCheck(z_streamp strm) {
     struct inflate_state FAR *state;
     if (strm == Z_NULL ||
@@ -969,7 +973,7 @@ local int inflateRun(z_streamp strm, int flush) {
                 break;
             }
             if (here.op & 64) {
-                strm->msg = (z_const char *)"invalid literal/length code";
+                strm->msg = (z_const char *)inflate_msg_lit_code;
                 state->mode = BAD;
                 break;
             }
@@ -1007,7 +1011,7 @@ local int inflateRun(z_streamp strm, int flush) {
             DROPBITS(here.bits);
             state->back += here.bits;
             if (here.op & 64) {
-                strm->msg = (z_const char *)"invalid distance code";
+                strm->msg = (z_const char *)inflate_msg_dist_code;
                 state->mode = BAD;
                 break;
             }
@@ -1024,7 +1028,7 @@ local int inflateRun(z_streamp strm, int flush) {
             }
 #ifdef INFLATE_STRICT
             if (state->offset > state->dmax) {
-                strm->msg = (z_const char *)"invalid distance too far back";
+                strm->msg = (z_const char *)inflate_msg_too_far;
                 state->mode = BAD;
                 break;
             }
@@ -1039,8 +1043,7 @@ local int inflateRun(z_streamp strm, int flush) {
                 copy = state->offset - copy;
                 if (copy > state->whave) {
                     if (state->sane) {
-                        strm->msg = (z_const char *)
-                            "invalid distance too far back";
+                        strm->msg = (z_const char *)inflate_msg_too_far;
                         state->mode = BAD;
                         break;
                     }

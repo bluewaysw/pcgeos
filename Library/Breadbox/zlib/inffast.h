@@ -9,3 +9,8 @@
  */
 
 void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start);
+
+/* Error messages that inflate() and inflate_fast() both use: one copy in fixed memory (INFLATE.c). */
+extern const char inflate_msg_too_far[];
+extern const char inflate_msg_dist_code[];
+extern const char inflate_msg_lit_code[];
