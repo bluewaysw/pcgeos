@@ -93,6 +93,8 @@ local int deflate_alloc_bufs OF((z_streamp strm, deflate_state *s));
 #else
 local uInt longest_match  OF((deflate_state *s, IPos cur_match));
 #endif
+local IPos insert_run OF((deflate_state *s, uInt str, uInt n, uInt max_insert,
+                          IPos match_head));
 
 #ifdef DEBUG
 local  void check_match OF((deflate_state *s, IPos start, IPos match,
@@ -715,6 +717,42 @@ local int read_buf(strm, buf, size)
     return (int)len;
 }
 
+/* Insert n strings from str like INSERT_STRING, skip strings after max_insert, return the last chain head. */
+/* Local copies of the state fields keep the loop short; match_head is returned if no string is inserted. */
+local IPos insert_run(s, str, n, max_insert, match_head)
+    deflate_state *s;
+    uInt str;                                   /* first string to insert */
+    uInt n;                                     /* number of strings, not 0 */
+    uInt max_insert;                            /* last string to insert */
+    IPos match_head;                            /* value if nothing is inserted */
+{
+    Bytef *window = s->window;
+    Posf *head = s->head;
+    uInt shift = s->hash_shift;
+    uInt hmask = s->hash_mask;
+    uInt h = s->ins_h;
+#ifndef FASTEST
+    Posf *prev = s->prev;
+    uInt wmask = s->w_mask;
+#endif
+
+    Assert(n != 0, "insert_run with n == 0");
+    do {
+        if (str <= max_insert) {
+            h = ((h << shift) ^ window[str + (MIN_MATCH-1)]) & hmask;
+#ifdef FASTEST
+            match_head = head[h];
+#else
+            prev[str & wmask] = match_head = head[h];
+#endif
+            head[h] = (Pos)str;
+        }
+        str++;
+    } while (--n != 0);
+    s->ins_h = h;
+    return match_head;
+}
+
 /* ===========================================================================
  * Initialize the "longest match" routines for a new zlib stream
  */
@@ -1237,15 +1275,11 @@ local block_state deflate_fast(s, flush)
 #ifndef FASTEST
             if (s->match_length <= s->max_insert_length &&
                 s->lookahead >= MIN_MATCH) {
-                s->match_length--; /* string at strstart already in hash table */
-                do {
-                    s->strstart++;
-                    INSERT_STRING(s, s->strstart, hash_head);
-                    /* strstart never exceeds WSIZE-MAX_MATCH, so there are
-                     * always MIN_MATCH bytes ahead.
-                     */
-                } while (--s->match_length != 0);
-                s->strstart++; 
+                /* The string at strstart is in the hash table; strstart <= WSIZE-MAX_MATCH, so MIN_MATCH bytes are ahead. */
+                hash_head = insert_run(s, s->strstart + 1, s->match_length - 1,
+                                       (uInt)-1, hash_head);
+                s->strstart += s->match_length;
+                s->match_length = 0;
             } else
 #endif
 	    {
@@ -1351,15 +1385,12 @@ local block_state deflate_slow(s, flush)
              * the hash table.
              */
             s->lookahead -= s->prev_length-1;
-            s->prev_length -= 2;
-            do {
-                if (++s->strstart <= max_insert) {
-                    INSERT_STRING(s, s->strstart, hash_head);
-                }
-            } while (--s->prev_length != 0);
+            hash_head = insert_run(s, s->strstart + 1, s->prev_length - 2,
+                                   max_insert, hash_head);
+            s->strstart += s->prev_length - 1;
+            s->prev_length = 0;
             s->match_available = 0;
             s->match_length = MIN_MATCH-1;
-            s->strstart++;
 
             if (bflush) FLUSH_BLOCK(s, 0);
 
