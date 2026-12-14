@@ -43,7 +43,9 @@ typedef unsigned long  ulg;
     /* Stream access while the window buf is not locked, which is required. */
     ERROR_SLIDING_WINDOW_UNLOCKED,
     /* gzprintf: the formatted text did not fit into Z_PRINTF_BUFSIZE, memory is damaged. */
-    ERROR_GZPRINTF_BUFFER_OVERFLOW
+    ERROR_GZPRINTF_BUFFER_OVERFLOW,
+    /* inflate_fixed: building the fixed code tables in state->codes failed. */
+    ERROR_INFLATE_FIXED_TABLES
   } FatalErrors;
   extern FatalErrors shme;  /* For swat to use. */
 #endif

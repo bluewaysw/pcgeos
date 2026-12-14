@@ -349,8 +349,6 @@ local void buildtables(void) {
     bits = 5;
     inflate_table(DISTS, lens, 32, &(next), &(bits), work);
 }
-#else /* !BUILDFIXED */
-#  include "inffixed.h"
 #endif /* BUILDFIXED */
 
 /*
@@ -366,11 +364,49 @@ local void buildtables(void) {
 void inflate_fixed(struct inflate_state FAR *state) {
 #ifdef BUILDFIXED
     z_once(&built, buildtables);
-#endif /* BUILDFIXED */
     state->lencode = lenfix;
     state->lenbits = 9;
     state->distcode = distfix;
     state->distbits = 5;
+#else /* !BUILDFIXED */
+    unsigned sym;
+    int ret;
+
+    /* GEOS: build the fixed tables in state->codes and not in a static table,
+       because static tables are in the fixed memory of the geode (2176 bytes).
+       lenbits 9 with lencode at codes shows that the tables are already there:
+       dynamic blocks set lenbits to 7 before they write codes, and later to 8
+       or less. Thus the tables are built only once for each stream, and again
+       only after a dynamic block. */
+    if (state->lencode != state->codes || state->lenbits != 9) {
+        /* literal/length table */
+        sym = 0;
+        while (sym < 144) state->lens[sym++] = 8;
+        while (sym < 256) state->lens[sym++] = 9;
+        while (sym < 280) state->lens[sym++] = 7;
+        while (sym < 288) state->lens[sym++] = 8;
+        state->next = state->codes;
+        state->lenbits = 9;
+        ret = inflate_table(LENS, state->lens, 288, &(state->next),
+                            &(state->lenbits), state->work);
+        EC_ERROR_IF(ret != 0 || state->next != state->codes + 512,
+                    ERROR_INFLATE_FIXED_TABLES);
+
+        /* distance table */
+        sym = 0;
+        while (sym < 32) state->lens[sym++] = 5;
+        state->distbits = 5;
+        ret = inflate_table(DISTS, state->lens, 32, &(state->next),
+                            &(state->distbits), state->work);
+        EC_ERROR_IF(ret != 0 || state->next != state->codes + 544,
+                    ERROR_INFLATE_FIXED_TABLES);
+        (void)ret;
+    }
+    state->lencode = state->codes;
+    state->lenbits = 9;
+    state->distcode = state->codes + 512;
+    state->distbits = 5;
+#endif /* BUILDFIXED */
 }
 
 #ifdef MAKEFIXED
