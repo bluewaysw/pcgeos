@@ -269,6 +269,29 @@ typedef struct def_internal_state {
  * distances are limited to MAX_DIST instead of WSIZE.
  */
 
+#define NIL 0
+/* Tail of hash chains */
+
+/* ===========================================================================
+ * Update a hash value with the given input byte
+ * IN  assertion: all calls to to UPDATE_HASH are made with consecutive
+ *    input characters, so that a running hash key can be computed from the
+ *    previous key instead of complete recalculation each time.
+ */
+#define UPDATE_HASH(s,h,c) (h = (((h)<<s->hash_shift) ^ (c)) & s->hash_mask)
+
+/* ===========================================================================
+ * Initialize the hash table (avoiding 64K overflow for 16 bit systems).
+ * prev[] will be initialized on the fly.
+ */
+#define CLEAR_HASH(s) \
+    s->head[s->hash_size-1] = NIL; \
+    zmemzero((Bytef *)s->head, (unsigned)(s->hash_size-1)*sizeof(*s->head));
+
+        /* in deflate.c, also used by deflateSetDictionary() in definit.c */
+IPos insert_run      OF((deflate_state *s, uInt str, uInt n, uInt max_insert,
+                        IPos match_head));
+
         /* in trees.c */
 void _tr_init         OF((deflate_state *s));
 #ifdef DEBUG

@@ -5,6 +5,9 @@ INFLATE.eobj: zutil.h zlib.h zconf.h geos.h file.h ec.h resource.h \
 DEFLATE.obj \
 DEFLATE.eobj: deflate.h zutil.h zlib.h zconf.h geos.h file.h ec.h \
                 resource.h Ansi/string.h Ansi/stdlib.h
+DEFINIT.obj \
+DEFINIT.eobj: deflate.h zutil.h zlib.h zconf.h geos.h file.h ec.h \
+                resource.h Ansi/string.h Ansi/stdlib.h
 CRC32.obj \
 CRC32.eobj: zlib.h zconf.h geos.h file.h ec.h
 GZIO.obj \
@@ -15,8 +18,7 @@ TREES.eobj: deflate.h zutil.h zlib.h zconf.h geos.h file.h ec.h \
                 resource.h Ansi/string.h Ansi/stdlib.h trees.h
 INFTREES.obj \
 INFTREES.eobj: zutil.h zlib.h zconf.h geos.h file.h ec.h resource.h \
-                Ansi/string.h Ansi/stdlib.h inftrees.h inflate.h \
-                inffixed.h
+                Ansi/string.h Ansi/stdlib.h inftrees.h inflate.h
 ADLER32.obj \
 ADLER32.eobj: zlib.h zconf.h geos.h file.h ec.h
 INFFAST.obj \
