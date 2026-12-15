@@ -392,8 +392,14 @@ local uInt longest_match(s, cur_match)
 {
     unsigned chain_length = s->max_chain_length;/* max hash chain length */
     register Bytef *scan = s->window + s->strstart; /* current string */
+#ifdef USE_ASSEMBLER_IMPLEMENTATION
+    unsigned scanoff = (unsigned)(unsigned long)scan;       /* offset of scan */
+    unsigned winoff = scanoff - (unsigned)s->strstart;      /* offset of the window */
+    IPos mstart = s->match_start;               /* match_start of the _asm block */
+#else
     register Bytef *match;                       /* matched string */
     register int len;                           /* length of current match */
+#endif
     int best_len = s->prev_length;              /* best match length so far */
     int nice_match = s->nice_match;             /* stop if match long enough */
     IPos limit = s->strstart > (IPos)MAX_DIST(s) ?
@@ -408,7 +414,9 @@ local uInt longest_match(s, cur_match)
     /* Compare two bytes at a time. Note: this is not always beneficial.
      * Try with and without -DUNALIGNED_OK to check.
      */
+#ifndef USE_ASSEMBLER_IMPLEMENTATION
     register Bytef *strend = s->window + s->strstart + MAX_MATCH - 1;
+#endif
     register ush scan_start = *(ushf*)scan;
     register ush scan_end   = *(ushf*)(scan+best_len-1);
 #else
@@ -433,6 +441,69 @@ local uInt longest_match(s, cur_match)
 
     Assert((ulg)s->strstart <= s->window_size-MIN_LOOKAHEAD, "need lookahead");
 
+#ifdef USE_ASSEMBLER_IMPLEMENTATION
+    /* The same search as the C loop below, in 8086 instructions. DS is the window */
+    /* segment in the loop; locals are read through SS:BP. DX is cur_match. */
+    /* PM-TODO: DS and ES get the segments of far pointers only; this is also correct with selectors. */
+    _asm {
+        push    ds
+        lds     bx, scan                ; DS = window segment
+        mov     dx, cur_match
+    lm_step:
+        mov     si, winoff
+        add     si, dx                  ; DS:SI = match
+        mov     bx, best_len
+        mov     ax, [si+bx-1]           ; skip if the end word is different
+        cmp     ax, scan_end
+        jne     short lm_next
+        mov     ax, [si]                ; skip if the start word is different
+        cmp     ax, scan_start
+        jne     short lm_next
+        mov     di, si                  ; ES:DI = match+3, DS:SI = scan+3
+        add     di, 3
+        mov     si, scanoff
+        add     si, 3
+        push    ds
+        pop     es
+        mov     cx, 128                 ; words at offsets 3 to 257
+        cld
+        repe    cmpsw
+        mov     ax, 258                 ; all words are equal: MAX_MATCH
+        je      short lm_len
+        mov     ax, si                  ; AX = offset of the different word
+        sub     ax, scanoff
+        sub     ax, 2
+        mov     cl, [si-2]              ; add 1 if its first byte is equal
+        cmp     cl, es:[di-2]
+        jne     short lm_len
+        inc     ax
+    lm_len:
+        cmp     ax, best_len            ; keep only a longer match
+        jle     short lm_next
+        mov     best_len, ax
+        mov     mstart, dx
+        cmp     ax, nice_match
+        jge     short lm_done
+        mov     bx, scanoff             ; scan_end = word at scan+best_len-1
+        add     bx, ax
+        mov     ax, [bx-1]
+        mov     scan_end, ax
+    lm_next:
+        mov     bx, dx                  ; cur_match = prev[cur_match & wmask]
+        and     bx, wmask
+        shl     bx, 1
+        les     di, prev
+        mov     dx, es:[bx+di]
+        cmp     dx, limit
+        jbe     short lm_done
+        dec     chain_length
+        jz      short lm_done
+        jmp     lm_step                 ; too far for a short 8086 jump
+    lm_done:
+        pop     ds
+    }
+    s->match_start = mstart;
+#else
     do {
         Assert(cur_match < s->strstart, "no future");
         match = s->window + cur_match;
@@ -519,6 +590,7 @@ local uInt longest_match(s, cur_match)
         }
     } while ((cur_match = prev[cur_match & wmask]) > limit
              && --chain_length != 0);
+#endif /* USE_ASSEMBLER_IMPLEMENTATION */
 
     if ((uInt)best_len <= s->lookahead) return (uInt)best_len;
     return s->lookahead;
