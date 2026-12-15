@@ -250,7 +250,7 @@ typedef struct def_internal_state {
 
 } FAR deflate_state;
 
-// Clean typecasting to avoid two different versions of internal_state struct.
+/* Clean typecasting to avoid two different versions of internal_state struct. */
 #define STRM_STATE ((struct def_internal_state *)(strm->state))
 
 /* Output a byte on the stream.

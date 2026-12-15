@@ -161,7 +161,7 @@ int ZEXPORT deflateInit2_(strm, level, method, windowBits, memLevel, strategy,
     }
     s = (deflate_state *) deflate_zalloc(strm, 1, sizeof(deflate_state));
     if (s == Z_NULL) return Z_MEM_ERROR;
-    STRM_STATE = (struct def_internal_state FAR *)s;
+    strm->state = (struct internal_state FAR *)s;
     s->strm = strm;
 
     s->noheader = noheader;
@@ -311,7 +311,7 @@ int ZEXPORT deflateEnd (strm)
     deflate_try_free(strm, STRM_STATE->window);
 
     deflate_try_free(strm, STRM_STATE);
-    STRM_STATE = Z_NULL;
+    strm->state = Z_NULL;
 
     return status == BUSY_STATE ? Z_DATA_ERROR : Z_OK;
 }
@@ -336,7 +336,7 @@ int ZEXPORT deflateCopy (dest, source)
         return Z_STREAM_ERROR;
     }
 
-    ss = source->state;
+    ss = (deflate_state *)source->state;
 
     *dest = *source;
 
