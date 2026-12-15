@@ -14,6 +14,7 @@
 #define _Z_UTIL_H
 
 #include "zlib.h"
+#include "zlibconf.h"
 #include <resource.h>
 
 #ifdef STDC
