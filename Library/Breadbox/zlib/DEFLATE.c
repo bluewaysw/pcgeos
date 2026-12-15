@@ -164,17 +164,8 @@ local const config configuration_table[10] = {
  */
 #define UPDATE_HASH(s,h,c) (h = (((h)<<s->hash_shift) ^ (c)) & s->hash_mask)
 
-
-/* ===========================================================================
- * Insert string str in the dictionary and set match_head to the previous head
- * of the hash chain (the most recent string with same hash key). Return
- * the previous length of the hash chain.
- * If this file is compiled with -DFASTEST, the compression level is forced
- * to 1, and no hash chains are maintained.
- * IN  assertion: all calls to to INSERT_STRING are made with consecutive
- *    input characters and the first MIN_MATCH bytes of str are valid
- *    (except for the last MIN_MATCH-1 bytes of the input file).
- */
+/* Insert string str in the hash chains and set match_head to the previous chain head, as insert_run does. */
+/* Inline copy for the main path of deflate_fast only: a call per byte is too slow at levels 1-3. */
 #ifdef FASTEST
 #define INSERT_STRING(s, str, match_head) \
    (UPDATE_HASH(s, s->ins_h, s->window[(str) + (MIN_MATCH-1)]), \
@@ -186,6 +177,7 @@ local const config configuration_table[10] = {
     s->prev[(str) & s->w_mask] = match_head = s->head[s->ins_h], \
     s->head[s->ins_h] = (Pos)(str))
 #endif
+
 
 /* ===========================================================================
  * Initialize the hash table (avoiding 64K overflow for 16 bit systems).
@@ -341,7 +333,6 @@ int ZEXPORT deflateSetDictionary (strm, dictionary, dictLength)
 {
     deflate_state *s;
     uInt length = dictLength;
-    uInt n;
     IPos hash_head = 0;
 
     if (strm == Z_NULL || STRM_STATE == Z_NULL || dictionary == Z_NULL ||
@@ -367,9 +358,7 @@ int ZEXPORT deflateSetDictionary (strm, dictionary, dictLength)
      */
     s->ins_h = s->window[0];
     UPDATE_HASH(s, s->ins_h, s->window[1]);
-    for (n = 0; n <= length - MIN_MATCH; n++) {
-	INSERT_STRING(s, n, hash_head);
-    }
+    hash_head = insert_run(s, 0, length - (MIN_MATCH-1), (uInt)-1, hash_head);
     if (hash_head) hash_head = 0;  /* to make compiler happy */
     return Z_OK;
 }
@@ -718,7 +707,8 @@ local int read_buf(strm, buf, size)
     return (int)len;
 }
 
-/* Insert n strings from str like INSERT_STRING, skip strings after max_insert, return the last chain head. */
+/* Insert n strings from str in the hash chains, skip strings after max_insert, return the last chain head. */
+/* All calls insert consecutive strings, so ins_h is updated from the previous key; FASTEST keeps no prev chains. */
 /* Local copies of the state fields keep the loop short; match_head is returned if no string is inserted. */
 local IPos insert_run(s, str, n, max_insert, match_head)
     deflate_state *s;
@@ -1339,7 +1329,7 @@ local block_state deflate_slow(s, flush)
          * dictionary, and set hash_head to the head of the hash chain:
          */
         if (s->lookahead >= MIN_MATCH) {
-            INSERT_STRING(s, s->strstart, hash_head);
+            hash_head = insert_run(s, s->strstart, 1, (uInt)-1, hash_head);
         }
 
         /* Find the longest match, discarding those <= prev_length.
