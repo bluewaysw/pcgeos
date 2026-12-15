@@ -858,9 +858,10 @@ local block_state deflate_stored(s, flush)
 
 	/* Emit a stored block if pending_buf will be full: */
  	max_start = s->block_start + max_block_size;
-	/* More than 5 bits left from an earlier flush give a 6 byte header */
-	/* (3 header bits need 2 bytes before LEN/NLEN): keep the block in pending_buf. */
+	/* The stored block header is 5, 6 or 7 bytes: bi_valid 0..5, 6..13 or 14..16. */
+	/* Make the block smaller by the bytes above 5 to keep it in pending_buf. */
 	if (s->bi_valid > 5) max_start--;
+	if (s->bi_valid > 13) max_start--;
         if (s->strstart == 0 || (ulg)s->strstart >= max_start) {
 	    /* strstart == 0 is possible when wraparound on 16-bit machine */
 	    s->lookahead = (uInt)(s->strstart - max_start);
