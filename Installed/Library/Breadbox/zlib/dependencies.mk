@@ -21,7 +21,7 @@ INFTREES.eobj: zutil.h zlib.h zconf.h geos.h file.h ec.h zlibconf.h \
                 resource.h Ansi/string.h Ansi/stdlib.h inftrees.h \
                 inflate.h
 ADLER32.obj \
-ADLER32.eobj: zlib.h zconf.h geos.h file.h ec.h
+ADLER32.eobj: zlib.h zconf.h geos.h file.h ec.h zlibconf.h
 INFFAST.obj \
 INFFAST.eobj: zutil.h zlib.h zconf.h geos.h file.h ec.h zlibconf.h \
                 resource.h Ansi/string.h Ansi/stdlib.h inftrees.h \
