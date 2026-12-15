@@ -73,6 +73,9 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     unsigned len;               /* match length, unused bytes */
     unsigned dist;              /* match distance */
     unsigned char FAR *from;    /* where to copy match from */
+#ifdef USE_ASSEMBLER_IMPLEMENTATION
+    unsigned char FAR *dst;     /* out for the _asm block, out is an instruction name there */
+#endif
 
     /* copy state to local variables */
     state = (struct inflate_state FAR *)strm->state;
@@ -192,6 +195,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
                         }
 #endif
                     }
+#ifdef USE_ASSEMBLER_IMPLEMENTATION
                     from = window;
                     if (wnext == 0) {           /* very common case */
                         from += wsize - op;
@@ -201,8 +205,9 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
                         op -= wnext;
                         if (op < len) {         /* some from end of window */
                             len -= op;
-                            zmemcpy(out, from, op);
-                            out += op;
+                            do {
+                                *out++ = *from++;
+                            } while (--op);
                             from = window;      /* next part from start of window */
                             op = wnext;
                         }
@@ -210,24 +215,103 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
                     else {                      /* contiguous in window */
                         from += wnext - op;
                     }
-                    if (op >= len) {            /* all from window */
-                        zmemcpy(out, from, len);
-                        out += len;
-                        continue;
-                    }
-                    len -= op;                  /* some from window */
-                    zmemcpy(out, from, op);
-                    out += op;
+                    if (op > len) op = len;     /* bytes from window */
+                    len -= op;                  /* bytes from output */
                 }
-                from = out - dist;              /* rest from output */
-                /* Copy in parts that do not overlap; out - from doubles after each part. */
-                do {
-                    op = (unsigned)(out - from);
-                    if (op > len) op = len;
-                    zmemcpy(out, from, op);
-                    out += op;
-                    len -= op;
-                } while (len);
+                else
+                    op = 0;                     /* no bytes from window */
+                /* Copy op bytes from the window, then len bytes from out - dist. */
+                /* rep movsb copies forward byte by byte, thus an overlap repeats the bytes. */
+                dst = out;
+                _asm {
+                    push    ds
+                    les     di, dst
+                    cld
+                    mov     cx, op
+                    jcxz    ifc_rest
+                    lds     si, from
+                    rep     movsb
+                ifc_rest:
+                    mov     cx, len
+                    jcxz    ifc_done
+                    mov     si, di
+                    sub     si, dist
+                    push    es
+                    pop     ds
+                    rep     movsb
+                ifc_done:
+                    pop     ds
+                    mov     word ptr dst, di
+                }
+                out = dst;
+#else
+                    from = window;
+                    if (wnext == 0) {           /* very common case */
+                        from += wsize - op;
+                        if (op < len) {         /* some from window */
+                            len -= op;
+                            do {
+                                *out++ = *from++;
+                            } while (--op);
+                            from = out - dist;  /* rest from output */
+                        }
+                    }
+                    else if (wnext < op) {      /* wrap around window */
+                        from += wsize + wnext - op;
+                        op -= wnext;
+                        if (op < len) {         /* some from end of window */
+                            len -= op;
+                            do {
+                                *out++ = *from++;
+                            } while (--op);
+                            from = window;
+                            if (wnext < len) {  /* some from start of window */
+                                op = wnext;
+                                len -= op;
+                                do {
+                                    *out++ = *from++;
+                                } while (--op);
+                                from = out - dist;      /* rest from output */
+                            }
+                        }
+                    }
+                    else {                      /* contiguous in window */
+                        from += wnext - op;
+                        if (op < len) {         /* some from window */
+                            len -= op;
+                            do {
+                                *out++ = *from++;
+                            } while (--op);
+                            from = out - dist;  /* rest from output */
+                        }
+                    }
+                    while (len > 2) {
+                        *out++ = *from++;
+                        *out++ = *from++;
+                        *out++ = *from++;
+                        len -= 3;
+                    }
+                    if (len) {
+                        *out++ = *from++;
+                        if (len > 1)
+                            *out++ = *from++;
+                    }
+                }
+                else {
+                    from = out - dist;          /* copy direct from output */
+                    do {                        /* minimum length is three */
+                        *out++ = *from++;
+                        *out++ = *from++;
+                        *out++ = *from++;
+                        len -= 3;
+                    } while (len > 2);
+                    if (len) {
+                        *out++ = *from++;
+                        if (len > 1)
+                            *out++ = *from++;
+                    }
+                }
+#endif /* USE_ASSEMBLER_IMPLEMENTATION */
             }
             else if ((op & 64) == 0) {          /* 2nd level distance code */
                 here = dcode + here->val + (hold & ((1U << op) - 1));
