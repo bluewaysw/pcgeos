@@ -1059,17 +1059,25 @@ local int inflateRun(z_streamp strm, int flush) {
                 else
                     from = state->window + (state->wnext - copy);
                 if (copy > state->length) copy = state->length;
+                if (copy > left) copy = left;
+                len = copy;                     /* window part never overlaps output */
             }
             else {                              /* copy from output */
                 from = put - state->offset;
                 copy = state->length;
+                if (copy > left) copy = left;
+                len = state->offset;            /* first part that does not overlap */
             }
-            if (copy > left) copy = left;
             left -= copy;
             state->length -= copy;
+            /* Copy in parts that do not overlap; the part size grows by each part copied. */
             do {
-                *put++ = *from++;
-            } while (--copy);
+                if (len > copy) len = copy;
+                zmemcpy(put, from, len);
+                put += len;
+                copy -= len;
+                len += len;
+            } while (copy);
             if (state->length == 0) state->mode = LEN;
             break;
         case LIT:
