@@ -129,7 +129,6 @@ local int inflateResetKeep(z_streamp strm) {
     state->bits = 0;
     state->lencode = state->distcode = state->next = state->codes;
     state->sane = 1;
-    state->back = -1;
     Tracev((stderr, "inflate: reset\n"));
     return Z_OK;
 }
@@ -930,11 +929,8 @@ local int inflateRun(z_streamp strm, int flush) {
                 RESTORE();
                 inflate_fast(strm, out);
                 LOAD();
-                if (state->mode == TYPE)
-                    state->back = -1;
                 break;
             }
-            state->back = 0;
             for (;;) {
                 here = state->lencode[BITS(state->lenbits)];
                 if ((unsigned)(here.bits) <= bits) break;
@@ -949,10 +945,8 @@ local int inflateRun(z_streamp strm, int flush) {
                     PULLBYTE();
                 }
                 DROPBITS(last.bits);
-                state->back += last.bits;
             }
             DROPBITS(here.bits);
-            state->back += here.bits;
             state->length = (unsigned)here.val;
             if ((int)(here.op) == 0) {
                 Tracevv((stderr, here.val >= 0x20 && here.val < 0x7f ?
@@ -963,7 +957,6 @@ local int inflateRun(z_streamp strm, int flush) {
             }
             if (here.op & 32) {
                 Tracevv((stderr, "inflate:         end of block\n"));
-                state->back = -1;
                 state->mode = TYPE;
                 break;
             }
@@ -979,10 +972,8 @@ local int inflateRun(z_streamp strm, int flush) {
                 NEEDBITS(state->extra);
                 state->length += BITS(state->extra);
                 DROPBITS(state->extra);
-                state->back += state->extra;
             }
             Tracevv((stderr, "inflate:         length %u\n", state->length));
-            state->was = state->length;
             state->mode = DIST;
                 /* fallthrough */
         case DIST:
@@ -1000,10 +991,8 @@ local int inflateRun(z_streamp strm, int flush) {
                     PULLBYTE();
                 }
                 DROPBITS(last.bits);
-                state->back += last.bits;
             }
             DROPBITS(here.bits);
-            state->back += here.bits;
             if (here.op & 64) {
                 strm->msg = (z_const char *)inflate_msg_dist_code;
                 goto inf_bad;
@@ -1017,7 +1006,6 @@ local int inflateRun(z_streamp strm, int flush) {
                 NEEDBITS(state->extra);
                 state->offset += BITS(state->extra);
                 DROPBITS(state->extra);
-                state->back += state->extra;
             }
 #ifdef INFLATE_STRICT
             if (state->offset > state->dmax) {
