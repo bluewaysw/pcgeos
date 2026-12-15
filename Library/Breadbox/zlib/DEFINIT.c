@@ -46,9 +46,9 @@ local const config configuration_table[10] = {
 /* Compression function per level: 0 deflate_stored, 1..3 deflate_fast, 4..9 deflate_slow. */
 #define FUNC_CLASS(level) ((level) == 0 ? 0 : ((level) <= 3 ? 1 : 2))
 
-/* Note: the deflate() code requires max_lazy >= MIN_MATCH and max_chain >= 4
- * For deflate_fast() (levels <= 3) good is ignored and lazy has a different
- * meaning.
+/* Note: the deflate() code requires max_lazy >= MIN_MATCH and max_chain >= 1.
+ * longest_match() keeps the chain length at 1 or more when it divides it by 4.
+ * For deflate_fast() (levels <= 3) lazy has a different meaning.
  */
 
 /* ===========================================================================

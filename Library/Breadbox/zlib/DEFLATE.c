@@ -433,6 +433,8 @@ local uInt longest_match(s, cur_match)
     /* Do not waste too much time if we already have a good match: */
     if (s->prev_length >= s->good_match) {
         chain_length >>= 2;
+        /* A max_chain below 4 gives 0 here, and 0 makes the chain loop unbounded. */
+        if (chain_length == 0) chain_length = 1;
     }
     /* Do not look for matches beyond the end of the input. This is necessary
      * to make deflate deterministic.
