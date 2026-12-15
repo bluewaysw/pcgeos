@@ -67,14 +67,27 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     code const FAR *dcode;      /* local strm->distcode */
     unsigned lmask;             /* mask for first level of length codes */
     unsigned dmask;             /* mask for first level of distance codes */
+#ifndef USE_ASSEMBLER_IMPLEMENTATION
     code const *here;           /* retrieved table entry */
+#endif
     unsigned op;                /* code bits, operation, extra bits, or */
                                 /*  window position, window bytes to copy */
     unsigned len;               /* match length, unused bytes */
     unsigned dist;              /* match distance */
     unsigned char FAR *from;    /* where to copy match from */
 #ifdef USE_ASSEMBLER_IMPLEMENTATION
-    unsigned char FAR *dst;     /* out for the _asm block, out is an instruction name there */
+    unsigned char FAR *dst;     /* out for the _asm blocks, out is an instruction name there */
+    z_const unsigned char FAR *inp; /* in for the _asm block, in is an instruction name there */
+    unsigned begofs;            /* offset of beg */
+    unsigned lastofs;           /* offset of last */
+    unsigned endofs;            /* offset of end */
+    unsigned lofs;              /* offset of lcode */
+    unsigned dofs;              /* offset of dcode */
+    unsigned tabseg;            /* segment of lcode and dcode */
+    /* The _asm block sets the next variables; the initial values stop warning W200. */
+    unsigned exitc = 0;         /* 0 end of input or output, 1 window, 2 end-of-block, 3 and 4 bad code */
+    unsigned opv = 0;           /* number of extra bits */
+    unsigned valv = 0;          /* val of a table entry */
 #endif
 
     /* copy state to local variables */
@@ -98,6 +111,368 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     lmask = (1U << state->lenbits) - 1;
     dmask = (1U << state->distbits) - 1;
 
+#ifdef USE_ASSEMBLER_IMPLEMENTATION
+#if defined(INFLATE_STRICT) || defined(INFLATE_ALLOW_INVALID_DISTANCE_TOOFAR_ARRR)
+#error The _asm block of inflate_fast does not support INFLATE_STRICT or INFLATE_ALLOW_INVALID_DISTANCE_TOOFAR_ARRR.
+#endif
+    /* The _asm block decodes literals, lengths and distances and copies matches from the output. */
+    /* It returns to C for a copy from the window, for end-of-block and for an invalid code. */
+    /* It reads the input at the same points as the C code, thus hold, bits, in and out are the same. */
+    inp = in;
+    dst = out;
+    begofs = (unsigned)(unsigned long)beg;
+    lastofs = (unsigned)(unsigned long)last;
+    endofs = (unsigned)(unsigned long)end;
+    lofs = (unsigned)(unsigned long)lcode;
+    dofs = (unsigned)(unsigned long)dcode;
+    tabseg = (unsigned)((unsigned long)lcode >> 16);
+    dist = 0;                                   /* the _asm block sets dist; this stops warning W200 */
+    EC_ERROR_IF((unsigned)((unsigned long)dcode >> 16) != tabseg, ERROR_INFLATE_FAST_TABLES);
+    for (;;) {
+        /* Registers: dx:ax hold, ch bits, cl shift count, ds:bx code tables, es:di out, si offset of in. */
+        /* Refill: add bx << bits to dx:ax; the bits of hold above bits are zero, thus or is the same as add. */
+        /* Drop cl bits: shift dx:ax right by cl. */
+        _asm {
+            push    ds
+            cld
+            les     di, dst
+            mov     si, word ptr inp
+            mov     ax, word ptr hold
+            mov     dx, word ptr hold+2
+            mov     ch, byte ptr bits
+            mov     ds, tabseg
+        if_loop:
+            cmp     ch, 15
+            jae     short if_lhave
+            push    ds
+            mov     ds, word ptr inp+2
+            mov     bx, [si]
+            pop     ds
+            add     si, 2
+            mov     cl, ch
+            push    bx
+            shl     bx, cl
+            or      ax, bx
+            pop     bx
+            neg     cl
+            add     cl, 16
+            shr     bx, cl
+            or      dx, bx
+            add     ch, 16
+        if_lhave:
+            mov     bx, ax
+            and     bx, lmask
+            shl     bx, 1
+            shl     bx, 1
+            add     bx, lofs
+        if_dolen:
+            mov     cl, [bx+1]
+            sub     ch, cl
+            push    word ptr [bx+2]
+            push    word ptr [bx]
+            shr     ax, cl
+            mov     bx, dx
+            shr     dx, cl
+            neg     cl
+            add     cl, 16
+            shl     bx, cl
+            or      ax, bx
+            pop     bx
+            test    bl, bl
+            jnz     short if_lnotlit
+            pop     bx
+            mov     es:[di], bl
+            inc     di
+        if_next:
+            cmp     si, lastofs
+            jae     short if_end
+            cmp     di, endofs
+            jae     short if_end
+            jmp     if_loop
+        if_end:
+            mov     exitc, 0
+            jmp     if_exit
+        if_lnotlit:
+            test    bl, 16
+            jnz     short if_len
+            pop     valv
+            test    bl, 64
+            jnz     short if_lbad
+            mov     cl, bl
+            mov     bx, 1
+            shl     bx, cl
+            dec     bx
+            and     bx, ax
+            add     bx, valv
+            shl     bx, 1
+            shl     bx, 1
+            add     bx, lofs
+            jmp     if_dolen
+        if_lbad:
+            mov     exitc, 3
+            test    bl, 32
+            jz      short if_lbadx
+            mov     exitc, 2
+        if_lbadx:
+            jmp     if_exit
+        if_len:
+            and     bl, 15
+            mov     byte ptr opv, bl
+            pop     len
+            mov     cl, bl
+            test    cl, cl
+            jz      short if_lnoext
+            cmp     ch, cl
+            jae     short if_lhavext
+            push    ds
+            mov     ds, word ptr inp+2
+            mov     bl, [si]
+            pop     ds
+            inc     si
+            xor     bh, bh
+            mov     cl, ch
+            push    bx
+            shl     bx, cl
+            or      ax, bx
+            pop     bx
+            neg     cl
+            add     cl, 16
+            shr     bx, cl
+            or      dx, bx
+            add     ch, 8
+        if_lhavext:
+            mov     cl, byte ptr opv
+            mov     bx, 1
+            shl     bx, cl
+            dec     bx
+            and     bx, ax
+            add     len, bx
+            sub     ch, cl
+            shr     ax, cl
+            mov     bx, dx
+            shr     dx, cl
+            neg     cl
+            add     cl, 16
+            shl     bx, cl
+            or      ax, bx
+        if_lnoext:
+            cmp     ch, 15
+            jae     short if_dhave
+            push    ds
+            mov     ds, word ptr inp+2
+            mov     bx, [si]
+            pop     ds
+            add     si, 2
+            mov     cl, ch
+            push    bx
+            shl     bx, cl
+            or      ax, bx
+            pop     bx
+            neg     cl
+            add     cl, 16
+            shr     bx, cl
+            or      dx, bx
+            add     ch, 16
+        if_dhave:
+            mov     bx, ax
+            and     bx, dmask
+            shl     bx, 1
+            shl     bx, 1
+            add     bx, dofs
+        if_dodist:
+            mov     cl, [bx+1]
+            sub     ch, cl
+            push    word ptr [bx+2]
+            push    word ptr [bx]
+            shr     ax, cl
+            mov     bx, dx
+            shr     dx, cl
+            neg     cl
+            add     cl, 16
+            shl     bx, cl
+            or      ax, bx
+            pop     bx
+            pop     valv
+            test    bl, 16
+            jnz     short if_dbase
+            jmp     if_dnotbase
+        if_dbase:
+            and     bl, 15
+            mov     byte ptr opv, bl
+            mov     bx, valv
+            mov     dist, bx
+            mov     cl, byte ptr opv
+            cmp     ch, cl
+            jae     short if_dhavext
+            push    ds
+            mov     ds, word ptr inp+2
+            mov     bl, [si]
+            pop     ds
+            inc     si
+            xor     bh, bh
+            mov     cl, ch
+            push    bx
+            shl     bx, cl
+            or      ax, bx
+            pop     bx
+            neg     cl
+            add     cl, 16
+            shr     bx, cl
+            or      dx, bx
+            add     ch, 8
+            mov     cl, byte ptr opv
+            cmp     ch, cl
+            jae     short if_dhavext
+            push    ds
+            mov     ds, word ptr inp+2
+            mov     bl, [si]
+            pop     ds
+            inc     si
+            xor     bh, bh
+            mov     cl, ch
+            push    bx
+            shl     bx, cl
+            or      ax, bx
+            pop     bx
+            neg     cl
+            add     cl, 16
+            shr     bx, cl
+            or      dx, bx
+            add     ch, 8
+        if_dhavext:
+            mov     cl, byte ptr opv
+            mov     bx, 1
+            shl     bx, cl
+            dec     bx
+            and     bx, ax
+            add     dist, bx
+            sub     ch, cl
+            shr     ax, cl
+            mov     bx, dx
+            shr     dx, cl
+            neg     cl
+            add     cl, 16
+            shl     bx, cl
+            or      ax, bx
+            mov     bx, di
+            sub     bx, begofs
+            cmp     bx, dist
+            jae     short if_dout
+            mov     exitc, 1
+            jmp     if_exit
+        if_dout:
+            push    ds
+            push    si
+            push    cx
+            mov     si, di
+            sub     si, dist
+            mov     cx, len
+            push    es
+            pop     ds
+            rep     movsb
+            pop     cx
+            pop     si
+            pop     ds
+            jmp     if_next
+        if_dnotbase:
+            test    bl, 64
+            jnz     short if_dbad
+            mov     cl, bl
+            mov     bx, 1
+            shl     bx, cl
+            dec     bx
+            and     bx, ax
+            add     bx, valv
+            shl     bx, 1
+            shl     bx, 1
+            add     bx, dofs
+            jmp     if_dodist
+        if_dbad:
+            mov     exitc, 4
+        if_exit:
+            pop     ds
+            mov     word ptr inp, si
+            mov     word ptr dst, di
+            mov     word ptr hold, ax
+            mov     word ptr hold+2, dx
+            mov     cl, ch
+            xor     ch, ch
+            mov     bits, cx
+        }
+        in = inp;
+        out = dst;
+        if (exitc != 1) break;                  /* 1: copy from the window */
+
+        /* Copy from the window: dist is more than the bytes in the output. */
+        op = (unsigned)(out - beg);             /* max distance in output */
+        op = dist - op;                         /* distance back in window */
+        if (op > whave) {
+            if (state->sane) {
+                strm->msg = (z_const char *)inflate_msg_too_far;
+                state->mode = BAD;
+                break;
+            }
+        }
+        from = window;
+        if (wnext == 0) {                       /* very common case */
+            from += wsize - op;
+        }
+        else if (wnext < op) {                  /* wrap around window */
+            from += wsize + wnext - op;
+            op -= wnext;
+            if (op < len) {                     /* some from end of window */
+                len -= op;
+                do {
+                    *out++ = *from++;
+                } while (--op);
+                from = window;                  /* next part from start of window */
+                op = wnext;
+            }
+        }
+        else {                                  /* contiguous in window */
+            from += wnext - op;
+        }
+        if (op > len) op = len;                 /* bytes from window */
+        len -= op;                              /* bytes from output */
+        /* Copy op bytes from the window, then len bytes from out - dist. */
+        /* rep movsb copies forward byte by byte, thus an overlap repeats the bytes. */
+        dst = out;
+        _asm {
+            push    ds
+            les     di, dst
+            cld
+            mov     cx, op
+            jcxz    ifc_rest
+            lds     si, from
+            rep     movsb
+        ifc_rest:
+            mov     cx, len
+            jcxz    ifc_done
+            mov     si, di
+            sub     si, dist
+            push    es
+            pop     ds
+            rep     movsb
+        ifc_done:
+            pop     ds
+            mov     word ptr dst, di
+        }
+        out = dst;
+        if (in >= last || out >= end) break;
+    }
+    if (exitc == 2) {                           /* end-of-block */
+        Tracevv((stderr, "inflate:         end of block\n"));
+        state->mode = TYPE;
+    }
+    else if (exitc == 3) {
+        strm->msg = (z_const char *)inflate_msg_lit_code;
+        state->mode = BAD;
+    }
+    else if (exitc == 4) {
+        strm->msg = (z_const char *)inflate_msg_dist_code;
+        state->mode = BAD;
+    }
+#else
     /* decode literals and length/distances until end-of-block or not enough
        input data or output space */
     do {
@@ -195,56 +570,6 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
                         }
 #endif
                     }
-#ifdef USE_ASSEMBLER_IMPLEMENTATION
-                    from = window;
-                    if (wnext == 0) {           /* very common case */
-                        from += wsize - op;
-                    }
-                    else if (wnext < op) {      /* wrap around window */
-                        from += wsize + wnext - op;
-                        op -= wnext;
-                        if (op < len) {         /* some from end of window */
-                            len -= op;
-                            do {
-                                *out++ = *from++;
-                            } while (--op);
-                            from = window;      /* next part from start of window */
-                            op = wnext;
-                        }
-                    }
-                    else {                      /* contiguous in window */
-                        from += wnext - op;
-                    }
-                    if (op > len) op = len;     /* bytes from window */
-                    len -= op;                  /* bytes from output */
-                }
-                else
-                    op = 0;                     /* no bytes from window */
-                /* Copy op bytes from the window, then len bytes from out - dist. */
-                /* rep movsb copies forward byte by byte, thus an overlap repeats the bytes. */
-                dst = out;
-                _asm {
-                    push    ds
-                    les     di, dst
-                    cld
-                    mov     cx, op
-                    jcxz    ifc_rest
-                    lds     si, from
-                    rep     movsb
-                ifc_rest:
-                    mov     cx, len
-                    jcxz    ifc_done
-                    mov     si, di
-                    sub     si, dist
-                    push    es
-                    pop     ds
-                    rep     movsb
-                ifc_done:
-                    pop     ds
-                    mov     word ptr dst, di
-                }
-                out = dst;
-#else
                     from = window;
                     if (wnext == 0) {           /* very common case */
                         from += wsize - op;
@@ -311,7 +636,6 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
                             *out++ = *from++;
                     }
                 }
-#endif /* USE_ASSEMBLER_IMPLEMENTATION */
             }
             else if ((op & 64) == 0) {          /* 2nd level distance code */
                 here = dcode + here->val + (hold & ((1U << op) - 1));
@@ -338,6 +662,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             break;
         }
     } while (in < last && out < end);
+#endif /* USE_ASSEMBLER_IMPLEMENTATION */
 
     /* return unused bytes (on entry, bits < 8, so in won't go too far back) */
     len = bits >> 3;

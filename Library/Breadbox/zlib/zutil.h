@@ -48,7 +48,9 @@ typedef unsigned long  ulg;
     /* inflate_fixed: building the fixed code tables in state->codes failed. */
     ERROR_INFLATE_FIXED_TABLES,
     /* compress_block: the buffers are not in one segment, or the output overwrote d_buf. */
-    ERROR_COMPRESS_BLOCK_BUFFERS
+    ERROR_COMPRESS_BLOCK_BUFFERS,
+    /* inflate_fast: lencode and distcode are not in one segment. */
+    ERROR_INFLATE_FAST_TABLES
   } FatalErrors;
   extern FatalErrors shme;  /* For swat to use. */
 #endif
