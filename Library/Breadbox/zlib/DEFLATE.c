@@ -981,6 +981,15 @@ local block_state deflate_slow(s, flush)
 {
     IPos hash_head = NIL;    /* head of hash chain */
     int bflush;              /* set if current block must be flushed */
+    /* Local copies of the fields that do not change in this call, for the insert of one string. */
+    Bytef *window = s->window;
+    Posf *head = s->head;
+    Posf *prev = s->prev;
+    uInt hshift = s->hash_shift;
+    uInt hmask = s->hash_mask;
+    uInt wmask = s->w_mask;
+    uInt str;                /* string to insert */
+    uInt h;                  /* hash of the string */
 
     /* Process the input block. */
     for (;;) {
@@ -998,10 +1007,16 @@ local block_state deflate_slow(s, flush)
         }
 
         /* Insert the string window[strstart .. strstart+2] in the
-         * dictionary, and set hash_head to the head of the hash chain:
+         * dictionary, and set hash_head to the head of the hash chain.
+         * Same steps as insert_run() for one string, but with the local copies;
+         * ins_h stays in s, because fill_window() and insert_run() also change it.
          */
         if (s->lookahead >= MIN_MATCH) {
-            hash_head = insert_run(s, s->strstart, 1, (uInt)-1, hash_head);
+            str = s->strstart;
+            h = ((s->ins_h << hshift) ^ window[str + (MIN_MATCH-1)]) & hmask;
+            s->ins_h = h;
+            prev[str & wmask] = hash_head = head[h];
+            head[h] = (Pos)str;
         }
 
         /* Find the longest match, discarding those <= prev_length.
