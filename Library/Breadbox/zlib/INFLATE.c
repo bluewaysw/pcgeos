@@ -187,7 +187,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits,
                           const char *version, int stream_size) {
     int ret;
     struct inflate_state FAR *state;
-    /* GEOS: static pointers get the relocation of the movable code (see DEFLATE.c). */
+    /* GEOS: static pointers get the relocation of the movable code (see DEFINIT.c). */
     static alloc_func ipf_zcalloc = zcalloc;
     static free_func ipf_zcfree = zcfree;
 

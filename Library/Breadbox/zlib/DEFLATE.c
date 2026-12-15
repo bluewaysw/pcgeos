@@ -382,8 +382,8 @@ IPos insert_run(s, str, n, max_insert, match_head)
  * OUT assertion: the match length is not greater than s->lookahead.
  */
 #ifndef ASMV
-/* For 80x86 and 680x0, an optimized version will be provided in match.asm or
- * match.S. The code will be functionally equivalent.
+/* With USE_ASSEMBLER_IMPLEMENTATION an _asm block replaces the search loop.
+ * The code is functionally equivalent.
  */
 #ifndef FASTEST
 local uInt longest_match(s, cur_match)

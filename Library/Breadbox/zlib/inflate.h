@@ -93,8 +93,9 @@ typedef enum {
         CHECK -> LENGTH -> DONE
  */
 
-/* State maintained between inflate() calls -- approximately 7K bytes, not
-   including the allocated sliding window, which is up to 32K bytes. */
+/* State maintained between inflate() calls -- approximately 5K bytes in GEOS
+   (codes[] 4240, work[] 576, lens[] 320), not including the allocated sliding
+   window, which is up to 32K bytes. */
 struct inflate_state {
     z_streamp strm;             /* pointer back to this zlib stream */
     inflate_mode mode;          /* current inflate mode */

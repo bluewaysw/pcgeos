@@ -24,13 +24,15 @@
 
         state->mode == LEN
         strm->avail_in >= 6
-        strm->avail_out >= 258
+        strm->avail_out >= 258 (C code), >= 1 with USE_ASSEMBLER_IMPLEMENTATION
         start >= strm->avail_out
         state->bits < 8
 
    On return, state->mode is one of:
 
         LEN -- ran out of enough output space or enough available input
+        MATCH -- the _asm block: a match does not fit in the output space,
+                 inflate() copies the remaining bytes
         TYPE -- reached end of block code, inflate() to interpret next block
         BAD -- error in block data
 
@@ -45,7 +47,8 @@
     - The maximum bytes that a single length/distance pair can output is 258
       bytes, which is the maximum length that can be coded.  inflate_fast()
       requires strm->avail_out >= 258 for each loop to avoid checking for
-      output space.
+      output space.  The _asm block checks the output space for each match
+      instead, thus it does not need the 258 bytes.
  */
 void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     struct inflate_state FAR *state;

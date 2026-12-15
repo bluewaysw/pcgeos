@@ -28,7 +28,7 @@ typedef struct config_s {
    ush max_chain;
 } config;
 
-/* Levels 1-8 are tuned for less hash chain search on 8086 (plan 7.4); level 9 is unchanged. */
+/* Levels 1-8 are tuned for less hash chain search on 8086; level 9 is unchanged. */
 local const config configuration_table[10] = {
 /*      good lazy nice chain */
 /* 0 */ {0,    0,  0,    0},  /* store only */
@@ -320,6 +320,8 @@ int ZEXPORT deflateEnd (strm)
  * Copy the source state to the destination state.
  * To simplify the source, this is not supported for 16-bit MSDOS (which
  * doesn't have enough memory anyway to duplicate compression states).
+ * GEOS does not define MAXSEG_64K; the buffers are 32K or less, thus
+ * deflateCopy and the copies below work.
  */
 int ZEXPORT deflateCopy (dest, source)
     z_streamp dest;
