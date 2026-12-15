@@ -925,7 +925,12 @@ local int inflateRun(z_streamp strm, int flush) {
             state->mode = LEN;
                 /* fallthrough */
         case LEN:
+#ifdef USE_ASSEMBLER_IMPLEMENTATION
+            /* The _asm block of inflate_fast() checks the output space for each symbol. */
+            if (have >= 6 && left >= 1) {
+#else
             if (have >= 6 && left >= 258) {
+#endif
                 RESTORE();
                 inflate_fast(strm, out);
                 LOAD();

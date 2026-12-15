@@ -85,7 +85,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     unsigned dofs;              /* offset of dcode */
     unsigned tabseg;            /* segment of lcode and dcode */
     /* The _asm block sets the next variables; the initial values stop warning W200. */
-    unsigned exitc = 0;         /* 0 end of input or output, 1 window, 2 end-of-block, 3 and 4 bad code */
+    unsigned exitc = 0;         /* 0 end of input or output, 1 window, 2 end-of-block, 3 and 4 bad code, 5 no space */
     unsigned opv = 0;           /* number of extra bits */
     unsigned valv = 0;          /* val of a table entry */
 #endif
@@ -96,7 +96,11 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     last = in + (strm->avail_in - 5);
     out = strm->next_out;
     beg = out - (start - strm->avail_out);
+#ifdef USE_ASSEMBLER_IMPLEMENTATION
+    end = out + strm->avail_out;    /* exact end: the _asm block checks the space for each match */
+#else
     end = out + (strm->avail_out - 257);
+#endif
 #ifdef INFLATE_STRICT
     dmax = state->dmax;
 #endif
@@ -117,6 +121,8 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
 #endif
     /* The _asm block decodes literals, lengths and distances and copies matches from the output. */
     /* It returns to C for a copy from the window, for end-of-block and for an invalid code. */
+    /* end is the exact end of the output; a match that does not fit goes to mode MATCH of inflate(). */
+    /* Thus inflate() can call inflate_fast() with less than 258 bytes of output space. */
     /* It reads the input at the same points as the C code, thus hold, bits, in and out are the same. */
     inp = in;
     dst = out;
@@ -354,6 +360,13 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             add     cl, 16
             shl     bx, cl
             or      ax, bx
+            mov     bx, endofs
+            sub     bx, di
+            cmp     bx, len
+            jae     short if_dfits
+            mov     exitc, 5
+            jmp     if_exit
+        if_dfits:
             mov     bx, di
             sub     bx, begofs
             cmp     bx, dist
@@ -471,6 +484,11 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     else if (exitc == 4) {
         strm->msg = (z_const char *)inflate_msg_dist_code;
         state->mode = BAD;
+    }
+    else if (exitc == 5) {                      /* the match does not fit into the output */
+        state->offset = dist;                   /* inflate() copies it in mode MATCH */
+        state->length = len;
+        state->mode = MATCH;
     }
 #else
     /* decode literals and length/distances until end-of-block or not enough
@@ -674,8 +692,12 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     strm->next_in = in;
     strm->next_out = out;
     strm->avail_in = (unsigned)(in < last ? 5 + (last - in) : 5 - (in - last));
+#ifdef USE_ASSEMBLER_IMPLEMENTATION
+    strm->avail_out = (unsigned)(end - out);
+#else
     strm->avail_out = (unsigned)(out < end ?
                                  257 + (end - out) : 257 - (out - end));
+#endif
     state->hold = hold;
     state->bits = bits;
     return;
