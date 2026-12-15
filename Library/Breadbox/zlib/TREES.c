@@ -1075,15 +1075,224 @@ local void compress_block(s, ltree, dtree)
     ct_data *ltree; /* literal tree */
     ct_data *dtree; /* distance tree */
 {
+#ifdef USE_ASSEMBLER_IMPLEMENTATION
+    unsigned dbufp;     /* offset of the next d_buf entry */
+    unsigned lbufp;     /* offset of the next l_buf entry */
+    unsigned lbufend;   /* offset after the last l_buf entry */
+    unsigned ltofs;     /* offset of ltree */
+    unsigned dtofs;     /* offset of dtree */
+    unsigned treeseg;   /* segment of ltree and dtree */
+    /* The _asm block sets the next variables; the initial values stop warning W200. */
+    unsigned dataseg = 0;   /* dgroup, for the code tables */
+    unsigned lsym = 0;      /* length symbol of a match */
+    unsigned xlval = 0;     /* match length - MIN_MATCH */
+    unsigned xlbits = 0;    /* number of extra length bits */
+    unsigned dentry = 0;    /* offset of the dtree entry of a match */
+    unsigned xdval = 0;     /* match distance - 1 */
+    unsigned xdbits = 0;    /* number of extra distance bits */
+#else
     unsigned dist;      /* distance of matched string */
     int lc;             /* match length or unmatched char (if dist == 0) */
     unsigned lx = 0;    /* running index in l_buf */
     unsigned code;      /* the code to send */
     int extra;          /* number of extra bits to send */
+#endif
     ush bibuf = s->bi_buf;      /* local copy of s->bi_buf */
     int bivalid = s->bi_valid;  /* local copy of s->bi_valid */
     uchf *outP = s->pending_buf + s->pending; /* next free byte in pending_buf */
 
+#ifdef USE_ASSEMBLER_IMPLEMENTATION
+    if (s->last_lit != 0) {
+        lbufp = (unsigned)(unsigned long)s->l_buf;
+        lbufend = lbufp + s->last_lit;
+        dbufp = (unsigned)(unsigned long)s->d_buf;
+        ltofs = (unsigned)(unsigned long)ltree;
+        dtofs = (unsigned)(unsigned long)dtree;
+        treeseg = (unsigned)((unsigned long)ltree >> 16);
+        /* The _asm block keeps d_buf, l_buf and the output in es and both trees in ds. */
+        EC_ERROR_IF((unsigned)((unsigned long)s->d_buf >> 16) != (unsigned)((unsigned long)outP >> 16) ||
+                    (unsigned)((unsigned long)s->l_buf >> 16) != (unsigned)((unsigned long)outP >> 16) ||
+                    (unsigned)((unsigned long)dtree >> 16) != treeseg, ERROR_COMPRESS_BLOCK_BUFFERS);
+        /* Registers in the loop: es:si l_buf, es:di output, dx bit buffer, cl valid bits, ds trees. */
+        /* Send ax with ch bits: the same steps as send_bits_local, without the EC check of each word. */
+        /* Extra bits are the low bits of the value, because each base is a multiple of 1 << extra. */
+        _asm {
+            push    ds
+            mov     dataseg, ds
+            les     di, outP
+            mov     si, lbufp
+            mov     dx, bibuf
+            mov     cl, byte ptr bivalid
+            mov     ds, treeseg
+        cb_loop:
+            mov     bx, dbufp
+            add     dbufp, 2
+            mov     ax, es:[bx]
+            mov     bl, es:[si]
+            inc     si
+            xor     bh, bh
+            test    ax, ax
+            jnz     short cb_match
+            shl     bx, 1
+            shl     bx, 1
+            add     bx, ltofs
+            mov     ch, [bx+2]
+            mov     ax, [bx]
+            mov     bx, ax
+            shl     ax, cl
+            or      dx, ax
+            add     cl, ch
+            cmp     cl, 16
+            jbe     short cb_s1
+            mov     es:[di], dx
+            add     di, 2
+            sub     cl, 16
+            sub     ch, cl
+            xchg    cl, ch
+            shr     bx, cl
+            mov     cl, ch
+            mov     dx, bx
+        cb_s1:
+            cmp     si, lbufend
+            jb      short cb_loop
+            jmp     cb_end
+        cb_match:
+            dec     ax
+            mov     xdval, ax
+            mov     ds, dataseg
+            mov     xlval, bx
+            mov     bl, _length_code[bx]
+            xor     bh, bh
+            mov     al, extra_lbits[bx]
+            mov     byte ptr xlbits, al
+            add     bx, 257
+            mov     lsym, bx
+            mov     bx, xdval
+            cmp     bx, 256
+            jb      short cb_dnear
+            shl     bx, 1
+            mov     bl, bh
+            xor     bh, bh
+            mov     bl, _dist_code[bx]
+            add     bl, 14
+            jmp     short cb_dcode
+        cb_dnear:
+            mov     bl, _dist_code[bx]
+        cb_dcode:
+            xor     bh, bh
+            mov     al, extra_dbits[bx]
+            mov     byte ptr xdbits, al
+            shl     bx, 1
+            shl     bx, 1
+            add     bx, dtofs
+            mov     dentry, bx
+            mov     ds, treeseg
+            mov     bx, lsym
+            shl     bx, 1
+            shl     bx, 1
+            add     bx, ltofs
+            mov     ch, [bx+2]
+            mov     ax, [bx]
+            mov     bx, ax
+            shl     ax, cl
+            or      dx, ax
+            add     cl, ch
+            cmp     cl, 16
+            jbe     short cb_s2
+            mov     es:[di], dx
+            add     di, 2
+            sub     cl, 16
+            sub     ch, cl
+            xchg    cl, ch
+            shr     bx, cl
+            mov     cl, ch
+            mov     dx, bx
+        cb_s2:
+            mov     ch, byte ptr xlbits
+            test    ch, ch
+            jz      short cb_nolx
+            xchg    cl, ch
+            mov     bx, 1
+            shl     bx, cl
+            dec     bx
+            xchg    cl, ch
+            mov     ax, xlval
+            and     ax, bx
+            mov     bx, ax
+            shl     ax, cl
+            or      dx, ax
+            add     cl, ch
+            cmp     cl, 16
+            jbe     short cb_s3
+            mov     es:[di], dx
+            add     di, 2
+            sub     cl, 16
+            sub     ch, cl
+            xchg    cl, ch
+            shr     bx, cl
+            mov     cl, ch
+            mov     dx, bx
+        cb_s3:
+        cb_nolx:
+            mov     bx, dentry
+            mov     ch, [bx+2]
+            mov     ax, [bx]
+            mov     bx, ax
+            shl     ax, cl
+            or      dx, ax
+            add     cl, ch
+            cmp     cl, 16
+            jbe     short cb_s4
+            mov     es:[di], dx
+            add     di, 2
+            sub     cl, 16
+            sub     ch, cl
+            xchg    cl, ch
+            shr     bx, cl
+            mov     cl, ch
+            mov     dx, bx
+        cb_s4:
+            mov     ch, byte ptr xdbits
+            test    ch, ch
+            jz      short cb_nodx
+            xchg    cl, ch
+            mov     bx, 1
+            shl     bx, cl
+            dec     bx
+            xchg    cl, ch
+            mov     ax, xdval
+            and     ax, bx
+            mov     bx, ax
+            shl     ax, cl
+            or      dx, ax
+            add     cl, ch
+            cmp     cl, 16
+            jbe     short cb_s5
+            mov     es:[di], dx
+            add     di, 2
+            sub     cl, 16
+            sub     ch, cl
+            xchg    cl, ch
+            shr     bx, cl
+            mov     cl, ch
+            mov     dx, bx
+        cb_s5:
+        cb_nodx:
+            cmp     si, lbufend
+            jae     short cb_end
+            jmp     cb_loop
+        cb_end:
+            pop     ds
+            mov     word ptr outP, di
+            mov     bibuf, dx
+            xor     ch, ch
+            mov     bivalid, cx
+        }
+        /* Check that the overlay between pending_buf and d_buf+l_buf is ok: */
+        EC_ERROR_IF((unsigned)(outP - s->pending_buf) >= s->lit_bufsize + 2*s->last_lit,
+                    ERROR_COMPRESS_BLOCK_BUFFERS);
+    }
+#else
     if (s->last_lit != 0) do {
         dist = s->d_buf[lx];
         lc = s->l_buf[lx++];
@@ -1115,6 +1324,7 @@ local void compress_block(s, ltree, dtree)
         Assert((unsigned)(outP - s->pending_buf) < s->lit_bufsize + 2*lx, "pendingBuf overflow");
 
     } while (lx < s->last_lit);
+#endif /* USE_ASSEMBLER_IMPLEMENTATION */
 
     send_code_local(END_BLOCK, ltree);
     s->last_eob_len = ltree[END_BLOCK].Len;

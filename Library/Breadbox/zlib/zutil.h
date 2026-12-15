@@ -46,7 +46,9 @@ typedef unsigned long  ulg;
     /* gzprintf: the formatted text did not fit into Z_PRINTF_BUFSIZE, memory is damaged. */
     ERROR_GZPRINTF_BUFFER_OVERFLOW,
     /* inflate_fixed: building the fixed code tables in state->codes failed. */
-    ERROR_INFLATE_FIXED_TABLES
+    ERROR_INFLATE_FIXED_TABLES,
+    /* compress_block: the buffers are not in one segment, or the output overwrote d_buf. */
+    ERROR_COMPRESS_BLOCK_BUFFERS
   } FatalErrors;
   extern FatalErrors shme;  /* For swat to use. */
 #endif
