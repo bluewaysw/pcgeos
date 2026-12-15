@@ -1116,6 +1116,8 @@ local void compress_block(s, ltree, dtree)
         /* Registers in the loop: es:si l_buf, es:di output, dx bit buffer, cl valid bits, ds trees. */
         /* Send ax with ch bits: the same steps as send_bits_local, without the EC check of each word. */
         /* Extra bits are the low bits of the value, because each base is a multiple of 1 << extra. */
+        /* The code tables are in dgroup: ds is dgroup at entry, because the compiler pegs ds (-zdp). */
+        /* PM-TODO: each match loads ds two times (dataseg, treeseg); put the code tables and the trees in one segment. */
         _asm {
             push    ds
             mov     dataseg, ds
@@ -1124,7 +1126,7 @@ local void compress_block(s, ltree, dtree)
             mov     dx, bibuf
             mov     cl, byte ptr bivalid
             mov     ds, treeseg
-        cb_loop:
+        cb_loop:                        ; read the next d_buf and l_buf entry
             mov     bx, dbufp
             add     dbufp, 2
             mov     ax, es:[bx]
@@ -1133,7 +1135,7 @@ local void compress_block(s, ltree, dtree)
             xor     bh, bh
             test    ax, ax
             jnz     short cb_match
-            shl     bx, 1
+            shl     bx, 1               ; literal: send its ltree code
             shl     bx, 1
             add     bx, ltofs
             mov     ch, [bx+2]
@@ -1156,7 +1158,7 @@ local void compress_block(s, ltree, dtree)
             cmp     si, lbufend
             jb      short cb_loop
             jmp     cb_end
-        cb_match:
+        cb_match:                       ; match: find the codes and extra bits in dgroup
             dec     ax
             mov     xdval, ax
             mov     ds, dataseg
@@ -1186,7 +1188,7 @@ local void compress_block(s, ltree, dtree)
             shl     bx, 1
             add     bx, dtofs
             mov     dentry, bx
-            mov     ds, treeseg
+            mov     ds, treeseg         ; send the length code
             mov     bx, lsym
             shl     bx, 1
             shl     bx, 1
@@ -1207,10 +1209,10 @@ local void compress_block(s, ltree, dtree)
             shr     bx, cl
             mov     cl, ch
             mov     dx, bx
-        cb_s2:
+        cb_s2:                          ; send the extra length bits
             mov     ch, byte ptr xlbits
             test    ch, ch
-            jz      short cb_nolx
+            jz      short cb_s3
             xchg    cl, ch
             mov     bx, 1
             shl     bx, cl
@@ -1232,8 +1234,7 @@ local void compress_block(s, ltree, dtree)
             shr     bx, cl
             mov     cl, ch
             mov     dx, bx
-        cb_s3:
-        cb_nolx:
+        cb_s3:                          ; send the distance code
             mov     bx, dentry
             mov     ch, [bx+2]
             mov     ax, [bx]
@@ -1251,10 +1252,10 @@ local void compress_block(s, ltree, dtree)
             shr     bx, cl
             mov     cl, ch
             mov     dx, bx
-        cb_s4:
+        cb_s4:                          ; send the extra distance bits
             mov     ch, byte ptr xdbits
             test    ch, ch
-            jz      short cb_nodx
+            jz      short cb_s5
             xchg    cl, ch
             mov     bx, 1
             shl     bx, cl
@@ -1277,11 +1278,10 @@ local void compress_block(s, ltree, dtree)
             mov     cl, ch
             mov     dx, bx
         cb_s5:
-        cb_nodx:
             cmp     si, lbufend
             jae     short cb_end
             jmp     cb_loop
-        cb_end:
+        cb_end:                         ; write back the output offset and the bit buffer
             pop     ds
             mov     word ptr outP, di
             mov     bibuf, dx

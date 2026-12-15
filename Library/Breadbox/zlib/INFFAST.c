@@ -132,12 +132,13 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     lofs = (unsigned)(unsigned long)lcode;
     dofs = (unsigned)(unsigned long)dcode;
     tabseg = (unsigned)((unsigned long)lcode >> 16);
-    dist = 0;                                   /* the _asm block sets dist; this stops warning W200 */
+    dist = 0;                                   /* the _asm block sets dist; the initial value stops warning W200 */
     EC_ERROR_IF((unsigned)((unsigned long)dcode >> 16) != tabseg, ERROR_INFLATE_FAST_TABLES);
     for (;;) {
         /* Registers: dx:ax hold, ch bits, cl shift count, ds:bx code tables, es:di out, si offset of in. */
         /* Refill: add bx << bits to dx:ax; the bits of hold above bits are zero, thus or is the same as add. */
         /* Drop cl bits: shift dx:ax right by cl. */
+        /* PM-TODO: each refill loads ds with the input segment (up to 4 times for each symbol); keep the input in a segment register. */
         _asm {
             push    ds
             cld
@@ -147,7 +148,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             mov     dx, word ptr hold+2
             mov     ch, byte ptr bits
             mov     ds, tabseg
-        if_loop:
+        if_loop:                        ; refill to 15 or more bits for the length code
             cmp     ch, 15
             jae     short if_lhave
             push    ds
@@ -165,13 +166,13 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             shr     bx, cl
             or      dx, bx
             add     ch, 16
-        if_lhave:
+        if_lhave:                       ; find the lcode entry
             mov     bx, ax
             and     bx, lmask
             shl     bx, 1
             shl     bx, 1
             add     bx, lofs
-        if_dolen:
+        if_dolen:                       ; drop the code bits; a literal goes to the output
             mov     cl, [bx+1]
             sub     ch, cl
             push    word ptr [bx+2]
@@ -189,16 +190,16 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             pop     bx
             mov     es:[di], bl
             inc     di
-        if_next:
+        if_next:                        ; stop at the end of the input or the output
             cmp     si, lastofs
             jae     short if_end
             cmp     di, endofs
             jae     short if_end
-            jmp     if_loop
+            jmp     short if_loop
         if_end:
             mov     exitc, 0
             jmp     if_exit
-        if_lnotlit:
+        if_lnotlit:                     ; length base, second level table, end-of-block or bad code
             test    bl, 16
             jnz     short if_len
             pop     valv
@@ -213,7 +214,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             shl     bx, 1
             shl     bx, 1
             add     bx, lofs
-            jmp     if_dolen
+            jmp     short if_dolen
         if_lbad:
             mov     exitc, 3
             test    bl, 32
@@ -221,7 +222,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             mov     exitc, 2
         if_lbadx:
             jmp     if_exit
-        if_len:
+        if_len:                         ; length base: add the extra length bits
             and     bl, 15
             mov     byte ptr opv, bl
             pop     len
@@ -261,7 +262,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             add     cl, 16
             shl     bx, cl
             or      ax, bx
-        if_lnoext:
+        if_lnoext:                      ; refill to 15 or more bits for the distance code
             cmp     ch, 15
             jae     short if_dhave
             push    ds
@@ -279,13 +280,13 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             shr     bx, cl
             or      dx, bx
             add     ch, 16
-        if_dhave:
+        if_dhave:                       ; find the dcode entry
             mov     bx, ax
             and     bx, dmask
             shl     bx, 1
             shl     bx, 1
             add     bx, dofs
-        if_dodist:
+        if_dodist:                      ; drop the code bits
             mov     cl, [bx+1]
             sub     ch, cl
             push    word ptr [bx+2]
@@ -302,7 +303,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             test    bl, 16
             jnz     short if_dbase
             jmp     if_dnotbase
-        if_dbase:
+        if_dbase:                       ; distance base: get up to 2 more bytes for the extra bits
             and     bl, 15
             mov     byte ptr opv, bl
             mov     bx, valv
@@ -345,7 +346,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             shr     bx, cl
             or      dx, bx
             add     ch, 8
-        if_dhavext:
+        if_dhavext:                     ; add the extra distance bits, then check space and distance
             mov     cl, byte ptr opv
             mov     bx, 1
             shl     bx, cl
@@ -365,15 +366,15 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             cmp     bx, len
             jae     short if_dfits
             mov     exitc, 5
-            jmp     if_exit
+            jmp     short if_exit
         if_dfits:
             mov     bx, di
             sub     bx, begofs
             cmp     bx, dist
             jae     short if_dout
             mov     exitc, 1
-            jmp     if_exit
-        if_dout:
+            jmp     short if_exit
+        if_dout:                        ; copy the match from the output
             push    ds
             push    si
             push    cx
@@ -387,7 +388,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             pop     si
             pop     ds
             jmp     if_next
-        if_dnotbase:
+        if_dnotbase:                    ; second level table or bad code
             test    bl, 64
             jnz     short if_dbad
             mov     cl, bl
@@ -402,7 +403,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             jmp     if_dodist
         if_dbad:
             mov     exitc, 4
-        if_exit:
+        if_exit:                        ; write back in, out, hold and bits
             pop     ds
             mov     word ptr inp, si
             mov     word ptr dst, di
@@ -449,6 +450,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
         len -= op;                              /* bytes from output */
         /* Copy op bytes from the window, then len bytes from out - dist. */
         /* rep movsb copies forward byte by byte, thus an overlap repeats the bytes. */
+        /* Registers: ds:si window or out - dist, es:di out, cx byte count. */
         dst = out;
         _asm {
             push    ds

@@ -444,13 +444,18 @@ local uInt longest_match(s, cur_match)
     Assert((ulg)s->strstart <= s->window_size-MIN_LOOKAHEAD, "need lookahead");
 
 #ifdef USE_ASSEMBLER_IMPLEMENTATION
+#if !defined(UNALIGNED_OK) || MAX_MATCH != 258
+#error The _asm block of longest_match needs UNALIGNED_OK and MAX_MATCH 258.
+#endif
     /* The same search as the C loop below, in 8086 instructions. DS is the window */
     /* segment in the loop; locals are read through SS:BP. DX is cur_match. */
-    /* PM-TODO: DS and ES get the segments of far pointers only; this is also correct with selectors. */
+    /* Registers: ds:si match, es:di prev entry or match+3, ax and cx compare, bx index. */
+    /* PM-TODO: les di, prev in each chain step and push ds / pop es in each compare load a selector; keep them in registers. */
     _asm {
         push    ds
-        lds     bx, scan                ; DS = window segment
+        mov     ds, word ptr scan+2     ; DS = window segment
         mov     dx, cur_match
+        cld
     lm_step:
         mov     si, winoff
         add     si, dx                  ; DS:SI = match
@@ -468,7 +473,6 @@ local uInt longest_match(s, cur_match)
         push    ds
         pop     es
         mov     cx, 128                 ; words at offsets 3 to 257
-        cld
         repe    cmpsw
         mov     ax, 258                 ; all words are equal: MAX_MATCH
         je      short lm_len
@@ -500,7 +504,7 @@ local uInt longest_match(s, cur_match)
         jbe     short lm_done
         dec     chain_length
         jz      short lm_done
-        jmp     lm_step                 ; too far for a short 8086 jump
+        jmp     lm_step
     lm_done:
         pop     ds
     }

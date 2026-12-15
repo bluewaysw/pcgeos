@@ -37,6 +37,7 @@ uLong ZEXPORT adler32(adler, buf, len)
     /* bx holds a value congruent to s1 modulo BASE, from 0 to 65535. */
     /* A carry out of bx removes 65536, thus add 65536 % BASE == 15; bx is then at most 269. */
     /* dx:di holds s2; 65535 + 65535 * 65535 < 2^32, thus s2 needs no fold for len < 65536. */
+    /* Registers: ds:si buf, cx byte counter, ax next byte (ah stays 0); the result goes to s1 and s2. */
     _asm {
             push    ds
             lds     si, buf
@@ -49,7 +50,7 @@ uLong ZEXPORT adler32(adler, buf, len)
             push    cx
             and     cx, 3
             jcxz    ad_four
-        ad_one:
+        ad_one:                         ; first len % 4 bytes, one at a time
             lodsb
             add     bx, ax
             jc      short ad_c0
@@ -62,7 +63,7 @@ uLong ZEXPORT adler32(adler, buf, len)
             shr     cx, 1
             shr     cx, 1
             jcxz    ad_done
-        ad_loop:
+        ad_loop:                        ; then len / 4 times four bytes
             lodsb
             add     bx, ax
             jc      short ad_c1
@@ -89,7 +90,7 @@ uLong ZEXPORT adler32(adler, buf, len)
             adc     dx, 0
             loop    ad_loop
             jmp     short ad_done
-        ad_c0:
+        ad_c0:                          ; carry out of bx: add 65536 % BASE
             add     bx, 15
             jmp     short ad_r0
         ad_c1:
@@ -104,7 +105,7 @@ uLong ZEXPORT adler32(adler, buf, len)
         ad_c4:
             add     bx, 15
             jmp     short ad_r4
-        ad_done:
+        ad_done:                        ; reduce s1 and s2 modulo BASE
             pop     ds
             cmp     bx, 65521
             jb      short ad_s1

@@ -1062,6 +1062,7 @@ local int inflateRun(z_streamp strm, int flush) {
             state->length -= copy;
 #ifdef USE_ASSEMBLER_IMPLEMENTATION
             /* rep movsb copies forward byte by byte, thus an overlap repeats the bytes. */
+            /* Registers: ds:si from, es:di put, cx copy. */
             _asm {
                 push    ds
                 les     di, put
