@@ -50,7 +50,9 @@ typedef unsigned long  ulg;
     /* compress_block: the buffers are not in one segment, or the output overwrote d_buf. */
     ERROR_COMPRESS_BLOCK_BUFFERS,
     /* inflate_fast: lencode and distcode are not in one segment. */
-    ERROR_INFLATE_FAST_TABLES
+    ERROR_INFLATE_FAST_TABLES,
+    /* bi_reverse: the bit length is not 1..15. */
+    ERROR_BI_REVERSE_LENGTH
   } FatalErrors;
   extern FatalErrors shme;  /* For swat to use. */
 #endif

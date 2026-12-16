@@ -1364,12 +1364,31 @@ local unsigned bi_reverse(code, len)
     unsigned code; /* the value to invert */
     int len;       /* its bit length */
 {
+#ifdef USE_ASSEMBLER_IMPLEMENTATION
+    unsigned res = 0;  /* the reversed code; the _asm block sets it, the initial value stops warning W200 */
+
+    /* len 0 would make the loop run 65536 times. */
+    EC_ERROR_IF(len < 1 || len > 15, ERROR_BI_REVERSE_LENGTH);
+    /* Shift the low bit of code out to the right and into res from the right. */
+    _asm {
+            mov     dx, code
+            mov     cx, len
+            xor     ax, ax
+        br_loop:
+            shr     dx, 1               ; carry = next low bit of code
+            rcl     ax, 1               ; put the carry into res
+            loop    br_loop
+            mov     res, ax
+    }
+    return res;
+#else
     register unsigned res = 0;
     do {
         res |= code & 1;
         code >>= 1, res <<= 1;
     } while (--len > 0);
     return res >> 1;
+#endif /* USE_ASSEMBLER_IMPLEMENTATION */
 }
 
 /* ===========================================================================
