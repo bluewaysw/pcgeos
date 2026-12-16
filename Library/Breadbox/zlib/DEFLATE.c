@@ -135,19 +135,20 @@ local void putShortMSB (s, b)
 local void flush_pending(strm)
     z_streamp strm;
 {
-    unsigned len = STRM_STATE->pending;
+    deflate_state *s = STRM_STATE;  /* load strm->state one time */
+    unsigned len = s->pending;
 
     if (len > strm->avail_out) len = strm->avail_out;
     if (len == 0) return;
 
-    zmemcpy(strm->next_out, STRM_STATE->pending_out, len);
+    zmemcpy(strm->next_out, s->pending_out, len);
     strm->next_out  += len;
-    STRM_STATE->pending_out  += len;
+    s->pending_out  += len;
     strm->total_out += len;
     strm->avail_out  -= len;
-    STRM_STATE->pending -= len;
-    if (STRM_STATE->pending == 0) {
-        STRM_STATE->pending_out = STRM_STATE->pending_buf;
+    s->pending -= len;
+    if (s->pending == 0) {
+        s->pending_out = s->pending_buf;
     }
 }
 
