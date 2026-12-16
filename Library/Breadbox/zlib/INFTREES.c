@@ -68,6 +68,8 @@ int ZLIB_INTERNAL inflate_table(codetype type, unsigned char FAR *lens,
     unsigned fill;              /* index for replicating entries */
     unsigned low;               /* low bits for current root entry */
     unsigned mask;              /* mask for low root bits */
+    unsigned wsym;              /* work[sym], then work[sym] - match */
+    unsigned hidx;              /* huff >> drop, the first index of the entry in next */
     code here;                  /* table entry for duplication */
     code FAR *next;             /* next available space in table */
     const unsigned short FAR *base = NULL;  /* base value table to use */
@@ -223,13 +225,15 @@ int ZLIB_INTERNAL inflate_table(codetype type, unsigned char FAR *lens,
     for (;;) {
         /* create table entry */
         here.bits = (unsigned char)(len - drop);
-        if (work[sym] + 1U < match) {
+        wsym = work[sym];
+        if (wsym + 1U < match) {
             here.op = (unsigned char)0;
-            here.val = work[sym];
+            here.val = (unsigned short)wsym;
         }
-        else if (work[sym] >= match) {
-            here.op = (unsigned char)(extra[work[sym] - match]);
-            here.val = base[work[sym] - match];
+        else if (wsym >= match) {
+            wsym -= match;
+            here.op = (unsigned char)(extra[wsym]);
+            here.val = base[wsym];
         }
         else {
             here.op = (unsigned char)(32 + 64);         /* end of block */
@@ -240,9 +244,10 @@ int ZLIB_INTERNAL inflate_table(codetype type, unsigned char FAR *lens,
         incr = 1U << (len - drop);
         fill = 1U << curr;
         min = fill;                 /* save offset to next table */
+        hidx = huff >> drop;
         do {
             fill -= incr;
-            next[(huff >> drop) + fill] = here;
+            next[hidx + fill] = here;
         } while (fill != 0);
 
         /* backwards increment the len-bit code huff */

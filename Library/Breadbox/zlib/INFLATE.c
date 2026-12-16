@@ -197,9 +197,6 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits,
                           const char *version, int stream_size) {
     int ret;
     struct inflate_state FAR *state;
-    /* GEOS: static pointers get the relocation of the movable code (see DEFINIT.c). */
-    static alloc_func ipf_zcalloc = zcalloc;
-    static free_func ipf_zcfree = zcfree;
 
     if (version == Z_NULL || version[0] != ZLIB_VERSION[0] ||
         stream_size != (int)(sizeof(z_stream)))
@@ -210,7 +207,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits,
 #ifdef Z_SOLO
         return Z_STREAM_ERROR;
 #else
-        strm->zalloc = ipf_zcalloc;
+        strm->zalloc = pf_zcalloc;
         strm->opaque = (voidpf)0;
 #endif
     }
@@ -218,7 +215,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits,
 #ifdef Z_SOLO
         return Z_STREAM_ERROR;
 #else
-        strm->zfree = ipf_zcfree;
+        strm->zfree = pf_zcfree;
 #endif
     state = (struct inflate_state FAR *)
             ZALLOC(strm, 1, sizeof(struct inflate_state));

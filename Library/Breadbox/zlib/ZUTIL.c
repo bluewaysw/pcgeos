@@ -241,6 +241,11 @@ void  zcfree (opaque, ptr)
     if (opaque) return; /* make compiler happy */
 }
 
+/* Default zalloc and zfree of deflateInit2_() and inflateInit2_(). */
+/* A static pointer gets the relocation of the movable code; a direct use of zcalloc does not. */
+alloc_func pf_zcalloc = zcalloc;
+free_func pf_zcfree = zcfree;
+
 #endif /* __GEOS__ */
 
 

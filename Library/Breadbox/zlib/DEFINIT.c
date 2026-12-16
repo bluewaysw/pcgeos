@@ -22,7 +22,7 @@ local int deflate_alloc_bufs OF((z_streamp strm, deflate_state *s));
  * found for specific files.
  */
 typedef struct config_s {
-   ush good_length; /* reduce lazy search above this match length */
+   uch good_length; /* reduce lazy search above this match length (values 0..32: one byte) */
    ush max_lazy;    /* do not perform lazy search above this match length */
    ush nice_length; /* quit search above this match length */
    ush max_chain;
@@ -128,11 +128,8 @@ int ZEXPORT deflateInit2_(strm, level, method, windowBits, memLevel, strategy,
 {
     deflate_state *s;
     int noheader = 0;
-    static alloc_func pf_zcalloc = zcalloc;
-    static free_func pf_zcfree = zcfree;
-    static const char* my_version = ZLIB_VERSION;
 
-    if (version == Z_NULL || version[0] != my_version[0] ||
+    if (version == Z_NULL || version[0] != ZLIB_VERSION[0] ||
         stream_size != sizeof(z_stream)) {
 	return Z_VERSION_ERROR;
     }
