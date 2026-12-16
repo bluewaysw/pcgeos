@@ -147,8 +147,6 @@ local void set_data_type  OF((deflate_state *s));
 local unsigned bi_reverse OF((unsigned value, int length));
 local void bi_windup      OF((deflate_state *s));
 local void bi_flush       OF((deflate_state *s));
-local void copy_block     OF((deflate_state *s, charf *buf, unsigned len,
-                              int header));
 
 #ifdef GEN_TREES_H
 local void gen_trees_header OF((void));
@@ -797,12 +795,30 @@ void _tr_stored_block(s, buf, stored_len, eof)
     ulg stored_len;   /* length of input block */
     int eof;          /* true if this is the last block for a file */
 {
+    unsigned len = (unsigned)stored_len;  /* stored blocks are 65535 bytes or less */
+
     send_bits(s, (STORED_BLOCK<<1)+eof, 3);  /* send block type */
 #ifdef DEBUG
     s->compressed_len = (s->compressed_len + 3 + 7) & (ulg)~7L;
     s->compressed_len += (stored_len + 4) << 3;
 #endif
-    copy_block(s, buf, (unsigned)stored_len, 1); /* with header */
+    /* Copy the stored block: the length and its one's complement, then the data. */
+    bi_windup(s);        /* align on byte boundary */
+    s->last_eob_len = 8; /* enough lookahead for inflate */
+    put_short(s, (ush)len);
+    put_short(s, (ush)~len);
+#ifdef DEBUG
+    s->bits_sent += 2*16;
+    s->bits_sent += (ulg)len<<3;
+#endif
+    /* buf is in the window, pending_buf is a separate block: no overlap. */
+    /* An empty block (sync flush) gives buf == NULL, thus no copy for len 0. */
+    if (len != 0) {
+        EC_BOUNDS(&(s->pending_buf[s->pending]));
+        EC_BOUNDS(&(s->pending_buf[s->pending + len - 1]));
+        zmemcpy(s->pending_buf + s->pending, (Bytef *)buf, len);
+        s->pending += len;
+    }
 }
 
 /* ===========================================================================
@@ -1424,37 +1440,4 @@ local void bi_windup(s)
 #ifdef DEBUG
     s->bits_sent = (s->bits_sent+7) & ~7;
 #endif
-}
-
-/* ===========================================================================
- * Copy a stored block, storing first the length and its
- * one's complement if requested.
- */
-local void copy_block(s, buf, len, header)
-    deflate_state *s;
-    charf    *buf;    /* the input data */
-    unsigned len;     /* its length */
-    int      header;  /* true if block header must be written */
-{
-    bi_windup(s);        /* align on byte boundary */
-    s->last_eob_len = 8; /* enough lookahead for inflate */
-
-    if (header) {
-        put_short(s, (ush)len);   
-        put_short(s, (ush)~len);
-#ifdef DEBUG
-        s->bits_sent += 2*16;
-#endif
-    }
-#ifdef DEBUG
-    s->bits_sent += (ulg)len<<3;
-#endif
-    /* buf is in the window, pending_buf is a separate block: no overlap. */
-    /* An empty block (sync flush) gives buf == NULL, thus no copy for len 0. */
-    if (len != 0) {
-        EC_BOUNDS(&(s->pending_buf[s->pending]));
-        EC_BOUNDS(&(s->pending_buf[s->pending + len - 1]));
-        zmemcpy(s->pending_buf + s->pending, (Bytef *)buf, len);
-        s->pending += len;
-    }
 }
