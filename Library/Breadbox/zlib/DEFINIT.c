@@ -171,7 +171,7 @@ int ZEXPORT deflateInit2_(strm, level, method, windowBits, memLevel, strategy,
     s->hash_shift =  ((memLevel + 7 + MIN_MATCH-1)/MIN_MATCH);
 
     s->lit_bufsize = 1 << (memLevel + 6); /* 16K elements by default */
-    s->pending_buf_size = (ulg)s->lit_bufsize * (sizeof(ush)+2L);
+    s->pending_buf_size = (PbSize)s->lit_bufsize * (sizeof(ush)+2);
 
     if (deflate_alloc_bufs(strm, s) != Z_OK) {
 	strm->msg = (char*)ERR_MSG(Z_MEM_ERROR);

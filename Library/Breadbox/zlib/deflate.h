@@ -76,6 +76,13 @@ typedef ush Pos;
 typedef Pos FAR Posf;
 typedef unsigned IPos;
 
+/* pending_buf is lit_bufsize * 4 bytes: 32768 or less if MAX_MEM_LEVEL <= 7, thus 16 bits are enough. */
+#if MAX_MEM_LEVEL <= 7
+typedef uInt PbSize;
+#else
+typedef ulg PbSize;
+#endif
+
 /* A Pos is an index in the character window. We use short instead of int to
  * save space in the various tables. IPos is used only for parameter passing.
  */
@@ -84,7 +91,7 @@ typedef struct def_internal_state {
     z_streamp strm;      /* pointer back to this zlib stream */
     int   status;        /* as the name implies */
     Bytef *pending_buf;  /* output still pending */
-    ulg   pending_buf_size; /* size of pending_buf */
+    PbSize pending_buf_size; /* size of pending_buf */
     Bytef *pending_out;  /* next pending byte to output to the stream */
     unsigned pending;    /* nb of bytes in the pending buffer, up to 32768: unsigned for 16-bit int */
     int   noheader;      /* suppress zlib header and adler32 */

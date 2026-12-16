@@ -819,7 +819,7 @@ local block_state deflate_stored(s, flush)
     /* Stored blocks are limited to 0xffff bytes, pending_buf is limited
      * to pending_buf_size, and each stored block has a 5 byte header:
      */
-    ulg max_block_size = 0xffff;
+    PbSize max_block_size = 0xffff;
     ulg max_start;
 
     if (max_block_size > s->pending_buf_size - 5) {
