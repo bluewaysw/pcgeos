@@ -888,8 +888,9 @@ local int inflateRun(z_streamp strm, int flush) {
                             "invalid bit length repeat";
                         goto inf_bad;
                     }
-                    while (copy--)
-                        state->lens[state->have++] = (unsigned char)len;
+                    /* copy is 3..138, and the test above keeps the fill in lens[]. */
+                    memset(state->lens + state->have, (int)len, copy);
+                    state->have += copy;
                 }
             }
 
