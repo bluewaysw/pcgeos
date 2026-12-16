@@ -112,20 +112,6 @@ local  void check_match OF((deflate_state *s, IPos start, IPos match,
 #define EQUAL 0
 /* result of memcmp for equal strings */
 
-/* Insert string str in the hash chains and set match_head to the previous chain head, as insert_run does. */
-/* Inline copy for the main path of deflate_fast only: a call per byte is too slow at levels 1-3. */
-#ifdef FASTEST
-#define INSERT_STRING(s, str, match_head) \
-   (UPDATE_HASH(s, s->ins_h, s->window[(str) + (MIN_MATCH-1)]), \
-    match_head = s->head[s->ins_h], \
-    s->head[s->ins_h] = (Pos)(str))
-#else
-#define INSERT_STRING(s, str, match_head) \
-   (UPDATE_HASH(s, s->ins_h, s->window[(str) + (MIN_MATCH-1)]), \
-    s->prev[(str) & s->w_mask] = match_head = s->head[s->ins_h], \
-    s->head[s->ins_h] = (Pos)(str))
-#endif
-
 
 /* =========================================================================
  * Put a short in the pending buffer. The 16-bit value is put in MSB order.
@@ -894,6 +880,17 @@ local block_state deflate_fast(s, flush)
 {
     IPos hash_head = NIL; /* head of the hash chain */
     int bflush;           /* set if current block must be flushed */
+    /* Local copies of the fields that do not change in this call, as in deflate_slow. */
+    Bytef *window = s->window;
+    Posf *head = s->head;
+#ifndef FASTEST
+    Posf *prev = s->prev;
+    uInt wmask = s->w_mask;
+#endif
+    uInt hshift = s->hash_shift;
+    uInt hmask = s->hash_mask;
+    uInt str;             /* string to insert */
+    uInt h;               /* hash of the string */
 
     for (;;) {
         /* Make sure that we always have enough lookahead, except
@@ -910,10 +907,20 @@ local block_state deflate_fast(s, flush)
         }
 
         /* Insert the string window[strstart .. strstart+2] in the
-         * dictionary, and set hash_head to the head of the hash chain:
+         * dictionary, and set hash_head to the head of the hash chain.
+         * Same steps as insert_run() for one string, but with the local copies;
+         * ins_h stays in s, because fill_window() and insert_run() also change it.
          */
         if (s->lookahead >= MIN_MATCH) {
-            INSERT_STRING(s, s->strstart, hash_head);
+            str = s->strstart;
+            h = ((s->ins_h << hshift) ^ window[str + (MIN_MATCH-1)]) & hmask;
+            s->ins_h = h;
+#ifdef FASTEST
+            hash_head = head[h];
+#else
+            prev[str & wmask] = hash_head = head[h];
+#endif
+            head[h] = (Pos)str;
         }
 
         /* Find the longest match, discarding those <= prev_length.
@@ -953,8 +960,9 @@ local block_state deflate_fast(s, flush)
 	    {
                 s->strstart += s->match_length;
                 s->match_length = 0;
-                s->ins_h = s->window[s->strstart];
-                UPDATE_HASH(s, s->ins_h, s->window[s->strstart+1]);
+                /* ins_h = window[strstart], then UPDATE_HASH with window[strstart+1]. */
+                str = s->strstart;
+                s->ins_h = (((uInt)window[str] << hshift) ^ window[str+1]) & hmask;
 #if MIN_MATCH != 3
                 Call UPDATE_HASH() MIN_MATCH-3 more times
 #endif
@@ -964,8 +972,8 @@ local block_state deflate_fast(s, flush)
             }
         } else {
             /* No match, output a literal byte */
-            Tracevv((stderr,"%c", s->window[s->strstart]));
-            _tr_tally_lit (s, s->window[s->strstart], bflush);
+            Tracevv((stderr,"%c", window[s->strstart]));
+            _tr_tally_lit (s, window[s->strstart], bflush);
             s->lookahead--;
             s->strstart++; 
         }
