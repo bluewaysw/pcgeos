@@ -26,9 +26,12 @@ const char *z_errmsg[10] = {
 ""};
 
 
+/* The only copy of the version string in dgroup: each use of ZLIB_VERSION adds a copy. */
+const char zlib_version_str[] = ZLIB_VERSION;
+
 const char * ZEXPORT zlibVersion()
 {
-    return ZLIB_VERSION;
+    return zlib_version_str;
 }
 
 #ifdef DEBUG

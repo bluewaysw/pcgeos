@@ -7,6 +7,8 @@
 
 #include "zlib.h"
 
+extern const char zlib_version_str[];  /* ZLIB_VERSION, the only copy (ZUTIL.c) */
+
 /* ===========================================================================
      Compresses the source buffer into the destination buffer. The level
    parameter has the same meaning as in deflateInit.  sourceLen is the byte
@@ -42,7 +44,7 @@ int ZEXPORT compress2 (dest, destLen, source, sourceLen, level)
     stream.zfree = (free_func)0;
     stream.opaque = (voidpf)0;
 
-    err = deflateInit(&stream, level);
+    err = deflateInit_(&stream, level, zlib_version_str, sizeof(z_stream));
     if (err != Z_OK) return err;
 
     err = deflate(&stream, Z_FINISH);

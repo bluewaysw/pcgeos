@@ -140,8 +140,8 @@ local gzFile gz_open (path, mode, fd)
 #ifdef NO_DEFLATE
         err = Z_STREAM_ERROR;
 #else
-        err = deflateInit2(&(s->stream), level,
-                           Z_DEFLATED, -MAX_WBITS, DEF_MEM_LEVEL, strategy);
+        err = deflateInit2_(&(s->stream), level, Z_DEFLATED, -MAX_WBITS,
+                            DEF_MEM_LEVEL, strategy, zlib_version_str, sizeof(z_stream));
         /* windowBits is passed < 0 to suppress zlib header */
 
         s->stream.next_out = s->outbuf = (Byte*)ALLOC(Z_BUFSIZE);
@@ -191,7 +191,7 @@ local gzFile gz_open (path, mode, fd)
 
 	/* transparent is never reset, thus inflate and inflateReset are never called without a state. */
 	if (!s->transparent) {
-	    err = inflateInit2(&(s->stream), -MAX_WBITS);
+	    err = inflateInit2_(&(s->stream), -MAX_WBITS, zlib_version_str, sizeof(z_stream));
 	    /* windowBits is passed < 0 to tell that there is no zlib header.
 	     * Note that in this case inflate *requires* an extra "dummy" byte
 	     * after the compressed stream in order to complete decompression and

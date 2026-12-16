@@ -37,7 +37,7 @@
 extern "C" {
 #endif
 
-#define ZLIB_VERSION "1.1.4"
+#define ZLIB_VERSION "1.1.4-geos1"
 
 /* 
      The 'zlib' compression library provides in-memory compression and

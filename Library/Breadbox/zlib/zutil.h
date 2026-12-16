@@ -246,6 +246,7 @@ typedef void   (*pcfm_free_func)
 
 voidpf zcalloc OF((voidpf opaque, unsigned items, unsigned size));
 void   zcfree  OF((voidpf opaque, voidpf ptr));
+extern const char zlib_version_str[];  /* ZLIB_VERSION, the only copy (ZUTIL.c) */
 extern alloc_func pf_zcalloc;   /* zcalloc, with the relocation of the movable code (ZUTIL.c) */
 extern free_func pf_zcfree;     /* zcfree, with the relocation of the movable code (ZUTIL.c) */
 

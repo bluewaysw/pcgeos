@@ -7,6 +7,8 @@
 
 #include "zlib.h"
 
+extern const char zlib_version_str[];  /* ZLIB_VERSION, the only copy (ZUTIL.c) */
+
 /* ===========================================================================
      Decompresses the source buffer into the destination buffer.  sourceLen is
    the byte length of the source buffer. Upon entry, destLen is the total
@@ -43,7 +45,7 @@ int ZEXPORT uncompress (dest, destLen, source, sourceLen)
     stream.zalloc = (alloc_func)0;
     stream.zfree = (free_func)0;
 
-    err = inflateInit(&stream);
+    err = inflateInit_(&stream, zlib_version_str, sizeof(z_stream));
     if (err != Z_OK) return err;
 
     err = inflate(&stream, Z_FINISH);
