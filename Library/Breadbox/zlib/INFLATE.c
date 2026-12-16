@@ -1083,7 +1083,7 @@ local int inflateRun(z_streamp strm, int flush) {
         case LIT:
             if (left == 0) goto inf_leave;
             *put++ = (unsigned char)(state->length);
-            left--;
+            --left;
             state->mode = LEN;
             break;
         case CHECK:
@@ -1146,7 +1146,7 @@ local int inflateRun(z_streamp strm, int flush) {
     inf_pull:
         while (bits < pullneed) {
             if (have == 0) goto inf_leave;
-            have--;
+            --have;
             hold += (unsigned long)(*next++) << bits;
             bits += 8;
         }

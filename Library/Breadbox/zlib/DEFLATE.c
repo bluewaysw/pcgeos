@@ -366,7 +366,7 @@ IPos insert_run(s, str, n, max_insert, match_head)
 #endif
             head[h] = (Pos)str;
         }
-        str++;
+        ++str;
     } while (--n != 0);
     s->ins_h = h;
     return match_head;

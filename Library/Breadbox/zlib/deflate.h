@@ -331,7 +331,7 @@ void _tr_stored_block OF((deflate_state *s, charf *buf, ulg stored_len,
     ush dist = (distance); \
     s->d_buf[s->last_lit] = dist; \
     s->l_buf[s->last_lit++] = len; \
-    dist--; \
+    --dist; \
     s->dyn_ltree[_length_code[len]+LITERALS+1].Freq++; \
     s->dyn_dtree[d_code(dist)].Freq++; \
     flush = (s->last_lit == s->lit_bufsize-1); \

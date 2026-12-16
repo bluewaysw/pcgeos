@@ -340,9 +340,9 @@ local void init_block(s)
     int n; /* iterates over tree elements */
 
     /* Initialize the trees. */
-    for (n = 0; n < L_CODES;  n++) s->dyn_ltree[n].Freq = 0;
-    for (n = 0; n < D_CODES;  n++) s->dyn_dtree[n].Freq = 0;
-    for (n = 0; n < BL_CODES; n++) s->bl_tree[n].Freq = 0;
+    for (n = 0; n < L_CODES;  ++n) s->dyn_ltree[n].Freq = 0;
+    for (n = 0; n < D_CODES;  ++n) s->dyn_dtree[n].Freq = 0;
+    for (n = 0; n < BL_CODES; ++n) s->bl_tree[n].Freq = 0;
 
     s->dyn_ltree[END_BLOCK].Freq = 1;
     s->opt_len = s->static_len = 0L;
@@ -389,7 +389,7 @@ local void pqdownheap(s, tree, k)
         /* Set j to the smallest of the two sons: */
         if (j < s->heap_len &&
             smaller(tree, s->heap[j+1], s->heap[j], s->depth)) {
-            j++;
+            ++j;
         }
         /* Exit if v is smaller than both sons */
         if (smaller(tree, v, s->heap[j], s->depth)) break;
@@ -432,17 +432,17 @@ local void gen_bitlen(s, desc)
     ush f;              /* frequency */
     int overflow = 0;   /* number of elements with bit length too large */
 
-    for (bits = 0; bits <= MAX_BITS; bits++) s->bl_count[bits] = 0;
+    for (bits = 0; bits <= MAX_BITS; ++bits) s->bl_count[bits] = 0;
 
     /* In a first pass, compute the optimal bit lengths (which may
      * overflow in the case of the bit length tree).
      */
     tree[s->heap[s->heap_max]].Len = 0; /* root of the heap */
 
-    for (h = s->heap_max+1; h < HEAP_SIZE; h++) {
+    for (h = s->heap_max+1; h < HEAP_SIZE; ++h) {
         n = s->heap[h];
         bits = tree[tree[n].Dad].Len + 1;
-        if (bits > max_length) bits = max_length, overflow++;
+        if (bits > max_length) bits = max_length, ++overflow;
         tree[n].Len = (ush)bits;
         /* We overwrite tree[n].Dad which is no longer needed */
 
@@ -478,7 +478,7 @@ local void gen_bitlen(s, desc)
      * lengths instead of fixing only the wrong ones. This idea is taken
      * from 'ar' written by Haruhiko Okumura.)
      */
-    for (bits = max_length; bits != 0; bits--) {
+    for (bits = max_length; bits != 0; --bits) {
         n = s->bl_count[bits];
         while (n != 0) {
             m = s->heap[--h];
@@ -489,7 +489,7 @@ local void gen_bitlen(s, desc)
                               *(long)tree[m].Freq;
                 tree[m].Len = (ush)bits;
             }
-            n--;
+            --n;
         }
     }
 }
@@ -515,7 +515,7 @@ local void gen_codes (tree, max_code, bl_count)
     /* The distribution counts are first used to generate the code values
      * without bit reversal.
      */
-    for (bits = 1; bits <= MAX_BITS; bits++) {
+    for (bits = 1; bits <= MAX_BITS; ++bits) {
         next_code[bits] = code = (code + bl_count[bits-1]) << 1;
     }
     /* Check that the bit counts in bl_count are consistent. The last code
@@ -525,7 +525,7 @@ local void gen_codes (tree, max_code, bl_count)
             "inconsistent bit counts");
     Tracev((stderr,"\ngen_codes: max_code %d ", max_code));
 
-    for (n = 0;  n <= max_code; n++) {
+    for (n = 0;  n <= max_code; ++n) {
         int len = tree[n].Len;
         if (len == 0) continue;
         /* Now reverse the bits */
@@ -561,7 +561,7 @@ local void build_tree(s, desc)
      */
     s->heap_len = 0, s->heap_max = HEAP_SIZE;
 
-    for (n = 0; n < elems; n++) {
+    for (n = 0; n < elems; ++n) {
         if (tree[n].Freq != 0) {
             s->heap[++(s->heap_len)] = max_code = n;
             s->depth[n] = 0;
@@ -587,7 +587,7 @@ local void build_tree(s, desc)
     /* The elements heap[heap_len/2+1 .. heap_len] are leaves of the tree,
      * establish sub-heaps of increasing lengths:
      */
-    for (n = s->heap_len/2; n >= 1; n--) pqdownheap(s, tree, n);
+    for (n = s->heap_len/2; n >= 1; --n) pqdownheap(s, tree, n);
 
     /* Construct the Huffman tree by repeatedly combining the least two
      * frequent nodes.
@@ -647,7 +647,7 @@ local void scan_tree (s, tree, max_code)
     if (nextlen == 0) max_count = 138, min_count = 3;
     tree[max_code+1].Len = (ush)0xffff; /* guard */
 
-    for (n = 0; n <= max_code; n++) {
+    for (n = 0; n <= max_code; ++n) {
         curlen = nextlen; nextlen = tree[n+1].Len;
         if (++count < max_count && curlen == nextlen) {
             continue;
@@ -692,7 +692,7 @@ local void send_tree (s, tree, max_code)
     /* tree[max_code+1].Len = -1; */  /* guard already set */
     if (nextlen == 0) max_count = 138, min_count = 3;
 
-    for (n = 0; n <= max_code; n++) {
+    for (n = 0; n <= max_code; ++n) {
         curlen = nextlen; nextlen = tree[n+1].Len;
         if (++count < max_count && curlen == nextlen) {
             continue;
@@ -701,7 +701,7 @@ local void send_tree (s, tree, max_code)
 
         } else if (curlen != 0) {
             if (curlen != prevlen) {
-                send_code(s, curlen, s->bl_tree); count--;
+                send_code(s, curlen, s->bl_tree); --count;
             }
             Assert(count >= 3 && count <= 6, " 3_6?");
             send_code(s, REP_3_6, s->bl_tree); send_bits(s, count-3, 2);
@@ -746,7 +746,7 @@ local int build_bl_tree(s)
      * requires that at least 4 bit length codes be sent. (appnote.txt says
      * 3 but the actual value used is 4.)
      */
-    for (max_blindex = BL_CODES-1; max_blindex >= 3; max_blindex--) {
+    for (max_blindex = BL_CODES-1; max_blindex >= 3; --max_blindex) {
         if (s->bl_tree[bl_order[max_blindex]].Len != 0) break;
     }
     /* Update opt_len to include the bit length tree and counts */
@@ -775,7 +775,7 @@ local void send_all_trees(s, lcodes, dcodes, blcodes)
     send_bits(s, lcodes-257, 5); /* not +255 as stated in appnote.txt */
     send_bits(s, dcodes-1,   5);
     send_bits(s, blcodes-4,  4); /* not -3 as stated in appnote.txt */
-    for (rank = 0; rank < blcodes; rank++) {
+    for (rank = 0; rank < blcodes; ++rank) {
         Tracev((stderr, "\nbl code %2d ", bl_order[rank]));
         send_bits(s, s->bl_tree[bl_order[rank]].Len, 3);
     }
@@ -858,11 +858,11 @@ local void static_lit_tree(s)
 {
     int n;
 
-    for (n = 0; n <= MAX_BITS; n++) s->bl_count[n] = 0;
+    for (n = 0; n <= MAX_BITS; ++n) s->bl_count[n] = 0;
     s->bl_count[7] = 24;
     s->bl_count[8] = 144 + 8;
     s->bl_count[9] = 112;
-    for (n = 0; n <= L_CODES+1; n++) s->dyn_ltree[n].Len = (ush)static_lit_len(n);
+    for (n = 0; n <= L_CODES+1; ++n) s->dyn_ltree[n].Len = (ush)static_lit_len(n);
     /* Codes 286 and 287 do not exist, but they make the tree canonical (longest code all ones). */
     gen_codes((ct_data *)s->dyn_ltree, L_CODES+1, s->bl_count);
 }
@@ -889,7 +889,7 @@ void _tr_flush_block(s, buf, stored_len, eof)
 
 	/* Static literal codes: 0-143 8 bits, 144-255 9 bits, 256-279 7 bits, 280-287 8 bits. */
 	/* Count them before build_tree, because gen_codes overwrites Freq. */
-	for (n = 0; n < L_CODES; n++) {
+	for (n = 0; n < L_CODES; ++n) {
 	    s->static_len += (ulg)s->dyn_ltree[n].Freq *
 		(static_lit_len(n) + (n > LITERALS ? extra_lbits[n - LITERALS - 1] : 0));
 	}
@@ -901,7 +901,7 @@ void _tr_flush_block(s, buf, stored_len, eof)
 
 	/* Static distance codes all use 5 bits; d_desc has no static tree. */
 	/* Count them before build_tree, because gen_codes overwrites Freq. */
-	for (n = 0; n < D_CODES; n++) {
+	for (n = 0; n < D_CODES; ++n) {
 	    s->static_len += (ulg)s->dyn_dtree[n].Freq * (5 + extra_dbits[n]);
 	}
 	build_tree(s, (tree_desc *)(&(s->d_desc)));
@@ -953,7 +953,7 @@ void _tr_flush_block(s, buf, stored_len, eof)
         send_bits(s, (STATIC_TREES<<1)+eof, 3);
         /* Put the static distance codes (5 bits, reversed index) into dyn_dtree. */
         /* dyn_dtree is free here: init_block() below clears it for the next block. */
-        for (n = 0; n < D_CODES; n++) {
+        for (n = 0; n < D_CODES; ++n) {
             s->dyn_dtree[n].Code = (ush)bi_reverse((unsigned)n, 5);
             s->dyn_dtree[n].Len = 5;
         }
