@@ -57,7 +57,7 @@ typedef unsigned long  ulg;
   extern FatalErrors shme;  /* For swat to use. */
 #endif
 
-extern const char *z_errmsg[10]; /* indexed by 2-zlib_error */
+extern const char *z_errmsg[9]; /* indexed by 2-zlib_error */
 /* (size given to avoid silly warnings with Visual C++) */
 
 #define ERR_MSG(err) z_errmsg[Z_NEED_DICT-(err)]
