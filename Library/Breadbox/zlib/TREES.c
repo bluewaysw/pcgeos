@@ -335,12 +335,11 @@ void _tr_init(s)
 local void init_block(s)
     deflate_state *s;
 {
-    int n; /* iterates over tree elements */
-
-    /* Initialize the trees. */
-    for (n = 0; n < L_CODES;  ++n) s->dyn_ltree[n].Freq = 0;
-    for (n = 0; n < D_CODES;  ++n) s->dyn_dtree[n].Freq = 0;
-    for (n = 0; n < BL_CODES; ++n) s->bl_tree[n].Freq = 0;
+    /* Initialize the trees: clear the leaves. Len is also cleared, but */
+    /* build_tree, static_lit_tree or the static distance codes set it before use. */
+    zmemzero((Bytef *)s->dyn_ltree, L_CODES * sizeof(ct_data));
+    zmemzero((Bytef *)s->dyn_dtree, D_CODES * sizeof(ct_data));
+    zmemzero((Bytef *)s->bl_tree, BL_CODES * sizeof(ct_data));
 
     s->dyn_ltree[END_BLOCK].Freq = 1;
     s->opt_len = s->static_len = 0L;
@@ -445,7 +444,7 @@ local void gen_bitlen(s, desc)
     ush f;              /* frequency */
     int overflow = 0;   /* number of elements with bit length too large */
 
-    for (bits = 0; bits <= MAX_BITS; ++bits) s->bl_count[bits] = 0;
+    zmemzero((Bytef *)s->bl_count, sizeof(s->bl_count));
 
     /* In a first pass, compute the optimal bit lengths (which may
      * overflow in the case of the bit length tree).
@@ -887,7 +886,7 @@ local void static_lit_tree(s)
 {
     int n;
 
-    for (n = 0; n <= MAX_BITS; ++n) s->bl_count[n] = 0;
+    zmemzero((Bytef *)s->bl_count, sizeof(s->bl_count));
     s->bl_count[7] = 24;
     s->bl_count[8] = 144 + 8;
     s->bl_count[9] = 112;
