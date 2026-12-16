@@ -97,7 +97,6 @@ typedef enum {
    (codes[] 4240, work[] 576, lens[] 320), not including the allocated sliding
    window, which is up to 32K bytes. */
 struct inflate_state {
-    z_streamp strm;             /* pointer back to this zlib stream */
     inflate_mode mode;          /* current inflate mode */
     int last;                   /* true if processing last block */
     int wrap;                   /* bit 0 true for zlib, bit 1 true for gzip,
@@ -105,9 +104,13 @@ struct inflate_state {
     int havedict;               /* true if dictionary provided */
     int flags;                  /* gzip header method and flags, 0 if zlib, or
                                    -1 if raw or no header yet */
+#ifdef INFLATE_STRICT
     unsigned dmax;              /* zlib header max distance (INFLATE_STRICT) */
+#endif
     unsigned long check;        /* protected copy of check value */
-    unsigned long total;        /* protected copy of output count */
+#ifdef GUNZIP
+    unsigned long total;        /* protected copy of output count, only for the gzip trailer */
+#endif
 #ifdef GUNZIP
     gz_headerp head;            /* where to save gzip header information */
 #endif
@@ -142,5 +145,14 @@ struct inflate_state {
     /* GEOS: lens is unsigned char (values 0..15), 320 bytes less than unsigned short. */
     unsigned short work[288];   /* work area for code table building */
     code codes[ENOUGH];         /* space for code tables */
+#ifdef INFLATE_ALLOW_INVALID_DISTANCE_TOOFAR_ARRR
     int sane;                   /* if false, allow invalid distance too far */
+#endif
 };
+
+/* No API sets sane to 0: without INFLATE_ALLOW_INVALID_DISTANCE_TOOFAR_ARRR it is a constant 1. */
+#ifdef INFLATE_ALLOW_INVALID_DISTANCE_TOOFAR_ARRR
+#  define INFLATE_SANE(state) ((state)->sane)
+#else
+#  define INFLATE_SANE(state) 1
+#endif

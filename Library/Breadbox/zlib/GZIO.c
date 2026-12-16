@@ -108,7 +108,7 @@ local gzFile gz_open (path, mode, fd)
     s->file = NULL;
     s->z_err = Z_OK;
     s->z_eof = 0;
-    s->crc = crc32(0L, Z_NULL, 0);
+    s->crc = 0L;   /* crc32(0L, Z_NULL, 0) */
     s->msg = NULL;
     s->transparent = 0;
 
@@ -461,7 +461,7 @@ int ZEXPORT gzread (file, buf, len)
 		    inflateReset(&(s->stream));
 		    s->stream.total_in = total_in;
 		    s->stream.total_out = total_out;
-		    s->crc = crc32(0L, Z_NULL, 0);
+		    s->crc = 0L;   /* crc32(0L, Z_NULL, 0) */
 		}
 	    }
 	}
@@ -795,7 +795,7 @@ int ZEXPORT gzrewind (file)
     s->z_eof = 0;
     s->stream.avail_in = 0;
     s->stream.next_in = s->inbuf;
-    s->crc = crc32(0L, Z_NULL, 0);
+    s->crc = 0L;   /* crc32(0L, Z_NULL, 0) */
 	
     if (s->startpos == 0) { /* not a compressed file */
 	s->stream.total_in = s->stream.total_out = 0; /* inflateReset does this for a gzip file */

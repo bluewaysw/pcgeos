@@ -424,7 +424,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
         op = (unsigned)(out - beg);             /* max distance in output */
         op = dist - op;                         /* distance back in window */
         if (op > whave) {
-            if (state->sane) {
+            if (INFLATE_SANE(state)) {
                 strm->msg = (z_const char *)inflate_msg_too_far;
                 state->mode = BAD;
                 break;
@@ -568,7 +568,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
                 if (dist > op) {                /* see if copy from window */
                     op = dist - op;             /* distance back in window */
                     if (op > whave) {
-                        if (state->sane) {
+                        if (INFLATE_SANE(state)) {
                             strm->msg = (z_const char *)inflate_msg_too_far;
                             state->mode = BAD;
                             break;

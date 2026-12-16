@@ -67,7 +67,8 @@ local const uch extra_dbits[D_CODES] /* extra bits for each distance code */
 local const uch extra_blbits[BL_CODES]/* extra bits for each bit length code */
    = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,3,7};
 
-local const uch bl_order[BL_CODES]
+/* Also the order of the code length codes in inflateRun() (INFLATE.c). */
+const uch bl_order[BL_CODES]
    = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
 /* The lengths of the bit length codes are sent in order of decreasing
  * probability, to avoid transmitting the lengths for unused bit length codes.
@@ -101,8 +102,8 @@ extern const unsigned short FAR inflate_lbase[];
 extern const unsigned short FAR inflate_dbase[];
 /* Base tables of inflate (INFTREES.c): first length of a length code, first distance of a distance code. */
 
+/* No static_tree field: no static tree table exists (see static_lit_tree). */
 typedef struct trees_static_tree_desc_s {
-    const ct_data *static_tree;  /* static tree or NULL */
     const uchf *extra_bits;      /* extra bits for each code or NULL */
     int     extra_base;          /* base index for extra_bits */
     int     elems;               /* max number of elements in the tree */
@@ -110,15 +111,15 @@ typedef struct trees_static_tree_desc_s {
 } trees_static_tree_desc;
 
 local trees_static_tree_desc  static_l_desc =
-{(const ct_data *)0, extra_lbits, LITERALS+1, L_CODES, MAX_BITS};
+{extra_lbits, LITERALS+1, L_CODES, MAX_BITS};
 /* The static literal tree has no table: static_lit_tree() makes it when a block needs it. */
 
 local trees_static_tree_desc  static_d_desc =
-{(const ct_data *)0, extra_dbits, 0,   D_CODES, MAX_BITS};
+{extra_dbits, 0,   D_CODES, MAX_BITS};
 /* The static distance tree has no table: all codes use 5 bits, code is bi_reverse(n, 5). */
 
 local trees_static_tree_desc  static_bl_desc =
-{(const ct_data *)0, extra_blbits, 0,   BL_CODES, MAX_BL_BITS};
+{extra_blbits, 0,   BL_CODES, MAX_BL_BITS};
 
 /* ===========================================================================
  * Local (static) routines in this file.
@@ -346,7 +347,10 @@ local void init_block(s)
 
     s->dyn_ltree[END_BLOCK].Freq = 1;
     s->opt_len = s->static_len = 0L;
-    s->last_lit = s->matches = 0;
+    s->last_lit = 0;
+#ifdef TRUNCATE_BLOCK
+    s->matches = 0;
+#endif
 }
 
 #define SMALLEST 1
@@ -412,8 +416,7 @@ local void pqdownheap(s, tree, k)
  *    above are the tree nodes sorted by increasing frequency.
  * OUT assertions: the field len is set to the optimal bit length, the
  *     array bl_count contains the frequencies for each bit length.
- *     The length opt_len is updated; static_len is also updated if stree is
- *     not null.
+ *     The length opt_len is updated.
  */
 local void gen_bitlen(s, desc)
     deflate_state *s;
@@ -421,7 +424,6 @@ local void gen_bitlen(s, desc)
 {
     ct_data *tree        = desc->dyn_tree;
     int max_code         = desc->max_code;
-    const ct_data *stree = DESC_STAT_DESC->static_tree;
     const uchf *extra    = DESC_STAT_DESC->extra_bits;
     int base             = DESC_STAT_DESC->extra_base;
     int max_length       = DESC_STAT_DESC->max_length;
@@ -453,7 +455,6 @@ local void gen_bitlen(s, desc)
         if (n >= base) xbits = extra[n-base];
         f = tree[n].Freq;
         s->opt_len += (ulg)f * (bits + xbits);
-        if (stree) s->static_len += (ulg)f * (stree[n].Len + xbits);
     }
     if (overflow == 0) return;
 
@@ -541,15 +542,14 @@ local void gen_codes (tree, max_code, bl_count)
  * Update the total bit length for the current block.
  * IN assertion: the field freq is set for all tree elements.
  * OUT assertions: the fields len and code are set to the optimal bit length
- *     and corresponding code. The length opt_len is updated; static_len is
- *     also updated if stree is not null. The field max_code is set.
+ *     and corresponding code. The length opt_len is updated. The field
+ *     max_code is set.
  */
 local void build_tree(s, desc)
     deflate_state *s;
     tree_desc *desc; /* the tree descriptor */
 {
     ct_data *tree         = desc->dyn_tree;
-    const ct_data *stree  = DESC_STAT_DESC->static_tree;
     int elems             = DESC_STAT_DESC->elems;
     int n, m;          /* iterate over heap elements */
     int max_code = -1; /* largest code with non zero frequency */
@@ -579,8 +579,8 @@ local void build_tree(s, desc)
         node = s->heap[++(s->heap_len)] = (max_code < 2 ? ++max_code : 0);
         tree[node].Freq = 1;
         s->depth[node] = 0;
-        s->opt_len--; if (stree) s->static_len -= stree[node].Len;
-        /* node is 0 or 1 so it does not have extra bits */
+        s->opt_len--;
+        /* static_len needs no change: _tr_flush_block counted it before build_tree. */
     }
     desc->max_code = max_code;
 
@@ -1004,7 +1004,9 @@ int _tr_tally (s, dist, lc)
         /* lc is the unmatched char */
         s->dyn_ltree[lc].Freq++;
     } else {
+#ifdef TRUNCATE_BLOCK
         s->matches++;
+#endif
         /* Here, lc is the match length - MIN_MATCH */
         dist--;             /* dist = match distance - 1 */
         Assert((ush)dist < (ush)MAX_DIST(s) &&

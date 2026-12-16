@@ -91,6 +91,9 @@
 #include "inflate.h"
 #include "inffast.h"
 
+/* Order of the code length codes; the same table as in deflate (TREES.c). */
+extern const uch bl_order[];
+
 const char inflate_msg_too_far[] = "invalid distance too far back";
 const char inflate_msg_dist_code[] = "invalid distance code";
 const char inflate_msg_lit_code[] = "invalid literal/length code";
@@ -101,7 +104,7 @@ local int inflateStateCheck(z_streamp strm) {
         strm->zalloc == (alloc_func)0 || strm->zfree == (free_func)0)
         return 1;
     state = (struct inflate_state FAR *)strm->state;
-    /* GEOS: no check of state->strm: callers keep the z_stream in blocks that can move. */
+    /* GEOS: no state->strm back pointer to check: callers keep the z_stream in blocks that can move. */
     if (state == Z_NULL || state->mode < HEAD || state->mode > SYNC)
         return 1;
     return 0;
@@ -112,7 +115,10 @@ local int inflateResetKeep(z_streamp strm) {
 
     if (inflateStateCheck(strm)) return Z_STREAM_ERROR;
     state = (struct inflate_state FAR *)strm->state;
-    strm->total_in = strm->total_out = state->total = 0;
+    strm->total_in = strm->total_out = 0;
+#ifdef GUNZIP
+    state->total = 0;
+#endif
     strm->msg = Z_NULL;
     strm->data_type = 0;
     if (state->wrap)        /* to support ill-conceived Java test suite */
@@ -121,14 +127,18 @@ local int inflateResetKeep(z_streamp strm) {
     state->last = 0;
     state->havedict = 0;
     state->flags = -1;
+#ifdef INFLATE_STRICT
     state->dmax = 32768U;
+#endif
 #ifdef GUNZIP
     state->head = Z_NULL;
 #endif
     state->hold = 0;
     state->bits = 0;
     state->lencode = state->distcode = state->next = state->codes;
+#ifdef INFLATE_ALLOW_INVALID_DISTANCE_TOOFAR_ARRR
     state->sane = 1;
+#endif
     Tracev((stderr, "inflate: reset\n"));
     return Z_OK;
 }
@@ -216,7 +226,6 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits,
     zmemzero(state, sizeof(struct inflate_state));
     Tracev((stderr, "inflate: allocated\n"));
     strm->state = (struct internal_state FAR *)state;
-    state->strm = strm;
     state->window = Z_NULL;
     state->windowHan = NullHandle;
     state->mode = HEAD;     /* to pass state test in inflateReset2() */
@@ -515,8 +524,6 @@ local int inflateRun(z_streamp strm, int flush) {
 #ifdef GUNZIP
     unsigned char hbuf[4];      /* buffer for gzip header crc calculation */
 #endif
-    static const unsigned char order[19] = /* permutation of code lengths */
-        {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
 
     if (inflateStateCheck(strm) || strm->next_out == Z_NULL ||
         (strm->next_in == Z_NULL && strm->avail_in != 0))
@@ -540,7 +547,7 @@ local int inflateRun(z_streamp strm, int flush) {
             if ((state->wrap & 2) && hold == 0x8b1f) {  /* gzip header */
                 if (state->wbits == 0)
                     state->wbits = 15;
-                state->check = crc32(0L, Z_NULL, 0);
+                state->check = 0L;              /* crc32(0L, Z_NULL, 0) */
                 CRC2(state->check, hold);
                 INITBITS();
                 state->mode = FLAGS;
@@ -568,10 +575,12 @@ local int inflateRun(z_streamp strm, int flush) {
                 strm->msg = (z_const char *)"invalid window size";
                 goto inf_bad;
             }
+#ifdef INFLATE_STRICT
             state->dmax = 1U << len;
+#endif
             state->flags = 0;               /* indicate zlib header */
             Tracev((stderr, "inflate:   zlib header ok\n"));
-            strm->adler = state->check = adler32(0L, Z_NULL, 0);
+            strm->adler = state->check = 1L;    /* adler32(0L, Z_NULL, 0) */
             state->mode = hold & 0x200 ? DICTID : TYPE;
             INITBITS();
             break;
@@ -708,7 +717,7 @@ local int inflateRun(z_streamp strm, int flush) {
                 state->head->hcrc = (int)((state->flags >> 9) & 1);
                 state->head->done = 1;
             }
-            strm->adler = state->check = crc32(0L, Z_NULL, 0);
+            strm->adler = state->check = 0L;    /* crc32(0L, Z_NULL, 0) */
             state->mode = TYPE;
             break;
 #endif
@@ -723,7 +732,7 @@ local int inflateRun(z_streamp strm, int flush) {
                 RESTORE();
                 return Z_NEED_DICT;
             }
-            strm->adler = state->check = adler32(0L, Z_NULL, 0);
+            strm->adler = state->check = 1L;    /* adler32(0L, Z_NULL, 0) */
             state->mode = TYPE;
                 /* fallthrough */
         case TYPE:
@@ -821,11 +830,11 @@ local int inflateRun(z_streamp strm, int flush) {
         case LENLENS:
             while (state->have < state->ncode) {
                 NEEDBITS(3);
-                state->lens[order[state->have++]] = (unsigned char)BITS(3);
+                state->lens[bl_order[state->have++]] = (unsigned char)BITS(3);
                 DROPBITS(3);
             }
             while (state->have < 19)
-                state->lens[order[state->have++]] = 0;
+                state->lens[bl_order[state->have++]] = 0;
             state->next = state->codes;
             state->lencode = state->distcode = (const code FAR *)(state->next);
             state->lenbits = 7;
@@ -1027,7 +1036,7 @@ local int inflateRun(z_streamp strm, int flush) {
             if (state->offset > copy) {         /* copy from window */
                 copy = state->offset - copy;
                 if (copy > state->whave) {
-                    if (state->sane) {
+                    if (INFLATE_SANE(state)) {
                         strm->msg = (z_const char *)inflate_msg_too_far;
                         goto inf_bad;
                     }
@@ -1091,7 +1100,9 @@ local int inflateRun(z_streamp strm, int flush) {
                 NEEDBITS(32);
                 out -= left;
                 strm->total_out += out;
+#ifdef GUNZIP
                 state->total += out;
+#endif
                 if ((state->wrap & 4) && out)
                     strm->adler = state->check =
                         UPDATE_CHECK(state->check, put - out, out);
@@ -1170,7 +1181,9 @@ local int inflateRun(z_streamp strm, int flush) {
     out -= strm->avail_out;
     strm->total_in += in;
     strm->total_out += out;
+#ifdef GUNZIP
     state->total += out;
+#endif
     if ((state->wrap & 4) && out)
         strm->adler = state->check =
             UPDATE_CHECK(state->check, strm->next_out - out, out);
@@ -1220,8 +1233,7 @@ int ZEXPORT inflateSetDictionary(z_streamp strm, const Bytef *dictionary,
 
     /* check for correct dictionary identifier */
     if (state->mode == DICT) {
-        dictid = adler32(0L, Z_NULL, 0);
-        dictid = adler32(dictid, dictionary, dictLength);
+        dictid = adler32(1L, dictionary, dictLength);  /* 1L is adler32(0L, Z_NULL, 0) */
         if (dictid != state->check)
             return Z_DATA_ERROR;
     }

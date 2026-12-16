@@ -169,10 +169,9 @@ int ZEXPORT deflateInit2_(strm, level, method, windowBits, memLevel, strategy,
     s->w_size = 1 << s->w_bits;
     s->w_mask = s->w_size - 1;
 
-    s->hash_bits = memLevel + 7;
-    s->hash_size = 1 << s->hash_bits;
+    s->hash_size = 1 << (memLevel + 7);
     s->hash_mask = s->hash_size - 1;
-    s->hash_shift =  ((s->hash_bits+MIN_MATCH-1)/MIN_MATCH);
+    s->hash_shift =  ((memLevel + 7 + MIN_MATCH-1)/MIN_MATCH);
 
     s->lit_bufsize = 1 << (memLevel + 6); /* 16K elements by default */
     s->pending_buf_size = (ulg)s->lit_bufsize * (sizeof(ush)+2L);
@@ -184,7 +183,6 @@ int ZEXPORT deflateInit2_(strm, level, method, windowBits, memLevel, strategy,
 
     s->level = level;
     s->strategy = strategy;
-    s->method = (Byte)method;
 
     return deflateReset(strm);
 }

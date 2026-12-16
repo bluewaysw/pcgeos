@@ -89,7 +89,6 @@ typedef struct def_internal_state {
     unsigned pending;    /* nb of bytes in the pending buffer, up to 32768: unsigned for 16-bit int */
     int   noheader;      /* suppress zlib header and adler32 */
     Byte  data_type;     /* UNKNOWN, BINARY or ASCII */
-    Byte  method;        /* STORED (for zip only) or DEFLATED */
     int   last_flush;    /* value of flush param for previous deflate call */
 
                 /* used by deflate.c: */
@@ -123,14 +122,13 @@ typedef struct def_internal_state {
 
     uInt  ins_h;          /* hash index of string to be inserted */
     uInt  hash_size;      /* number of elements in hash table */
-    uInt  hash_bits;      /* log2(hash_size) */
     uInt  hash_mask;      /* hash_size-1 */
 
     uInt  hash_shift;
     /* Number of bits by which ins_h must be shifted at each input
      * step. It must be such that after MIN_MATCH steps, the oldest
      * byte no longer takes part in the hash key, that is:
-     *   hash_shift * MIN_MATCH >= hash_bits
+     *   hash_shift * MIN_MATCH >= log2(hash_size)
      */
 
     long block_start;
@@ -231,7 +229,9 @@ typedef struct def_internal_state {
 
     ulg opt_len;        /* bit length of current block with optimal trees */
     ulg static_len;     /* bit length of current block with static trees */
+#ifdef TRUNCATE_BLOCK
     uInt matches;       /* number of string matches in current block */
+#endif
     int last_eob_len;   /* bit length of EOB code for last block */
 
 #ifdef DEBUG
@@ -284,9 +284,15 @@ typedef struct def_internal_state {
  * Initialize the hash table (avoiding 64K overflow for 16 bit systems).
  * prev[] will be initialized on the fly.
  */
+#if MAX_MEM_LEVEL <= 7
+/* The hash table is 32768 bytes or less: one zmemzero clears it. */
+#define CLEAR_HASH(s) \
+    zmemzero((Bytef *)s->head, (unsigned)s->hash_size*sizeof(*s->head));
+#else
 #define CLEAR_HASH(s) \
     s->head[s->hash_size-1] = NIL; \
     zmemzero((Bytef *)s->head, (unsigned)(s->hash_size-1)*sizeof(*s->head));
+#endif
 
         /* in deflate.c, also used by deflateSetDictionary() in definit.c */
 IPos insert_run      OF((deflate_state *s, uInt str, uInt n, uInt max_insert,
