@@ -335,15 +335,14 @@ local int read_buf(strm, buf, size)
     return (int)len;
 }
 
-/* Insert n strings from str in the hash chains, skip strings after max_insert, return the last chain head. */
+/* Insert n strings from str in the hash chains and return the last chain head; the caller limits n. */
 /* All calls insert consecutive strings, so ins_h is updated from the previous key; FASTEST keeps no prev chains. */
-/* Local copies of the state fields keep the loop short; match_head is returned if no string is inserted. */
-IPos insert_run(s, str, n, max_insert, match_head)
+/* Local copies of the state fields keep the loop short. */
+IPos insert_run(s, str, n, match_head)
     deflate_state *s;
     uInt str;                                   /* first string to insert */
     uInt n;                                     /* number of strings, not 0 */
-    uInt max_insert;                            /* last string to insert */
-    IPos match_head;                            /* value if nothing is inserted */
+    IPos match_head;                            /* chain head before the first string */
 {
     Bytef *window = s->window;
     Posf *head = s->head;
@@ -357,15 +356,13 @@ IPos insert_run(s, str, n, max_insert, match_head)
 
     Assert(n != 0, "insert_run with n == 0");
     do {
-        if (str <= max_insert) {
-            h = ((h << shift) ^ window[str + (MIN_MATCH-1)]) & hmask;
+        h = ((h << shift) ^ window[str + (MIN_MATCH-1)]) & hmask;
 #ifdef FASTEST
-            match_head = head[h];
+        match_head = head[h];
 #else
-            prev[str & wmask] = match_head = head[h];
+        prev[str & wmask] = match_head = head[h];
 #endif
-            head[h] = (Pos)str;
-        }
+        head[h] = (Pos)str;
         ++str;
     } while (--n != 0);
     s->ins_h = h;
@@ -948,7 +945,7 @@ local block_state deflate_fast(s, flush)
                 s->lookahead >= MIN_MATCH) {
                 /* The string at strstart is in the hash table; strstart <= WSIZE-MAX_MATCH, so MIN_MATCH bytes are ahead. */
                 hash_head = insert_run(s, s->strstart + 1, s->match_length - 1,
-                                       (uInt)-1, hash_head);
+                                       hash_head);
                 s->strstart += s->match_length;
                 s->match_length = 0;
             } else
@@ -1057,8 +1054,11 @@ local block_state deflate_slow(s, flush)
          * match is not better, output the previous match:
          */
         if (s->prev_length >= MIN_MATCH && s->match_length <= s->prev_length) {
-            uInt max_insert = s->strstart + s->lookahead - MIN_MATCH;
-            /* Do not insert strings in hash table beyond this. */
+            uInt ins_n = s->prev_length - 2;    /* strings strstart+1 .. end of the match */
+            /* Insert only strings with MIN_MATCH bytes in the lookahead: at most lookahead - MIN_MATCH. */
+            /* Then ins_n < 256, or lookahead < MIN_MATCH makes ins_n negative as int: (int)ins_n > 0 skips both. */
+            if (s->lookahead < ins_n + MIN_MATCH)
+                ins_n = s->lookahead - MIN_MATCH;
 
             check_match(s, s->strstart-1, s->prev_match, s->prev_length);
 
@@ -1071,8 +1071,8 @@ local block_state deflate_slow(s, flush)
              * the hash table.
              */
             s->lookahead -= s->prev_length-1;
-            hash_head = insert_run(s, s->strstart + 1, s->prev_length - 2,
-                                   max_insert, hash_head);
+            if ((int)ins_n > 0)
+                hash_head = insert_run(s, s->strstart + 1, ins_n, hash_head);
             s->strstart += s->prev_length - 1;
             s->prev_length = 0;
             s->match_available = 0;

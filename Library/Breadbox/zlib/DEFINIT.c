@@ -217,7 +217,7 @@ int ZEXPORT deflateSetDictionary (strm, dictionary, dictLength)
      */
     s->ins_h = s->window[0];
     UPDATE_HASH(s, s->ins_h, s->window[1]);
-    hash_head = insert_run(s, 0, length - (MIN_MATCH-1), (uInt)-1, hash_head);
+    hash_head = insert_run(s, 0, length - (MIN_MATCH-1), hash_head);
     if (hash_head) hash_head = 0;  /* to make compiler happy */
     return Z_OK;
 }

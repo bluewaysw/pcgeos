@@ -294,8 +294,7 @@ typedef struct def_internal_state {
 #endif
 
         /* in deflate.c, also used by deflateSetDictionary() in definit.c */
-IPos insert_run      OF((deflate_state *s, uInt str, uInt n, uInt max_insert,
-                        IPos match_head));
+IPos insert_run      OF((deflate_state *s, uInt str, uInt n, IPos match_head));
 
         /* in trees.c */
 void _tr_init         OF((deflate_state *s));
