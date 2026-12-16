@@ -88,7 +88,6 @@ typedef struct def_internal_state {
     Bytef *pending_out;  /* next pending byte to output to the stream */
     unsigned pending;    /* nb of bytes in the pending buffer, up to 32768: unsigned for 16-bit int */
     int   noheader;      /* suppress zlib header and adler32 */
-    Byte  data_type;     /* UNKNOWN, BINARY or ASCII */
     int   last_flush;    /* value of flush param for previous deflate call */
 
                 /* used by deflate.c: */
