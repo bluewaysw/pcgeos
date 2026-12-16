@@ -384,24 +384,38 @@ local void pqdownheap(s, tree, k)
     ct_data *tree;  /* the tree to restore */
     int k;               /* node to move down */
 {
-    int v = s->heap[k];
+    /* Local copies: heap_len and v do not change here, and each heap entry is read once. */
+    int *heap = s->heap;
+    uch *depth = s->depth;
+    int len = s->heap_len;
+    int v = heap[k];
+    ush vfreq = tree[v].Freq;   /* frequency of v */
+    uch vdepth = depth[v];      /* depth of v */
     int j = k << 1;  /* left son of k */
-    while (j <= s->heap_len) {
+    int hj;          /* heap[j] */
+    int hj1;         /* heap[j+1] */
+
+    while (j <= len) {
         /* Set j to the smallest of the two sons: */
-        if (j < s->heap_len &&
-            smaller(tree, s->heap[j+1], s->heap[j], s->depth)) {
-            ++j;
+        hj = heap[j];
+        if (j < len) {
+            hj1 = heap[j+1];
+            if (smaller(tree, hj1, hj, depth)) {
+                ++j;
+                hj = hj1;
+            }
         }
-        /* Exit if v is smaller than both sons */
-        if (smaller(tree, v, s->heap[j], s->depth)) break;
+        /* Exit if v is smaller than both sons: the same test as smaller(tree, v, hj, depth) */
+        if (vfreq < tree[hj].Freq ||
+            (vfreq == tree[hj].Freq && vdepth <= depth[hj])) break;
 
         /* Exchange v with the smallest son */
-        s->heap[k] = s->heap[j];  k = j;
+        heap[k] = hj;  k = j;
 
         /* And continue down the tree, setting j to the left son of k */
         j <<= 1;
     }
-    s->heap[k] = v;
+    heap[k] = v;
 }
 
 #define DESC_STAT_DESC ((trees_static_tree_desc *)(desc->stat_desc))
