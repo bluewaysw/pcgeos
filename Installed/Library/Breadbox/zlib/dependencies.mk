@@ -9,7 +9,7 @@ DEFINIT.obj \
 DEFINIT.eobj: deflate.h zutil.h zlib.h zconf.h geos.h file.h ec.h \
                 zlibconf.h resource.h Ansi/string.h Ansi/stdlib.h
 CRC32.obj \
-CRC32.eobj: zlib.h zconf.h geos.h file.h ec.h
+CRC32.eobj: zlib.h zconf.h geos.h file.h ec.h zlibconf.h
 GZIO.obj \
 GZIO.eobj: Ansi/stdio.h geos.h heap.h ec.h zutil.h zlib.h zconf.h \
                 file.h zlibconf.h resource.h Ansi/string.h Ansi/stdlib.h
