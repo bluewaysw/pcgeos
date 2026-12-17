@@ -290,7 +290,9 @@ void _pascal _export pngImportInitIDATProcessingState(pngIDATState* state, FileH
         return;
 
     /* Allocate memory for the previous row - needed for the PNG unfilter mechanism */
-    state->previousRowHandle = MemAlloc(allocSize, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT); /* +1 for filter byte */
+    /* It holds only the unfiltered row bytes: no filter byte, no 4-bit padding. */
+    /* rowBytes is at most PNG_MAX_SCANLINE_SIZE (checked above). */
+    state->previousRowHandle = MemAlloc((word)state->rowBytes, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
     if (state->previousRowHandle == NullHandle)
         return;
 
@@ -310,10 +312,11 @@ void _pascal _export pngImportInitIDATProcessingState(pngIDATState* state, FileH
 /* NOTE: currentRow stays locked for further processing */
 void _pascal _export pngImportIDATProcessingUnlockHandles(pngIDATState* state)
 {
-    state->inOff = state->strm.next_in - MemDeref(state->inHan);
+    /* state->in and state->out are the locked addresses, no MemDeref needed */
+    state->inOff = state->strm.next_in - state->in;
     MemUnlock(state->inHan);
 
-    state->outOff = state->strm.next_out - MemDeref(state->outHan);
+    state->outOff = state->strm.next_out - state->out;
     MemUnlock(state->outHan);
 
     MemUnlock(state->previousRowHandle);
@@ -532,7 +535,8 @@ void _pascal _export pngImportHandlePalette(FileHandle file, pngPLTEChunkEntry p
     unsigned int numColors = 0;
     unsigned int paletteSize = 0;
     int i;
-    int grayscaleValue;
+    byte gray = 0;
+    byte step;
     byte* palPtr;
 
     /* Check if the color type is grayscale (except for 1-bit mono) */
@@ -541,15 +545,17 @@ void _pascal _export pngImportHandlePalette(FileHandle file, pngPLTEChunkEntry p
          (bitDepth > 1)
        )
     {
-        /* Calculate the number of "colors" based on bitDepth */
+        /* Calculate the number of "colors" based on bitDepth. The grey step */
+        /* is 255 / (numColors - 1), which has no remainder. */
         if (bitDepth == 2) {
             numColors = 4;  /* 2-bit grayscale has 4 colors */
+            step = 85;
         } else if (bitDepth == 4) {
             numColors = 16;  /* 4-bit grayscale has 16 colors */
-        } else if (bitDepth == 8) {
-            numColors = 256;  /* 8-bit grayscale has 256 colors */
-        } else if (bitDepth == 16) {
-            numColors = 256;  /* 16-bit grayscale has 256 colors (after reduction later on) */
+            step = 17;
+        } else if ((bitDepth == 8) || (bitDepth == 16)) {
+            numColors = 256;  /* 8-bit grayscale has 256 colors, 16-bit too (after reduction later on) */
+            step = 1;
         } else {
             return;  /* Unsupported bit depth */
         }
@@ -559,18 +565,17 @@ void _pascal _export pngImportHandlePalette(FileHandle file, pngPLTEChunkEntry p
 
         /* Allocate enough space for the palette based on the bitDepth */
         paletteHan = MemAlloc(paletteSize, HF_SWAPABLE, HAF_ZERO_INIT);
+        if (paletteHan == NullHandle)
+            return;  /* No memory: the bitmap keeps its default palette */
         palette = (RGBValue*) MemLock(paletteHan);
 
-        /* Create the grayscale palette based on bitDepth and colorType */
+        /* Create the grayscale palette: entry i gets i * 255 / (numColors - 1) */
         for (i = 0; i < numColors; i++)
         {
-            /* calculate greyscale value */
-            grayscaleValue = (i * 255) / (numColors - 1);
-
-            /* Set the palette entry for grayscale */
-            palette[i].RGB_red = grayscaleValue;
-            palette[i].RGB_green = grayscaleValue;
-            palette[i].RGB_blue = grayscaleValue;
+            palette[i].RGB_red = gray;
+            palette[i].RGB_green = gray;
+            palette[i].RGB_blue = gray;
+            gray += step;
         }
 
         rawPalette = (char*) palette;
@@ -585,6 +590,8 @@ void _pascal _export pngImportHandlePalette(FileHandle file, pngPLTEChunkEntry p
 
         /* Create our temp. palette storage */
         paletteHan = MemAlloc(plteChunk.length, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
+        if (paletteHan == NullHandle)
+            return;  /* No memory: the bitmap keeps its default palette */
         rawPalette = (char*) MemLock(paletteHan);
 
         /* Read the palette data */
