@@ -12,7 +12,8 @@
 
 /* some forward declarations for internal functions */
 static int _pascal nextIDATChunk(pngIDATState* state);
-static void _pascal unfilterRow(unsigned char *data, unsigned char *previousRow, word bytesPerPixel, word rowBytes);
+static void _pascal unfilterRow(byte filter, unsigned char *data, unsigned char *previousRow, word bytesPerPixel, word rowBytes);
+static void _pascal alphaToMask(unsigned char *data, unsigned char *mask, word n, word channels, byte alphaThreshold);
 
 /* Reading and processing a complete PNG file */
 VMBlockHandle _pascal _export pngImportConvertFile(FileHandle fileHan, VMFileHandle vmFile, pngAlphaTransformData* pngAlphaTransform)
@@ -284,6 +285,13 @@ void _pascal _export pngImportInitIDATProcessingState(pngIDATState* state, FileH
     /* as "rowBytes" */
     allocSize = pngCalcLineAllocSize(ihdr.width, ihdr.colorType, ihdr.bitDepth);
 
+    /* Rows with alpha get space for a mask after the row: alphaToMask */
+    /* builds the mask there (pngImportApplyGEOSFormatTransformations). */
+    if ((ihdr.colorType == PNG_COLOR_TYPE_RGBA) || (ihdr.colorType == PNG_COLOR_TYPE_GREY_ALPHA))
+    {
+        allocSize += (ihdr.width + 7) >> 3;
+    }
+
     /* Allocate memory for the zlib-decoded and unfiltered current row, raw pixel data */
     state->currentRowHan = MemAlloc(allocSize, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT); /* +1 for filter byte */
     if (state->currentRowHan == NullHandle)
@@ -337,11 +345,11 @@ void _pascal _export pngImportIDATProcessingLockHandles(pngIDATState* state)
 /* Processing of IDAT-Chunks */
 int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
 {
-    unsigned long have;  /* Amount of data decompressed into the output buffer */
-    unsigned char *src;  /* Pointer to the current position in the output buffer */
-    int ret;  /* Return value of the zlib inflate function */
-
-    unsigned long rowBytes = state->rowBytes;  /* Total number of bytes per scanline (excluding the filter byte) */
+    word rowSize;        /* bytes of one row, with the filter type byte */
+    word offset;         /* bytes of the current row that are already read */
+    word toCopy;         /* bytes to move from the output buffer */
+    unsigned char *src;  /* first unused byte in the output buffer */
+    int ret;             /* return value of inflate */
 
     EC_ERROR_IF(state == NULL, -1);
 
@@ -354,141 +362,100 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
     if (state->lineNo >= state->ihdr.height)
         return 0;
 
-    do
+    /* Init makes sure that rowBytes is at most PNG_MAX_SCANLINE_SIZE. Thus */
+    /* all sizes and offsets here fit in 16 bits. */
+    rowSize = (word)state->rowBytes + 1;
+
+    for (;;)
     {
-        /* If there is previously decompressed data remaining in the output buffer, process it first */
-        if (state->have > 0)
+        /* Move the decompressed data from the output buffer to the row */
+        while (state->have != 0)
         {
-            src = state->out + state->outBufferPos;  /* Start processing from where we left off in the output buffer */
-            have = state->have;  /* Set the remaining decompressed data to be processed */
+            src = state->out + (word)state->outBufferPos;
+            offset = (word)state->rowBufferOffset;
 
-            /* Loop to process the remaining data in the output buffer */
-            while (have > 0)
+            if (offset == 0)
             {
-                /* Calculate how many bytes to copy into the row buffer (excluding the filter byte) */
-                unsigned long toCopy = (rowBytes + 1 - state->rowBufferOffset) < have ? (rowBytes + 1 - state->rowBufferOffset) : have;
-                memcpy(state->currentRow + state->rowBufferOffset, src, toCopy);  /* Copy data from output buffer to row buffer */
-                state->rowBufferOffset += toCopy;  /* Update the row buffer offset */
-                src += toCopy;  /* Move source pointer forward */
-                have -= toCopy;  /* Decrease the remaining data to be processed */
-
-                /* If we have a full scanline (including the filter byte), process the scanline */
-                if (state->rowBufferOffset == rowBytes + 1)
-                {
-                    /* Unfilter the scanline using the previous row's data */
-                    unfilterRow(state->currentRow, state->previousRow, (word)state->bytesPerPixel, (word)rowBytes);
-
-                    /* Move the pixel data in the row buffer to skip the filter byte */
-                    memmove(state->currentRow, state->currentRow + 1, rowBytes);
-
-                    /* Save the current scanline (after unfiltering) to use in the next unfilter operation */
-                    memcpy(state->previousRow, state->currentRow, rowBytes);
-
-                    /* Reset the row buffer offset for the next scanline */
-                    state->rowBufferOffset = 0;
-
-                    /* Store the remaining data in the output buffer for the next call */
-                    state->have = have;
-                    state->outBufferPos = src - state->out;  /* Update the position in the output buffer */
-
-                    state->lineNo++;  /* Increment the line number (note: NOT zero-based) */
-
-                    return 1;  /* Successfully processed one scanline */
-                }
+                /* The filter type byte does not go to the row buffer: thus the */
+                /* pixel data starts at currentRow[0] and needs no move later. */
+                /* The struct layout is frozen (callers allocate it), thus the */
+                /* unused field bytesToRead keeps the filter type. */
+                state->bytesToRead = *src;
+                toCopy = 1;
+            }
+            else
+            {
+                toCopy = rowSize - offset;
+                if (toCopy > (word)state->have)
+                    toCopy = (word)state->have;
+                memcpy(state->currentRow + offset - 1, src, toCopy);
             }
 
-            /* If all remaining decompressed data has been processed, reset the state */
-            state->have = 0;
-            state->outBufferPos = 0;
+            state->outBufferPos += toCopy;
+            state->have -= toCopy;
+            offset += toCopy;
+
+            /* A full row: unfilter it and keep a copy for the next row */
+            if (offset == rowSize)
+            {
+                state->rowBufferOffset = 0;
+                unfilterRow((byte)state->bytesToRead, state->currentRow, state->previousRow, (word)state->bytesPerPixel, rowSize - 1);
+                memcpy(state->previousRow, state->currentRow, rowSize - 1);
+                state->lineNo++;  /* NOT zero-based */
+                return 1;
+            }
+
+            state->rowBufferOffset = offset;
         }
 
-        /* If there is still data to read from the file or data left in the zlib stream, continue processing. */
-        /* avail_out == 0: the last call filled the output buffer, thus zlib can have more output */
-        /* in its window, also when all input is used. */
-        while (state->length > 0 || state->strm.avail_in > 0 || state->strm.avail_out == 0)
+        /* The output buffer is used up. avail_out == 0: the last inflate */
+        /* call filled the output buffer, thus zlib can have more output in */
+        /* its window, also when all input is used. */
+        if ((state->length == 0) && (state->strm.avail_in == 0) && (state->strm.avail_out != 0))
         {
-            /* If there is no more input data in the zlib stream, read more from the file */
-            if (state->strm.avail_in == 0 && state->length > 0)
-            {
-                unsigned long bytesToRead = (state->length < PNG_CHUNK_SIZE_IN) ? state->length : PNG_CHUNK_SIZE_IN;
-
-                /* Read the next chunk of compressed data from the file. */
-                /* pngImportCleanupIDATProcessingState calls inflateEnd. */
-                if (FileRead(state->file, state->in, bytesToRead, FALSE) != bytesToRead)
-                {
-                    return -1;  /* Return error code */
-                }
-
-                /* Set the input data for the zlib stream */
-                state->strm.avail_in = bytesToRead;
-                state->strm.next_in = state->in;
-                state->length -= bytesToRead;  /* Decrease the remaining length of the compressed data */
-            }
-
-            /* Set up the output buffer for decompression */
-            state->strm.avail_out = PNG_CHUNK_SIZE_OUT;
-            state->strm.next_out = state->out;
-
-            /* Decompress the data from the input buffer into the output buffer */
-            ret = inflate(&state->strm, Z_NO_FLUSH);
-
-            /* Z_BUF_ERROR is no error: zlib could not continue without more input. */
-            /* avail_out is not 0 then, thus the loop gets more input or stops. */
-            if (ret != Z_OK && ret != Z_STREAM_END && ret != Z_BUF_ERROR)
-            {
-                return -1;  /* Return error code */
-            }
-
-            /* At the end of the zlib stream, ignore all remaining input. inflate */
-            /* does not use data after the end, thus without this the loop does not stop. */
-            if (ret == Z_STREAM_END)
-            {
-                state->length = 0;
-                state->strm.avail_in = 0;
-                state->idatChunkIdx = state->idatNumChunks;
-            }
-
-            /* Calculate how much data was decompressed */
-            have = PNG_CHUNK_SIZE_OUT - state->strm.avail_out;
-            src = state->out;  /* Point to the start of the decompressed data */
-
-            /* Process the decompressed data in the output buffer */
-            while (have > 0)
-            {
-                /* Calculate how many bytes to copy into the row buffer */
-                unsigned long toCopy = (rowBytes + 1 - state->rowBufferOffset) < have ? (rowBytes + 1 - state->rowBufferOffset) : have;
-                memcpy(state->currentRow + state->rowBufferOffset, src, toCopy);  /* Copy the decompressed data to the row buffer */
-                state->rowBufferOffset += toCopy;  /* Update the row buffer offset */
-                src += toCopy;  /* Move the source pointer forward */
-                have -= toCopy;  /* Decrease the remaining decompressed data to process */
-
-                /* If a full scanline (including the filter byte) has been accumulated, process it */
-                if (state->rowBufferOffset == rowBytes + 1)
-                {
-                    /* Unfilter the scanline */
-                    unfilterRow(state->currentRow, state->previousRow, (word)state->bytesPerPixel, (word)rowBytes);
-
-                    /* Move the pixel data to skip the filter byte */
-                    memmove(state->currentRow, state->currentRow + 1, rowBytes);
-
-                    /* Save the current scanline for future unfiltering */
-                    memcpy(state->previousRow, state->currentRow, rowBytes);
-
-                    /* Reset the row buffer offset for the next scanline */
-                    state->rowBufferOffset = 0;
-
-                    /* Store the remaining decompressed data for the next call */
-                    state->have = have;
-                    state->outBufferPos = src - state->out;  /* Update the position in the output buffer */
-
-                    state->lineNo++;  /* Increment the line number (not zero-based) */
-
-                    return 1;  /* Successfully processed one scanline */
-                }
-            }
+            /* All data of this IDAT chunk is used: continue with the next one */
+            if (!nextIDATChunk(state))
+                break;
+            continue;
         }
+
+        /* If there is no more input data in the zlib stream, read more from the file */
+        if ((state->strm.avail_in == 0) && (state->length > 0))
+        {
+            word bytesToRead = (state->length < PNG_CHUNK_SIZE_IN) ? (word)state->length : PNG_CHUNK_SIZE_IN;
+
+            /* Read the next part of the compressed data from the file. */
+            /* pngImportCleanupIDATProcessingState calls inflateEnd. */
+            if (FileRead(state->file, state->in, bytesToRead, FALSE) != bytesToRead)
+                return -1;
+
+            state->strm.avail_in = bytesToRead;
+            state->strm.next_in = state->in;
+            state->length -= bytesToRead;
+        }
+
+        /* Decompress into the whole output buffer */
+        state->strm.avail_out = PNG_CHUNK_SIZE_OUT;
+        state->strm.next_out = state->out;
+        ret = inflate(&state->strm, Z_NO_FLUSH);
+
+        /* Z_BUF_ERROR is no error: zlib could not continue without more input. */
+        /* avail_out is not 0 then, thus the loop gets more input or stops. */
+        if (ret != Z_OK && ret != Z_STREAM_END && ret != Z_BUF_ERROR)
+            return -1;
+
+        /* At the end of the zlib stream, ignore all remaining input. inflate */
+        /* does not use data after the end, thus without this the loop does not stop. */
+        if (ret == Z_STREAM_END)
+        {
+            state->length = 0;
+            state->strm.avail_in = 0;
+            state->idatChunkIdx = state->idatNumChunks;
+        }
+
+        state->have = PNG_CHUNK_SIZE_OUT - state->strm.avail_out;
+        state->outBufferPos = 0;
     }
-    while(nextIDATChunk(state));
 
     /* Return 0 when all scanlines are processed, -1 if the data ended too early */
     return (state->lineNo < state->ihdr.height) ? -1 : 0;
@@ -771,8 +738,11 @@ void _pascal _export pngImportApplyGEOSFormatTransformations(pngIDATState* state
     {
         if ((pngAlphaTransform != (void*) 0) && (pngAlphaTransform->method == PNG_AT_TRESHOLD))
         {
-            /* remove alpha channel by converting to mask */
-            pngAlphaChannelToMask(state->currentRow, state->ihdr.width, colorType, pngAlphaTransform->alphaThreshold);
+            /* Remove the alpha channel by converting it to a mask. The row */
+            /* buffer has space for the mask after the row (see init), thus */
+            /* no memory block per row is necessary. */
+            alphaToMask(state->currentRow, state->currentRow + (word)state->rowBytes + 1, (word)state->ihdr.width,
+                        (colorType == PNG_COLOR_TYPE_RGBA) ? 4 : 2, pngAlphaTransform->alphaThreshold);
         }
         else
         {
@@ -1038,15 +1008,8 @@ void _pascal _export pngAlphaChannelToMask(
     int            colorType,
     byte           alphaThreshold)
 {
-    MemHandle       tmpHan;
-    unsigned char  *tmp;
-    word            n = (word)width;  /* the row is in one segment, thus width fits in 16 bits */
-    word            maskBytes;
-    word            outBytes;
+    MemHandle       maskHan;
     unsigned char  *mask;
-    unsigned char  *dstPix;
-    unsigned char  *src = data;
-    unsigned char   bit = 0x80;
 
     EC_ERROR_IF(data == NULL, -1);
 
@@ -1057,63 +1020,80 @@ void _pascal _export pngAlphaChannelToMask(
         return;
     }
 
-    maskBytes = (n >> 3) + ((n & 7) != 0);
-    outBytes  = (colorType == PNG_COLOR_TYPE_RGBA)
-                ? (maskBytes + 3 * n)     /* RGB */
-                : (maskBytes + n);        /* GRAY */
+    /* The caller's buffer has no free space for the mask: get it here. */
+    /* The import itself has the space in the row buffer (see */
+    /* pngImportApplyGEOSFormatTransformations). */
+    maskHan = MemAlloc((word)(((word)width + 7) >> 3), HF_SWAPABLE, HAF_ZERO_INIT);
+    if (maskHan == NullHandle) { return; }
 
-    /* Temp row for [mask][payload]. HAF_ZERO_INIT clears the mask, also */
-    /* the unused bits at the end of the last mask byte. */
-    tmpHan = MemAlloc(outBytes, HF_SWAPABLE, HAF_ZERO_INIT);
-    if (tmpHan == NullHandle) { return; }
-
-    tmp = (unsigned char*) MemLock(tmpHan);
-    if (tmp == NULL)
+    mask = (unsigned char*) MemLock(maskHan);
+    if (mask != NULL)
     {
-        MemFree(tmpHan);
-        return;
+        alphaToMask(data, mask, (word)width, (colorType == PNG_COLOR_TYPE_RGBA) ? 4 : 2, alphaThreshold);
     }
 
-    mask   = tmp;
-    dstPix = tmp + maskBytes;
+    MemFree(maskHan);
+}
 
-    if (colorType == PNG_COLOR_TYPE_RGBA)
+/* Build [mask][RGB or GRAY] in place in data. channels is 4 (RGBA) or 2
+ * (GREY+ALPHA), n the number of pixels (the row is in one segment, thus
+ * 16 bits are enough). mask is a buffer of (n + 7) / 8 bytes outside data.
+ * Pixel i comes from data[c * i] and goes to data[maskBytes + p * i]
+ * (c = channels, p = c - 1). For i >= maskBytes the target is at or
+ * before the source: copy forward. For i < maskBytes the target is
+ * after the source: copy backward, and copy these pixels last, because
+ * their sources are before all targets of the forward part.
+ */
+static void _pascal alphaToMask(unsigned char *data, unsigned char *mask, word n, word channels, byte alphaThreshold)
+{
+    word            maskBytes = (n >> 3) + ((n & 7) != 0);
+    word            p = channels - 1;
+    word            i;
+    word            j;
+    unsigned char  *src = data + p;     /* alpha of the first pixel */
+    unsigned char  *dst;
+    unsigned char  *m = mask;
+    unsigned char   bits = 0;
+    unsigned char   bit = 0x80;
+
+    /* 1. Mask bits (opaque = 1, MSB first) to the mask buffer. The unused */
+    /* bits of the last mask byte stay 0. */
+    for (i = n; i != 0; i--)
     {
-        /* R G B A -> mask bit (opaque=1) and R G B */
-        while (n--)
+        if (*src >= alphaThreshold) { bits |= bit; }
+        src += channels;
+
+        bit >>= 1;
+        if (bit == 0) { *m++ = bits; bits = 0; bit = 0x80; }
+    }
+    if (bit != 0x80) { *m = bits; }
+
+    /* 2. Pixels maskBytes..n-1, forward (maskBytes <= n for n >= 1) */
+    src = data + maskBytes * channels;
+    dst = src;                          /* maskBytes + p * maskBytes */
+    for (i = n - maskBytes; i != 0; i--)
+    {
+        for (j = p; j != 0; j--)
         {
-            if (src[3] >= alphaThreshold) { *mask |= bit; }
+            *dst++ = *src++;
+        }
+        src++;                          /* skip alpha */
+    }
 
-            dstPix[0] = src[0];
-            dstPix[1] = src[1];
-            dstPix[2] = src[2];
-
-            src    += 4;
-            dstPix += 3;
-
-            bit >>= 1;
-            if (bit == 0) { bit = 0x80; mask++; }
+    /* 3. Pixels maskBytes-1..0, backward, last byte of each pixel first */
+    src = data + maskBytes * channels - 1;  /* alpha of pixel maskBytes-1 */
+    dst = data + maskBytes + maskBytes * p; /* after pixel maskBytes-1 */
+    for (i = maskBytes; i != 0; i--)
+    {
+        src--;                          /* skip alpha */
+        for (j = p; j != 0; j--)
+        {
+            *--dst = *src--;
         }
     }
-    else /* PNG_COLOR_TYPE_GREY_ALPHA */
-    {
-        /* Gray, Alpha -> mask bit (opaque=1) and Gray; palette already handled */
-        while (n--)
-        {
-            if (src[1] >= alphaThreshold) { *mask |= bit; }
 
-            *dstPix++ = src[0];
-            src += 2;
-
-            bit >>= 1;
-            if (bit == 0) { bit = 0x80; mask++; }
-        }
-    }
-
-    /* Copy result back to caller's buffer */
-    memcpy(data, tmp, outBytes);
-
-    MemFree(tmpHan);
+    /* 4. The mask goes in front of the pixels */
+    memcpy(data, mask, maskBytes);
 }
 
 /* Function to convert 1-bit packed values to 4-bit padded values */
@@ -1190,19 +1170,19 @@ void _pascal _export pngPad2BitTo4Bit(unsigned char *input, unsigned int width, 
 }
 
 /* Unfilter-Function for processing PNG image data, basically the heart of PNG */
-/* data[0] is the filter type, the row bytes follow. rowBytes is at most */
+/* filter is the filter type byte, data holds the row bytes. rowBytes is at most */
 /* PNG_MAX_SCANLINE_SIZE (checked at init), thus 16-bit counters are enough. */
 /* rowBytes >= bytesPerPixel, because the width is at least 1. */
-static void _pascal unfilterRow(unsigned char *data, unsigned char *previousRow, word bytesPerPixel, word rowBytes)
+static void _pascal unfilterRow(byte filter, unsigned char *data, unsigned char *previousRow, word bytesPerPixel, word rowBytes)
 {
-    unsigned char *cur = data + 1;      /* byte to unfilter */
-    unsigned char *left = data + 1;     /* byte one pixel to the left of cur */
+    unsigned char *cur = data;          /* byte to unfilter */
+    unsigned char *left = data;         /* byte one pixel to the left of cur */
     unsigned char *up = previousRow;    /* byte above cur */
     unsigned char *upLeft = previousRow; /* byte above left */
     word n = rowBytes - bytesPerPixel;  /* bytes that have a left neighbor */
 
     /* Apply the filter */
-    switch (data[0])
+    switch (filter)
     {
         case PNG_FILTER_SUB:
             /* The first pixel has no left neighbor: it stays */
