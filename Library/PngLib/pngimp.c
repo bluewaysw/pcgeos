@@ -25,7 +25,7 @@ VMBlockHandle _pascal _export pngImportConvertFile(FileHandle fileHan, VMFileHan
     int idatNumChunks = 0;
     pngPLTEChunkEntry plteChunk;        /* set by pngImportProcessChunks */
     pngIDATState state;                 /* set by pngImportInitIDATProcessingState */
-    BMFormat fmt = 0;
+    BMFormat fmt;
     int ret;
 
     if (pngImportCheckHeader(fileHan))
@@ -112,9 +112,9 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
     pngChunkHeader chdr;
     int idatChunkIdx = 0;
     pngIDATChunkEntry* idatChunks;
-    unsigned int bytesRead = 0;
+    unsigned int bytesRead;
     unsigned int headerSize = sizeof(pngIHDRData);
-    unsigned long lineSize = 0;
+    unsigned long lineSize;
     MemHandle tableH = NullHandle;  /* IDAT chunk table, given to the caller at IEND */
 
     EC_ERROR_IF((ihdrData == NULL) || (idatChunksHan == NULL) || (idatNumChunks == NULL) || (plteChunk == NULL), -1);
@@ -246,7 +246,7 @@ fail:
 void _pascal _export pngImportInitIDATProcessingState(pngIDATState* state, FileHandle file, MemHandle idatChunksHan, int idatNumChunks, pngIHDRData ihdr)
 {
     /* how many bytes to allocate for a scanline */
-    unsigned long allocSize = 0;
+    unsigned long allocSize;
     pngIDATChunkEntry* idatChunks;
 
     EC_ERROR_IF(state == NULL, -1);
@@ -490,7 +490,6 @@ void _pascal _export pngImportCleanupIDATProcessingState(pngIDATState* state)
     /* also when inflateInit2 failed. */
     inflateEnd(&state->strm);
     if (state->inHan != NullHandle) MemFree(state->inHan);
-    if (state->outHan != NullHandle) MemFree(state->outHan);
     if (state->currentRowHan != NullHandle) MemFree(state->currentRowHan);
     if (state->idatChunksHan != NullHandle) MemFree(state->idatChunksHan);
     if (state->previousRowHandle != NullHandle) MemFree(state->previousRowHandle);
@@ -498,13 +497,13 @@ void _pascal _export pngImportCleanupIDATProcessingState(pngIDATState* state)
 
 void _pascal _export pngImportHandlePalette(FileHandle file, pngPLTEChunkEntry plteChunk, VMFileHandle vmFile, VMBlockHandle vmBlock, unsigned char colorType, unsigned char bitDepth)
 {
-    RGBValue* palette = NULL;
-    char* rawPalette = NULL;
+    RGBValue* palette;
+    char* rawPalette;
     MemHandle paletteHan = NullHandle;
-    MemHandle bmmem = NullHandle;
-    EditableBitmap* bmblock = NULL;
-    unsigned int numColors = 0;
-    unsigned int paletteSize = 0;
+    MemHandle bmmem;
+    EditableBitmap* bmblock;
+    unsigned int numColors;
+    unsigned int paletteSize;
     word maxSize;       /* bytes of the bitmap palette */
     int i;
     byte gray = 0;
@@ -720,7 +719,7 @@ BMFormat _pascal _export pngImportWhatOutputFormat(unsigned char colorType, unsi
 VMBlockHandle _pascal _export pngImportInitiateOutputBitmap(VMFileHandle vmFile, pngIHDRData ihdrData, BMFormat fmt)
 {
     GStateHandle bmstate;
-    VMBlockHandle vmBlock = NullHandle;
+    VMBlockHandle vmBlock;
 
 EC( ECVMCheckVMFile(vmFile);)
 
@@ -1048,11 +1047,9 @@ void _pascal _export pngAlphaChannelToMask(
     maskHan = MemAlloc((word)(((word)width + 7) >> 3), HF_SWAPABLE, HAF_ZERO_INIT);
     if (maskHan == NullHandle) { return; }
 
+    /* The block is new and not discardable, thus MemLock cannot fail */
     mask = (unsigned char*) MemLock(maskHan);
-    if (mask != NULL)
-    {
-        alphaToMask(data, mask, (word)width, (colorType == PNG_COLOR_TYPE_RGBA) ? 4 : 2, alphaThreshold);
-    }
+    alphaToMask(data, mask, (word)width, (colorType == PNG_COLOR_TYPE_RGBA) ? 4 : 2, alphaThreshold);
 
     MemFree(maskHan);
 }

@@ -48,15 +48,15 @@ static word _pascal mapGEOSToPNGColorType(BMType bmptype);
 *********************************************************************/
 PngError _pascal _export pngExportBitmapFHandle(VMFileHandle srcfile, VMBlockHandle bmpblock, FileHandle destfile)
 {
-    dword width = 0;
-    dword height = 0;
-    BMType bmptype = 0;
-    BMFormat bitform = 0;
-    SizeAsDWord size_xy = 0;
-    PngError stat = PE_NO_ERROR;
+    dword width;
+    dword height;
+    BMType bmptype;
+    BMFormat bitform;
+    SizeAsDWord size_xy;
+    PngError stat;
     EGError egStat = EGE_NO_ERROR;
     pngIHDRData ihdrData;
-    Boolean hasMask = FALSE;
+    Boolean hasMask;
 
 EC( ECVMCheckVMFile(srcfile);)
 EC( ECVMCheckVMBlockHandle(srcfile, bmpblock);)
@@ -121,11 +121,7 @@ EC( ECCheckFileHandle(destfile);)
     }
 
     /* Write IEND chunk */
-    if ((stat = writeIENDChunk(destfile)) != PE_NO_ERROR) {
-        return stat;
-    }
-
-    return stat;
+    return writeIENDChunk(destfile);
 }
 
 
@@ -194,13 +190,13 @@ static PngError _pascal writePLTEChunk(FileHandle file, VMFileHandle srcfile, VM
 {
     pngChunkHeader header;
     dword crc;
-    word numEntries = 0;
-    RGBValue *palPtr = NULL;
+    word numEntries;
+    RGBValue *palPtr;
     MemHandle palMem = NullHandle;
     EGError bmpErr = EGE_NO_ERROR;
     PngError stat = PE_NO_ERROR;
 
-    if ((bmptype & BMT_PALETTE) && ihdrData && (ihdrData->colorType == PNG_COLOR_TYPE_PALETTE))
+    if ((bmptype & BMT_PALETTE) && (ihdrData->colorType == PNG_COLOR_TYPE_PALETTE))
     {
         numEntries = (bitform == BMF_4BIT) ? 16 : 256;
         palMem = MemAlloc((sizeof(RGBValue) * numEntries), HF_SWAPABLE, HAF_ZERO_INIT);
@@ -211,10 +207,6 @@ static PngError _pascal writePLTEChunk(FileHandle file, VMFileHandle srcfile, VM
         }
 
         palPtr = (RGBValue*) MemLock(palMem);
-        if (!palPtr) {
-            stat = PE_BLOCK_LOCK_FAILURE;
-            goto exit;
-        }
 
         /* Get palette of this bitmap */
         BmpGetBitmapPalette(srcfile, bmpblock, palPtr, numEntries, &bmpErr);
@@ -259,16 +251,16 @@ exit:
 *********************************************************************/
 static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHandle bmpblock, pngIHDRData* ihdrData, BMType bmptype, BMFormat bitform)
 {
-    void *scanlinePtr = NULL;
-    word scanlineSize = 0;
-    dword pngRowBytes = 0;
-    dword scanlineSizeWithFilterByte = 0;
+    void *scanlinePtr;
+    word scanlineSize;
+    dword pngRowBytes;
+    dword scanlineSizeWithFilterByte;
     dword idatChunkSize = 0;
-    dword idatChunkPos = 0;
+    dword idatChunkPos;
     dword crc = PNG_CRC_IDAT; /* The IDAT data CRC continues from here */
     z_stream zstrm;
     Boolean zstrmInited = FALSE;
-    word y = 0;
+    word y;
     pngChunkHeader idatHeader;
     PngError stat = PE_NO_ERROR; /* the concept is: if anything fails, this is set to FALSE */
 
@@ -277,24 +269,24 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
     MemHandle pngScanlineHan = NullHandle;
     MemHandle unpackedScanlineHan = NullHandle;
     MemHandle outBufferHan = NullHandle;
-    byte *outBuffer = NULL;
-    byte *filteredScanlinePtr = NULL;
-    byte *prevScanlinePtr = NULL;
-    byte *pngScanlinePtr = NULL;
-    byte *unpackedScanlinePtr = NULL;
-    word channels = 0;
-    word pixelWidth = 0;
+    byte *outBuffer;
+    byte *filteredScanlinePtr;
+    byte *prevScanlinePtr;
+    byte *pngScanlinePtr;
+    byte *unpackedScanlinePtr;
+    word channels;
+    word pixelWidth;
     Boolean hasMask = (bmptype & BMT_MASK) ? TRUE : FALSE;
     dword width = swapEndian(ihdrData->width);
     dword height = swapEndian(ihdrData->height);
     word maskBytesPerRow = hasMask ? (word)((width + 7) >> 3) : 0;
-    BMCompact compact = BMC_UNCOMPACTED;
-    Boolean isPackBits = FALSE;
-    dword geosPixelRowBytes = 0;
-    dword unpackedRowBytes = 0;
-    RGBValue *palettePtr = NULL;
+    BMCompact compact;
+    Boolean isPackBits;
+    dword geosPixelRowBytes;
+    dword unpackedRowBytes;
+    RGBValue *palettePtr;
     MemHandle paletteHan = NullHandle;
-    word paletteEntries = 0;
+    word paletteEntries;
 
     {
         EGError compactErr = EGE_NO_ERROR;
@@ -344,11 +336,6 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
         }
 
         unpackedScanlinePtr = MemLock(unpackedScanlineHan);
-        if (!unpackedScanlinePtr)
-        {
-            stat = PE_BLOCK_LOCK_FAILURE;
-            goto exit;
-        }
     }
 
     /* Load palette if needed for conversion (masked paletted bitmaps expand to RGBA) */
@@ -364,11 +351,6 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
         }
 
         palettePtr = (RGBValue*)MemLock(paletteHan);
-        if (!palettePtr)
-        {
-            stat = PE_BLOCK_LOCK_FAILURE;
-            goto exit;
-        }
 
         palErr = EGE_NO_ERROR;
         BmpGetBitmapPalette(srcfile, bmpblock, palettePtr, paletteEntries, &palErr);
@@ -444,30 +426,12 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
         goto exit;
     }
 
-    /* Lock the memory */
+    /* Lock the memory. The blocks are new and not discardable, thus */
+    /* MemLock cannot fail. */
     filteredScanlinePtr = MemLock(filteredScanlineHan);
-    if (!filteredScanlinePtr) {
-        stat = PE_BLOCK_LOCK_FAILURE; /* Memory lock failed */
-        goto exit;
-    }
-
     prevScanlinePtr = MemLock(prevScanlineHan);
-    if (!prevScanlinePtr) {
-        stat = PE_BLOCK_LOCK_FAILURE; /* Memory lock failed */
-        goto exit;
-    }
-
     pngScanlinePtr = MemLock(pngScanlineHan);
-    if (!pngScanlinePtr) {
-        stat = PE_BLOCK_LOCK_FAILURE;
-        goto exit;
-    }
-
     outBuffer = MemLock(outBufferHan);
-    if (!outBuffer) {
-        stat = PE_BLOCK_LOCK_FAILURE;
-        goto exit;
-    }
 
     /* Initiate IDAT chunk */
     idatHeader.length = 0; /* Placeholder for size */
@@ -658,8 +622,7 @@ exit:
     if (pngScanlineHan) MemFree(pngScanlineHan);
     if (unpackedScanlineHan) MemFree(unpackedScanlineHan);
     if (outBufferHan) MemFree(outBufferHan);
-    if (palettePtr) MemUnlock(paletteHan);
-    if (paletteHan) MemFree(paletteHan);
+    if (paletteHan) MemFree(paletteHan);  /* MemFree also frees a locked block */
 
     return stat;
 }
