@@ -498,6 +498,7 @@ void _pascal _export pngImportHandlePalette(FileHandle file, pngPLTEChunkEntry p
     EditableBitmap* bmblock = NULL;
     unsigned int numColors = 0;
     unsigned int paletteSize = 0;
+    word maxSize;       /* bytes of the bitmap palette */
     int i;
     byte gray = 0;
     byte step;
@@ -579,17 +580,25 @@ void _pascal _export pngImportHandlePalette(FileHandle file, pngPLTEChunkEntry p
         /* offset += 0x1c; */
         /* memcpy(&(bmblock[offset]), rawPalette, paletteSize); */
 
-        /* Copy palette data to Bitmap VM File - clean version */
+        /* Copy palette data to Bitmap VM File - clean version. CB_palette is */
+        /* 0 if the bitmap has no palette (RGB and RGBA: there a PLTE chunk is */
+        /* only a suggested palette). Else it is the offset of the entry */
+        /* count, and the entries follow the count. */
         bmblock = (EditableBitmap*) VMLock(vmFile, vmBlock, &bmmem);
-        palPtr  =   (byte*) bmblock +
-                            sizeof(bmblock->EB_header) +
-                            bmblock->EB_bm.CB_palette +
-                            sizeof(word); /* Number of entries entry */;
+        if (bmblock->EB_bm.CB_palette != 0)
+        {
+            palPtr = (byte*) bmblock + sizeof(bmblock->EB_header) + bmblock->EB_bm.CB_palette;
 
-        /* Now copy over the new palette */
-        memcpy(palPtr, rawPalette, paletteSize);
+            /* Copy only the entries that the bitmap has. GrCreateBitmap makes */
+            /* 2 entries for BMF_MONO and 16 for BMF_4BIT, but a PLTE chunk can */
+            /* have up to 256 entries. Pixels cannot use the other entries. */
+            maxSize = *(word*)palPtr * sizeof(RGBValue);
+            if (paletteSize > maxSize)
+                paletteSize = maxSize;
 
-        VMDirty(bmmem);
+            memcpy(palPtr + sizeof(word), rawPalette, paletteSize);
+            VMDirty(bmmem);
+        }
         VMUnlock(bmmem);
 
         /* Free Palette mem, no unlock needed */
