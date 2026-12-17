@@ -172,7 +172,9 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
                     goto fail;
 
                 /* now that we seem to have a valid IHDR, create the memory for an array of IDATChunks */
-                tableH = MemAlloc(PNG_MAX_IDAT_CHUNKS * sizeof(pngIDATChunkEntry), HF_SWAPABLE | HF_SHARABLE, HAF_ZERO_INIT);
+                /* The table holds only the first IDAT chunk: the import reads */
+                /* the next IDAT chunks from the file (see nextIDATChunk). */
+                tableH = MemAlloc(sizeof(pngIDATChunkEntry), HF_SWAPABLE | HF_SHARABLE, HAF_ZERO_INIT);
                 if (tableH == NullHandle)
                     return 0;
 
@@ -195,21 +197,20 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
                 if (tableH == NullHandle)
                     goto fail;
 
-                if (idatChunkIdx < PNG_MAX_IDAT_CHUNKS) /* Prevent buffer overflow */
+                /* The chunk count is an int */
+                if (idatChunkIdx == 0x7FFF)
+                    goto fail;
+
+                if (idatChunkIdx == 0)
                 {
                     idatChunks = MemLock(tableH);
-                    idatChunks[idatChunkIdx].length = chdr.length;
-                    idatChunks[idatChunkIdx].chunkPos = FilePos(file, 0, FILE_POS_RELATIVE); /* Store current position */
+                    idatChunks->length = chdr.length;
+                    idatChunks->chunkPos = FilePos(file, 0, FILE_POS_RELATIVE); /* Store current position */
                     MemUnlock(tableH);
+                }
 
-                    idatChunkIdx++;
-                    *idatNumChunks = idatChunkIdx;
-                }
-                else
-                {
-                    /* Handle error: too many IDAT chunks */
-                    goto fail;
-                }
+                idatChunkIdx++;
+                *idatNumChunks = idatChunkIdx;
                 break;
             }
 
@@ -251,8 +252,9 @@ void _pascal _export pngImportInitIDATProcessingState(pngIDATState* state, FileH
     /* state, and pngImportGetNextIDATScanline sees previousRow == NULL as "init failed". */
     memset(state, 0, sizeof(pngIDATState));
 
-    /* avail_out != 0 means: the output buffer is not full, thus zlib has no pending output */
-    state->strm.avail_out = PNG_CHUNK_SIZE_OUT;
+    /* avail_out != 0 means: the last inflate call did not fill its output */
+    /* space, thus zlib has no pending output */
+    state->strm.avail_out = 1;
 
     state->file = file;
     state->ihdr = ihdr;
@@ -276,10 +278,8 @@ void _pascal _export pngImportInitIDATProcessingState(pngIDATState* state, FileH
     if (state->inHan == NullHandle)
         return;
 
-    /* memory for what zlib decodes */
-    state->outHan = MemAlloc(PNG_CHUNK_SIZE_OUT, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
-    if (state->outHan == NullHandle)
-        return;
+    /* zlib decodes directly into the row buffer: no output buffer. */
+    /* outHan stays NullHandle. */
 
     /* determine how much memory to allocate per line, this is NOT always the same */
     /* as "rowBytes" */
@@ -306,7 +306,6 @@ void _pascal _export pngImportInitIDATProcessingState(pngIDATState* state, FileH
 
     /* All allocations are done: lock the buffers. previousRow is set last. */
     state->in = MemLock(state->inHan);
-    state->out = MemLock(state->outHan);
     state->currentRow = MemLock(state->currentRowHan);
     state->previousRow = MemLock(state->previousRowHandle);
 
@@ -320,12 +319,12 @@ void _pascal _export pngImportInitIDATProcessingState(pngIDATState* state, FileH
 /* NOTE: currentRow stays locked for further processing */
 void _pascal _export pngImportIDATProcessingUnlockHandles(pngIDATState* state)
 {
-    /* state->in and state->out are the locked addresses, no MemDeref needed */
+    /* state->in is the locked address, no MemDeref needed */
     state->inOff = state->strm.next_in - state->in;
     MemUnlock(state->inHan);
 
-    state->outOff = state->strm.next_out - state->out;
-    MemUnlock(state->outHan);
+    /* There is no output buffer: zlib decodes into currentRow, which */
+    /* stays locked. pngImportGetNextIDATScanline sets next_out. */
 
     MemUnlock(state->previousRowHandle);
 }
@@ -336,9 +335,6 @@ void _pascal _export pngImportIDATProcessingLockHandles(pngIDATState* state)
     state->in = MemLock(state->inHan);
     state->strm.next_in = state->in + state->inOff;
 
-    state->out = MemLock(state->outHan);
-    state->strm.next_out = state->out + state->outOff;
-
     state->previousRow = MemLock(state->previousRowHandle);
 }
 
@@ -346,9 +342,8 @@ void _pascal _export pngImportIDATProcessingLockHandles(pngIDATState* state)
 int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
 {
     word rowSize;        /* bytes of one row, with the filter type byte */
-    word offset;         /* bytes of the current row that are already read */
-    word toCopy;         /* bytes to move from the output buffer */
-    unsigned char *src;  /* first unused byte in the output buffer */
+    word offset;         /* bytes of the current row that are already decoded */
+    word want;           /* bytes that the inflate call can give */
     int ret;             /* return value of inflate */
 
     EC_ERROR_IF(state == NULL, -1);
@@ -368,75 +363,51 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
 
     for (;;)
     {
-        /* Move the decompressed data from the output buffer to the row */
-        while (state->have != 0)
+        if (state->strm.avail_in == 0)
         {
-            src = state->out + (word)state->outBufferPos;
-            offset = (word)state->rowBufferOffset;
-
-            if (offset == 0)
+            if (state->length > 0)
             {
-                /* The filter type byte does not go to the row buffer: thus the */
-                /* pixel data starts at currentRow[0] and needs no move later. */
-                /* The struct layout is frozen (callers allocate it), thus the */
-                /* unused field bytesToRead keeps the filter type. */
-                state->bytesToRead = *src;
-                toCopy = 1;
+                /* Read the next part of the compressed data from the file. */
+                /* pngImportCleanupIDATProcessingState calls inflateEnd. */
+                word bytesToRead = (state->length < PNG_CHUNK_SIZE_IN) ? (word)state->length : PNG_CHUNK_SIZE_IN;
+
+                if (FileRead(state->file, state->in, bytesToRead, FALSE) != bytesToRead)
+                    return -1;
+
+                state->strm.avail_in = bytesToRead;
+                state->strm.next_in = state->in;
+                state->length -= bytesToRead;
             }
-            else
+            else if (state->strm.avail_out != 0)
             {
-                toCopy = rowSize - offset;
-                if (toCopy > (word)state->have)
-                    toCopy = (word)state->have;
-                memcpy(state->currentRow + offset - 1, src, toCopy);
+                /* No input, and the last inflate call did not fill its */
+                /* output space, thus zlib has no pending output: continue */
+                /* with the next IDAT chunk. */
+                if (!nextIDATChunk(state))
+                    break;
+                continue;
             }
-
-            state->outBufferPos += toCopy;
-            state->have -= toCopy;
-            offset += toCopy;
-
-            /* A full row: unfilter it and keep a copy for the next row */
-            if (offset == rowSize)
-            {
-                state->rowBufferOffset = 0;
-                unfilterRow((byte)state->bytesToRead, state->currentRow, state->previousRow, (word)state->bytesPerPixel, rowSize - 1);
-                memcpy(state->previousRow, state->currentRow, rowSize - 1);
-                state->lineNo++;  /* NOT zero-based */
-                return 1;
-            }
-
-            state->rowBufferOffset = offset;
+            /* Else zlib can have more output in its window without input */
         }
 
-        /* The output buffer is used up. avail_out == 0: the last inflate */
-        /* call filled the output buffer, thus zlib can have more output in */
-        /* its window, also when all input is used. */
-        if ((state->length == 0) && (state->strm.avail_in == 0) && (state->strm.avail_out != 0))
+        /* zlib decodes directly into the row buffer: no output buffer and */
+        /* no copy. The filter type byte does not go to the row buffer: thus */
+        /* the pixel data starts at currentRow[0]. The struct layout is */
+        /* frozen (callers allocate it), thus the unused field bytesToRead */
+        /* keeps the filter type (low byte, little-endian). */
+        offset = (word)state->rowBufferOffset;
+        if (offset == 0)
         {
-            /* All data of this IDAT chunk is used: continue with the next one */
-            if (!nextIDATChunk(state))
-                break;
-            continue;
+            state->strm.next_out = (unsigned char *)&state->bytesToRead;
+            want = 1;
         }
-
-        /* If there is no more input data in the zlib stream, read more from the file */
-        if ((state->strm.avail_in == 0) && (state->length > 0))
+        else
         {
-            word bytesToRead = (state->length < PNG_CHUNK_SIZE_IN) ? (word)state->length : PNG_CHUNK_SIZE_IN;
-
-            /* Read the next part of the compressed data from the file. */
-            /* pngImportCleanupIDATProcessingState calls inflateEnd. */
-            if (FileRead(state->file, state->in, bytesToRead, FALSE) != bytesToRead)
-                return -1;
-
-            state->strm.avail_in = bytesToRead;
-            state->strm.next_in = state->in;
-            state->length -= bytesToRead;
+            state->strm.next_out = state->currentRow + offset - 1;
+            want = rowSize - offset;
         }
+        state->strm.avail_out = want;
 
-        /* Decompress into the whole output buffer */
-        state->strm.avail_out = PNG_CHUNK_SIZE_OUT;
-        state->strm.next_out = state->out;
         ret = inflate(&state->strm, Z_NO_FLUSH);
 
         /* Z_BUF_ERROR is no error: zlib could not continue without more input. */
@@ -453,8 +424,19 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
             state->idatChunkIdx = state->idatNumChunks;
         }
 
-        state->have = PNG_CHUNK_SIZE_OUT - state->strm.avail_out;
-        state->outBufferPos = 0;
+        offset += want - (word)state->strm.avail_out;
+
+        /* A full row: unfilter it and keep a copy for the next row */
+        if (offset == rowSize)
+        {
+            state->rowBufferOffset = 0;
+            unfilterRow((byte)state->bytesToRead, state->currentRow, state->previousRow, (word)state->bytesPerPixel, rowSize - 1);
+            memcpy(state->previousRow, state->currentRow, rowSize - 1);
+            state->lineNo++;  /* NOT zero-based */
+            return 1;
+        }
+
+        state->rowBufferOffset = offset;
     }
 
     /* Return 0 when all scanlines are processed, -1 if the data ended too early */
@@ -463,19 +445,34 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
 
 static int _pascal nextIDATChunk(pngIDATState* state)
 {
-    pngIDATChunkEntry* idatChunks;
+    pngChunkHeader chdr;
 
-    if (state->idatChunkIdx + 1 < state->idatNumChunks) /* zero based! */
+    if (state->idatChunkIdx + 1 >= state->idatNumChunks) /* zero based! */
+        return 0;
+
+    /* All data of the current IDAT chunk is read: the file position is at */
+    /* its CRC. pngImportProcessChunks checked all chunk headers up to IEND, */
+    /* thus the walk to the next IDAT chunk is safe. Valid files have no */
+    /* chunks between IDAT chunks, but skip them if they are there. */
+    FilePos(state->file, 4, FILE_POS_RELATIVE);
+    for (;;)
     {
-        state->idatChunkIdx++;
-        idatChunks = MemLock(state->idatChunksHan);
-        state->length = idatChunks[state->idatChunkIdx].length;
-        FilePos(state->file, idatChunks[state->idatChunkIdx].chunkPos, FILE_POS_START);
-        MemUnlock(state->idatChunksHan);
-        return 1;
+        if (FileRead(state->file, &chdr, sizeof(chdr), FALSE) != sizeof(chdr))
+            return 0;
+
+        chdr.length = swapEndian(chdr.length);
+        if (chdr.type == SWAP_ENDIAN_CONST(PNG_CHUNK_IDAT))
+            break;
+        if (chdr.type == SWAP_ENDIAN_CONST(PNG_CHUNK_IEND))
+            return 0;
+
+        /* Skip the data and the CRC of the other chunk */
+        FilePos(state->file, chdr.length + 4, FILE_POS_RELATIVE);
     }
 
-    return 0;
+    state->idatChunkIdx++;
+    state->length = chdr.length;
+    return 1;
 }
 
 void _pascal _export pngImportCleanupIDATProcessingState(pngIDATState* state)
