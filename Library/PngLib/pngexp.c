@@ -9,6 +9,7 @@
 /* Includes */
 #include <extgraph.h>
 #include <pnglib.h>
+#include <ec.h>
 #include "common.h"
 
 /********************************************************************

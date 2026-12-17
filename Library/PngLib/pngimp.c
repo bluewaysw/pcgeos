@@ -8,6 +8,7 @@
 
 /* Include our API */
 #include <pnglib.h>
+#include <ec.h>
 #include "common.h"
 
 /* some forward declarations for internal functions */
