@@ -35,7 +35,7 @@ static PngError _pascal writeIENDChunk(FileHandle file);
 /* Processing Functions */
 static Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word destSize);
 static void _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, word scanlineSize, word pixelWidth);
-static dword _pascal filterCost(byte *data, word size);
+static dword _pascal filterCost(byte *data, word size, dword limit);
 static void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *prevScanlinePtr, word scanlineSize, word pixelWidth);
 static Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush, byte *outBuffer);
 
@@ -493,16 +493,17 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
     {
         if (HAL_COUNT(HugeArrayLock(srcfile, bmpblock, y, &scanlinePtr, &scanlineSize)))
         {
-            byte *srcPtr = (byte *)scanlinePtr;
-            byte *rowPtr = srcPtr;
-            byte *maskPtr = NULL;
-            byte *pixelPtr = NULL;
+            byte *rowPtr = (byte *)scanlinePtr;
+            byte *maskPtr;
+            byte *src;
             byte *dst = pngScanlinePtr;
-            dword x;
+            word n = (word)width;   /* pngRowBytes <= 0xFFFF, thus width fits in 16 bits */
+            byte bit = 0x80;        /* bit of the current pixel in mask and MONO bytes */
+            RGBValue *color;
 
             if (isPackBits)
             {
-                if (!unpackPackBits(srcPtr, scanlineSize, unpackedScanlinePtr, (word)unpackedRowBytes))
+                if (!unpackPackBits(rowPtr, scanlineSize, unpackedScanlinePtr, (word)unpackedRowBytes))
                 {
                     HugeArrayUnlock(scanlinePtr);
                     stat = PE_OTHER_ERROR;
@@ -512,103 +513,87 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
                 rowPtr = unpackedScanlinePtr;
             }
 
+            /* A GEOS row with mask is [mask][pixels]. Mask and MONO pixels */
+            /* use one bit per pixel, MSB first. */
             maskPtr = rowPtr;
-            pixelPtr = maskPtr + maskBytesPerRow;
+            src = rowPtr + maskBytesPerRow;
 
-            switch (ihdrData->colorType)
+            /* Each format has its own loop: no format test per pixel */
+            if (!hasMask)
             {
-                case PNG_COLOR_TYPE_GREY:
-                case PNG_COLOR_TYPE_PALETTE:
-                case PNG_COLOR_TYPE_RGB:
+                /* GREY, PALETTE and RGB: the GEOS pixels are the PNG pixels */
+                memcpy(dst, src, (word)pngRowBytes);
+            }
+            else if (bitform == BMF_MONO)
+            {
+                /* GREY_ALPHA: pixel bit 1 is white, mask bit 1 is opaque */
+                while (n--)
                 {
-                    /* Copy pixel data directly, ignoring mask (there is none) */
-                    memcpy(dst, pixelPtr, (word)pngRowBytes);
-                    break;
-                }
+                    *dst++ = (*src & bit) ? 0xFF : 0x00;
+                    *dst++ = (*maskPtr & bit) ? 0xFF : 0x00;
 
-                case PNG_COLOR_TYPE_GREY_ALPHA:
-                {
-                    dword maskIndex = 0;
-                    byte bitMask = 0x80;
-                    byte *src = pixelPtr;
-
-                    for (x = 0; x < width; x++)
+                    bit >>= 1;
+                    if (bit == 0)
                     {
-                        byte pixelValue = (src[ x >> 3 ] >> (7 - (x & 7))) & 0x1;
-                        dst[0] = pixelValue ? 0xFF : 0x00;
-
-                        dst[1] = (maskPtr[maskIndex] & bitMask) ? 0xFF : 0x00;
-
-                        dst += 2;
-
-                        bitMask >>= 1;
-                        if (bitMask == 0)
-                        {
-                            bitMask = 0x80;
-                            maskIndex++;
-                        }
+                        bit = 0x80;
+                        src++;
+                        maskPtr++;
                     }
-                    break;
-                }
-
-                case PNG_COLOR_TYPE_RGBA:
-                {
-                    dword maskIndex = 0;
-                    byte bitMask = 0x80;
-                    for (x = 0; x < width; x++)
-                    {
-                        byte alpha = (maskPtr[maskIndex] & bitMask) ? 0xFF : 0x00;
-
-                        switch (bitform)
-                        {
-                            case BMF_24BIT:
-                            {
-                                byte *src = pixelPtr + (x * 3);
-                                dst[0] = src[0];
-                                dst[1] = src[1];
-                                dst[2] = src[2];
-                                dst[3] = alpha;
-                                break;
-                            }
-                            case BMF_8BIT:
-                            {
-                                byte index = pixelPtr[x];
-                                RGBValue color = palettePtr[index];
-                                dst[0] = color.RGB_red;
-                                dst[1] = color.RGB_green;
-                                dst[2] = color.RGB_blue;
-                                dst[3] = alpha;
-                                break;
-                            }
-                            case BMF_4BIT:
-                            {
-                                byte packed = pixelPtr[x >> 1];
-                                byte index = (x & 1) ? (packed & 0x0F) : (packed >> 4);
-                                RGBValue color = palettePtr[index];
-                                dst[0] = color.RGB_red;
-                                dst[1] = color.RGB_green;
-                                dst[2] = color.RGB_blue;
-                                dst[3] = alpha;
-                                break;
-                            }
-                            default:
-                                dst[0] = dst[1] = dst[2] = 0;
-                                dst[3] = alpha;
-                                break;
-                        }
-
-                        dst += 4;
-
-                        bitMask >>= 1;
-                        if (bitMask == 0)
-                        {
-                            bitMask = 0x80;
-                            maskIndex++;
-                        }
-                    }
-                    break;
                 }
             }
+            else if (bitform == BMF_24BIT)
+            {
+                /* RGBA from RGB */
+                while (n--)
+                {
+                    *dst++ = *src++;
+                    *dst++ = *src++;
+                    *dst++ = *src++;
+                    *dst++ = (*maskPtr & bit) ? 0xFF : 0x00;
+
+                    bit >>= 1;
+                    if (bit == 0)
+                    {
+                        bit = 0x80;
+                        maskPtr++;
+                    }
+                }
+            }
+            else
+            {
+                /* RGBA from palette indexes: 8 bits, or 4 bits (high nibble first) */
+                while (n--)
+                {
+                    if (bitform == BMF_8BIT)
+                    {
+                        color = &palettePtr[*src++];
+                    }
+                    else if (bit & 0xAA)
+                    {
+                        color = &palettePtr[*src >> 4];         /* even pixel */
+                    }
+                    else
+                    {
+                        color = &palettePtr[*src++ & 0x0F];     /* odd pixel */
+                    }
+
+                    *dst++ = color->RGB_red;
+                    *dst++ = color->RGB_green;
+                    *dst++ = color->RGB_blue;
+                    *dst++ = (*maskPtr & bit) ? 0xFF : 0x00;
+
+                    bit >>= 1;
+                    if (bit == 0)
+                    {
+                        bit = 0x80;
+                        maskPtr++;
+                    }
+                }
+            }
+
+            /* The PNG row buffer has all data: unlock the source row now, */
+            /* not after filter and deflate. */
+            HugeArrayUnlock(scanlinePtr);
 
             /* Apply best PNG filter using prepared PNG scanline data */
             filterScanline(pngScanlinePtr, filteredScanlinePtr, prevScanlinePtr, (word)pngRowBytes, pixelWidth);
@@ -625,13 +610,9 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
             /* Deflate and append to IDAT chunk */
             if (!deflateScanline(filteredScanlinePtr, (word)scanlineSizeWithFilterByte, &zstrm, file, &idatChunkSize, &crc, Z_NO_FLUSH, outBuffer))
             {
-                HugeArrayUnlock(scanlinePtr);
                 stat = PE_OTHER_ERROR; /* Compression failed */
                 break;
             }
-
-            /* Unlock source scanline */
-            HugeArrayUnlock(scanlinePtr);
         }
         else
         {
@@ -793,21 +774,39 @@ static void _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, wo
 * absolute value as a signed byte (0..128), the "minimum sum of
 * absolute differences" of the PNG specification. Thus small
 * differences of both signs (1 and 255 = -1) cost little, and deflate
-* gets more equal bytes.
+* gets more equal bytes. The rating stops at limit (the best sum until
+* now): the return value is then limit or more, but not the full sum.
 *********************************************************************/
-static dword _pascal filterCost(byte *data, word size)
+static dword _pascal filterCost(byte *data, word size, dword limit)
 {
     dword sum = 0;
+    word part;
+    word block;
     byte v;
 
-    while (size--)
+    while (size != 0)
     {
-        v = *data++;
-        if (v & 0x80)
+        /* Blocks of at most 256 bytes: 256 * 128 fits in a 16-bit sum */
+        block = (size < 256) ? size : 256;
+        size -= block;
+
+        part = 0;
+        while (block--)
         {
-            v = 0 - v;          /* 0x80 (-128) stays 0x80 (128) */
+            v = *data++;
+            if (v & 0x80)
+            {
+                v = 0 - v;      /* 0x80 (-128) stays 0x80 (128) */
+            }
+            part += v;
         }
-        sum += v;
+
+        /* At limit or more, this filter cannot be better: stop */
+        sum += part;
+        if (sum >= limit)
+        {
+            break;
+        }
     }
 
     return sum;
@@ -833,11 +832,17 @@ static void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr,
     for (filter = PNG_FILTER_NONE; filter <= PNG_FILTER_PAETH; filter++)
     {
         applyFilter(filter, scanlinePtr, prevScanlinePtr, filteredScanlinePtr, scanlineSize, pixelWidth);
-        sum = filterCost(filteredScanlinePtr + 1, scanlineSize);
+        sum = filterCost(filteredScanlinePtr + 1, scanlineSize, bestSum);
         if (sum < bestSum)
         {
             bestSum = sum;
             bestFilter = filter;
+
+            /* No later filter can be lower than 0: the buffer holds the best result */
+            if (sum == 0)
+            {
+                return;
+            }
         }
     }
 
@@ -899,46 +904,51 @@ static Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineS
 *********************************************************************/
 static Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word destSize)
 {
-    word srcPos = 0;
-    word destPos = 0;
+    signed char control;
+    word count;
 
-    while ((srcPos < srcSize) && (destPos < destSize))
+    /* srcSize and destSize are the remaining sizes: no overflow of a position */
+    while ((srcSize != 0) && (destSize != 0))
     {
-        signed char control = (signed char)src[srcPos++];
+        control = (signed char)*src++;
+        srcSize--;
 
         if (control >= 0)
         {
-            word count = (word)control + 1;
-
-            /* Compare with the remaining sizes: srcPos + count can overflow 16 bits */
-            if (count > (srcSize - srcPos) || count > (destSize - destPos))
+            /* Literal run: copy control + 1 bytes */
+            count = (word)control + 1;
+            if ((count > srcSize) || (count > destSize))
             {
                 return FALSE;
             }
 
-            memcpy(dest + destPos, src + srcPos, count);
-            srcPos += count;
-            destPos += count;
+            memcpy(dest, src, count);
+            src += count;
+            srcSize -= count;
         }
-        else if (control >= -127)
+        else if (control != -128)
         {
-            word count = (word)(1 - control);
-
-            if (srcPos >= srcSize || count > (destSize - destPos))
+            /* Repeat run: 1 - control copies of the next byte */
+            count = (word)(1 - control);
+            if ((srcSize == 0) || (count > destSize))
             {
                 return FALSE;
             }
 
-            memset(dest + destPos, src[srcPos++], count);
-            destPos += count;
+            memset(dest, *src++, count);
+            srcSize--;
         }
         else
         {
             /* control == -128 -> no-op per PackBits specification */
+            continue;
         }
+
+        dest += count;
+        destSize -= count;
     }
 
-    return (destPos == destSize);
+    return (destSize == 0);
 }
 
 /*********************************************************************
