@@ -29,7 +29,7 @@ PngError _pascal writeIENDChunk(FileHandle file);
 static Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word destSize);
 dword _pascal calculateScanlineBufferSize(dword width, BMFormat bitform);
 word _pascal calcBytesPerPixel(pngIHDRData* ihdrData);
-byte _pascal getFilterForScanline(byte* scanlinePtr, byte *prevScanlinePtr, word scanlineSize, word bytesPerPixel, word bitDepth);
+static dword _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, word scanlineSize, word pixelWidth);
 void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *prevScanlinePtr, word scanlineSize, word bytesPerPixel, word bitDepth);
 Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush);
 
@@ -606,8 +606,14 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
             /* Apply best PNG filter using prepared PNG scanline data */
             filterScanline(pngScanlinePtr, filteredScanlinePtr, prevScanlinePtr, (word)pngRowBytes, bytesPerPixel, ihdrData->bitDepth);
 
-            /* Update prevScanline with the PNG data for next iteration */
-            memcpy(prevScanlinePtr, pngScanlinePtr, (word)pngRowBytes);
+            /* This row is the previous row of the next iteration: swap the */
+            /* buffers instead of a copy. Both have pngRowBytes, and the next */
+            /* row overwrites the whole PNG row buffer. */
+            {
+                byte *swapPtr = prevScanlinePtr;
+                prevScanlinePtr = pngScanlinePtr;
+                pngScanlinePtr = swapPtr;
+            }
 
             /* Deflate and append to IDAT chunk */
             if (!deflateScanline(filteredScanlinePtr, (word)scanlineSizeWithFilterByte, &zstrm, file, &idatChunkSize, &crc, Z_NO_FLUSH))
@@ -698,169 +704,129 @@ PngError _pascal writeIENDChunk(FileHandle file)
 *********************************************************************/
 
 /*********************************************************************
-* Feed a filtered scanline into zlib and append the output to IDAT.
+* Apply one PNG filter to a scanline. out[0] gets the filter type,
+* out[1..scanlineSize] the filtered bytes. Returns the sum of the
+* filtered bytes (unsigned), which rates the filter: lower is better.
+* The first pixelWidth bytes have no left neighbor (left = 0).
 *********************************************************************/
-byte _pascal getFilterForScanline(byte* scanlinePtr, byte *prevScanlinePtr, word scanlineSize, word bytesPerPixel, word bitDepth)
+static dword _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, word scanlineSize, word pixelWidth)
 {
-    word filterTypes[] = {PNG_FILTER_NONE, PNG_FILTER_SUB, PNG_FILTER_UP, PNG_FILTER_AVERAGE, PNG_FILTER_PAETH};
-    word bestFilter = PNG_FILTER_NONE;
-    dword bestSum = 0xFFFFFFFF; /* Large initial value */
-    word i = 0;
-    word x = 0;
+    byte *left = in;        /* byte one pixel to the left of in */
+    byte *upLeft = prev;    /* byte above left */
     dword sum = 0;
-    MemHandle testBufferMem = NullHandle;
-    byte *testBuffer = NULL;
-    byte *in = scanlinePtr;
-    byte *prev = prevScanlinePtr;
-    byte left, above, aboveLeft = 0;
-    word pixelWidth = (bitDepth < 8) ? 1 : bytesPerPixel; /* Use pixel width for packed formats */
+    word n;
+    byte v;
 
-    /* **Ensure first scanline is always FILTER_NONE** */
-    if (!prevScanlinePtr)
+    *out++ = filter;
+
+    /* First pixel: left and upLeft are 0 */
+    for (n = pixelWidth; n != 0; n--)
     {
-        return PNG_FILTER_NONE;
-    }
-
-    /* **Allocate test buffer dynamically** */
-    testBufferMem = MemAlloc(scanlineSize + 1, HF_SWAPABLE, HAF_ZERO_INIT);
-    if (!testBufferMem) {
-        return PNG_FILTER_NONE; /* Memory allocation failed, use a valid filter */
-    }
-
-    testBuffer = (byte *)MemLock(testBufferMem);
-    if (!testBuffer)
-    {
-        MemFree(testBufferMem);
-        return PNG_FILTER_NONE; /* Memory lock failed */
-    }
-
-    /* **Determine the best filter** */
-    for (i = 0; i < 5; i++)
-    {
-        sum = 0;
-        testBuffer[0] = (byte)filterTypes[i];
-
-        switch (filterTypes[i])
+        switch (filter)
         {
-            case PNG_FILTER_NONE:
-                for (x = 0; x < scanlineSize; x++)
-                    testBuffer[x + 1] = in[x];
-                break;
-
-            case PNG_FILTER_SUB:
-                for (x = 0; x < scanlineSize; x++)
-                {
-                    left = (x >= pixelWidth) ? in[x - pixelWidth] : 0;
-                    testBuffer[x + 1] = in[x] - left;
-                }
-                break;
-
             case PNG_FILTER_UP:
-                for (x = 0; x < scanlineSize; x++)
-                {
-                    above = prev[x];
-                    testBuffer[x + 1] = in[x] - above;
-                }
+            case PNG_FILTER_PAETH:      /* Paeth(0, up, 0) is up */
+                v = *in - *prev;
                 break;
-
             case PNG_FILTER_AVERAGE:
-                for (x = 0; x < scanlineSize; x++)
-                {
-                    left = (x >= pixelWidth) ? in[x - pixelWidth] : 0;
-                    above = prev[x];
-                    testBuffer[x + 1] = in[x] - ((left + above) / 2);
-                }
+                v = *in - (*prev >> 1);
                 break;
-
-            case PNG_FILTER_PAETH:
-                for (x = 0; x < scanlineSize; x++)
-                {
-                    left = (x >= pixelWidth) ? in[x - pixelWidth] : 0;
-                    above = prev[x];
-                    aboveLeft = (x >= pixelWidth) ? prev[x - pixelWidth] : 0;
-                    testBuffer[x + 1] = in[x] - paethPredictor(left, above, aboveLeft);
-                }
+            default:                    /* None, Sub */
+                v = *in;
                 break;
         }
-
-        /* **Compute sum of filtered values** */
-        /* The bytes are unsigned, thus no abs() is necessary */
-        for (x = 1; x < scanlineSize + 1; x++) /* Ignore first byte (filter type) */
-        {
-            sum += testBuffer[x];
-        }
-
-        /* **Choose the best filter** */
-        if (sum < bestSum)
-        {
-            bestSum = sum;
-            bestFilter = filterTypes[i];
-        }
+        *out++ = v;
+        sum += v;
+        in++;
+        prev++;
     }
 
-    /* **Free dynamically allocated buffer** */
-    if (testBufferMem) MemFree(testBufferMem);
-
-    return bestFilter;
-}
-
-
-/*********************************************************************
-* Expand PackBits-compressed input into a raw scanline buffer.
-*********************************************************************/
-void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *prevScanlinePtr, word scanlineSize, word bytesPerPixel, word bitDepth)
-{
-    word x = 0;
-    byte *out = filteredScanlinePtr;
-    byte *in = scanlinePtr;
-    byte *prev = prevScanlinePtr;
-    byte left, above, aboveLeft = 0;
-    word pixelWidth = (bitDepth < 8) ? 1 : bytesPerPixel; /* Handle packed formats correctly */
-
-    /* **Get the best filter** */
-    out[0] = getFilterForScanline(scanlinePtr, prevScanlinePtr, scanlineSize, bytesPerPixel, bitDepth);
-
-    /* **Apply the best filter** */
-    switch (out[0])
+    /* Remaining bytes have a left neighbor */
+    n = scanlineSize - pixelWidth;
+    switch (filter)
     {
         case PNG_FILTER_NONE:
-            for (x = 0; x < scanlineSize; x++)
-                out[x + 1] = in[x];
+            while (n--)
+            {
+                v = *in++;
+                *out++ = v;
+                sum += v;
+            }
             break;
 
         case PNG_FILTER_SUB:
-            for (x = 0; x < scanlineSize; x++)
+            while (n--)
             {
-                left = (x >= pixelWidth) ? in[x - pixelWidth] : 0;
-                out[x + 1] = in[x] - left;
+                v = *in++ - *left++;
+                *out++ = v;
+                sum += v;
             }
             break;
 
         case PNG_FILTER_UP:
-            for (x = 0; x < scanlineSize; x++)
+            while (n--)
             {
-                out[x + 1] = in[x] - prev[x];
+                v = *in++ - *prev++;
+                *out++ = v;
+                sum += v;
             }
             break;
 
         case PNG_FILTER_AVERAGE:
-            for (x = 0; x < scanlineSize; x++)
+            /* The sum is not negative: an unsigned shift divides by 2 */
+            while (n--)
             {
-                left = (x >= pixelWidth) ? in[x - pixelWidth] : 0;
-                above = prev[x];
-                out[x + 1] = in[x] - ((left + above) / 2);
+                v = *in++ - (byte)(((word)*left++ + *prev++) >> 1);
+                *out++ = v;
+                sum += v;
             }
             break;
 
-        case PNG_FILTER_PAETH:
-            for (x = 0; x < scanlineSize; x++)
+        default:                        /* PNG_FILTER_PAETH */
+            while (n--)
             {
-                left = (x >= pixelWidth) ? in[x - pixelWidth] : 0;
-                above = prev[x];
-                aboveLeft = (x >= pixelWidth) ? prev[x - pixelWidth] : 0;
-                out[x + 1] = in[x] - paethPredictor(left, above, aboveLeft);
+                v = *in++ - paethPredictor(*left++, *prev++, *upLeft++);
+                *out++ = v;
+                sum += v;
             }
             break;
+    }
+
+    return sum;
+}
+
+/*********************************************************************
+* Select the best PNG filter for the scanline and write the filtered
+* scanline (filter type byte first) to filteredScanlinePtr. Each filter
+* is written to the output buffer and rated; the best one is written
+* again at the end, if it is not the last one (Paeth).
+*********************************************************************/
+void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *prevScanlinePtr, word scanlineSize, word bytesPerPixel, word bitDepth)
+{
+    word pixelWidth = (bitDepth < 8) ? 1 : bytesPerPixel; /* Handle packed formats correctly */
+    byte filter;
+    byte bestFilter = PNG_FILTER_NONE;
+    dword bestSum = 0xFFFFFFFFUL;
+    dword sum;
+
+    EC_ERROR_IF((scanlinePtr == NULL) || (filteredScanlinePtr == NULL) || (prevScanlinePtr == NULL), -1);
+    EC_ERROR_IF((pixelWidth == 0) || (pixelWidth > scanlineSize), -1);
+
+    /* The first filter with the lowest sum wins */
+    for (filter = PNG_FILTER_NONE; filter <= PNG_FILTER_PAETH; filter++)
+    {
+        sum = applyFilter(filter, scanlinePtr, prevScanlinePtr, filteredScanlinePtr, scanlineSize, pixelWidth);
+        if (sum < bestSum)
+        {
+            bestSum = sum;
+            bestFilter = filter;
+        }
+    }
+
+    /* The buffer holds the Paeth result now */
+    if (bestFilter != PNG_FILTER_PAETH)
+    {
+        applyFilter(bestFilter, scanlinePtr, prevScanlinePtr, filteredScanlinePtr, scanlineSize, pixelWidth);
     }
 }
 
