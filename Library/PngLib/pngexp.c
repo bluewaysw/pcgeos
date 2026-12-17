@@ -147,8 +147,8 @@ PngError _pascal writeIHDRChunk(FileHandle file, pngIHDRData* ihdrData)
     dword crc = 0;
 
     /* Prepare IHDR chunk header */
-    ihdrHeader.length = swapEndian(sizeof(pngIHDRData));
-    ihdrHeader.type = swapEndian(PNG_CHUNK_IHDR);
+    ihdrHeader.length = SWAP_ENDIAN_CONST(sizeof(pngIHDRData));
+    ihdrHeader.type = SWAP_ENDIAN_CONST(PNG_CHUNK_IHDR);
 
     /* Write IHDR chunk header */
     if (!FILE_WRITE_CHECKED(file, &ihdrHeader, sizeof(ihdrHeader))) {
@@ -213,7 +213,7 @@ PngError _pascal writePLTEChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
 
         /* Write chunk header */
         header.length = swapEndian((dword)(numEntries * 3));  /* Each entry is 3 bytes (RGB) */
-        header.type = swapEndian((dword)PNG_CHUNK_PLTE);
+        header.type = SWAP_ENDIAN_CONST(PNG_CHUNK_PLTE);
 
         if (!FILE_WRITE_CHECKED(file, &header, sizeof(header))) {
             stat = PE_WRITE_PROBLEM;
@@ -451,7 +451,7 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
 
     /* Initiate IDAT chunk */
     idatHeader.length = 0; /* Placeholder for size */
-    idatHeader.type = swapEndian(PNG_CHUNK_IDAT);
+    idatHeader.type = SWAP_ENDIAN_CONST(PNG_CHUNK_IDAT);
 
     /* Store position of IDAT chunk size field */
     idatChunkPos = FilePos(file, 0, FILE_POS_RELATIVE);
@@ -674,7 +674,7 @@ PngError _pascal writeIENDChunk(FileHandle file)
 
     /* Prepare IEND chunk header */
     iendHeader.length = 0; /* IEND has no data */
-    iendHeader.type = swapEndian(PNG_CHUNK_IEND);
+    iendHeader.type = SWAP_ENDIAN_CONST(PNG_CHUNK_IEND);
 
     /* Write IEND chunk header */
     if (!FILE_WRITE_CHECKED(file, &iendHeader, sizeof(iendHeader))) {
@@ -783,10 +783,11 @@ byte _pascal getFilterForScanline(byte* scanlinePtr, byte *prevScanlinePtr, word
                 break;
         }
 
-        /* **Compute absolute sum of filtered values** */
+        /* **Compute sum of filtered values** */
+        /* The bytes are unsigned, thus no abs() is necessary */
         for (x = 1; x < scanlineSize + 1; x++) /* Ignore first byte (filter type) */
         {
-            sum += abs((sword)testBuffer[x]);
+            sum += testBuffer[x];
         }
 
         /* **Choose the best filter** */
