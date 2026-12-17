@@ -132,11 +132,15 @@ PngError _pascal _export pngExportBitmapFHandle(VMFileHandle srcfile, VMBlockHan
 *********************************************************************/
 static PngError _pascal writePngHeader(FileHandle file)
 {
+    dword sig[2];
+
     /* make sure we are at the beginning of the file */
     FilePos(file, 0, FILE_POS_START);
 
-    /* Write the PNG signature to the file */
-    if (!FILE_WRITE_CHECKED(file, PNG_SIGNATURE, sizeof(PNG_SIGNATURE))) {
+    /* Write the PNG signature to the file (constants, no data in dgroup) */
+    sig[0] = PNG_SIGNATURE_DWORD0;
+    sig[1] = PNG_SIGNATURE_DWORD1;
+    if (!FILE_WRITE_CHECKED(file, sig, PNG_SIGNATURE_SIZE)) {
         return PE_WRITE_PROBLEM; /* Failed to write signature */
     }
 
@@ -393,7 +397,7 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
     /* Calculate PNG row bytes, rounded up to full bytes. The filters use */
     /* the distance to the left neighbor: 1 byte for packed pixels, else */
     /* the bytes of one pixel (the export writes 8-bit channels only). */
-    pngRowBytes = ((width * channels * ihdrData->bitDepth) + 7) >> 3;
+    pngRowBytes = ((width * (word)(channels * ihdrData->bitDepth)) + 7) >> 3; /* one 32-bit multiply */
     pixelWidth = (ihdrData->bitDepth < 8) ? 1 : channels;
 
     if (pngRowBytes == 0)

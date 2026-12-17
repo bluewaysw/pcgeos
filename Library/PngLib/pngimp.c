@@ -84,16 +84,16 @@ VMBlockHandle _pascal _export pngImportConvertFile(FileHandle fileHan, VMFileHan
 /* check PNG Header */
 int _pascal _export pngImportCheckHeader(FileHandle file)
 {
-    unsigned char header[sizeof(PNG_SIGNATURE)];
+    dword header[2];
 
     /* Read first 8 bytes */
-    if (FileRead(file, header, sizeof(PNG_SIGNATURE), FALSE) != sizeof(PNG_SIGNATURE))
+    if (FileRead(file, header, PNG_SIGNATURE_SIZE, FALSE) != PNG_SIGNATURE_SIZE)
     {
         return 0; /* file not long enough, no PNG */
     }
 
-    /* Compare first 8 bytes with PNG-signature */
-    if (memcmp(header, PNG_SIGNATURE, sizeof(PNG_SIGNATURE)) != 0)
+    /* Compare first 8 bytes with PNG-signature (constants, no data in dgroup) */
+    if ((header[0] != PNG_SIGNATURE_DWORD0) || (header[1] != PNG_SIGNATURE_DWORD1))
     {
         return 0; /* no PNG signature */
     }
@@ -123,7 +123,7 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
     plteChunk->chunkPos = 0;
 
 	 /* make sure we start at the beginning, but after the PNG header */
-	FilePos(file, sizeof(PNG_SIGNATURE), FILE_POS_START);
+	FilePos(file, PNG_SIGNATURE_SIZE, FILE_POS_START);
 
     /* A part of a chunk header (end of file) is not a chunk */
     while (FileRead(file, &chdr, sizeof(pngChunkHeader), FALSE) == sizeof(pngChunkHeader))
@@ -583,7 +583,9 @@ void _pascal _export pngImportHandlePalette(FileHandle file, pngPLTEChunkEntry p
     else if ((plteChunk.chunkPos != 0) && (plteChunk.length != 0))
     {
         /* Make sure the length is divisible by 3 (each color is 3 bytes) */
-        if (plteChunk.length % 3 != 0 || (plteChunk.length / 3) > PNG_MAX_PALETTE_ENTRIES)
+        /* Same test as length % 3 != 0 || length / 3 > 256, without 32-bit */
+        /* division: a valid length is at most 768, thus fits in 16 bits. */
+        if ((plteChunk.length > PNG_MAX_PALETTE_ENTRIES * 3) || (((word)plteChunk.length % 3) != 0))
         {
             return;  /* Invalid palette length */
         }
