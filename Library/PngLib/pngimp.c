@@ -12,7 +12,7 @@
 
 /* some forward declarations for internal functions */
 int nextIDATChunk(pngIDATState* state);
-static void unfilterRow(unsigned char *data, unsigned char *previousRow, unsigned long bytesPerPixel, unsigned long rowBytes);
+static void _pascal unfilterRow(unsigned char *data, unsigned char *previousRow, word bytesPerPixel, word rowBytes);
 
 /* Reading and processing a complete PNG file */
 VMBlockHandle _pascal _export pngImportConvertFile(FileHandle fileHan, VMFileHandle vmFile, pngAlphaTransformData* pngAlphaTransform)
@@ -262,7 +262,11 @@ void _pascal _export pngImportInitIDATProcessingState(pngIDATState* state, FileH
     state->bytesPerPixel = pngCalcBytesPerPixel(ihdr.colorType, ihdr.bitDepth);
     state->rowBytes = pngCalcBytesPerRow(ihdr.width, ihdr.colorType, ihdr.bitDepth);
 
-    if ((idatChunksHan == NullHandle) || (inflateInit2(&state->strm, 15) != Z_OK))
+    /* unfilterRow uses 16-bit sizes. The unsigned "- 1" also rejects 0 */
+    /* (an unsupported color type). ProcessChunks checks this too, but a */
+    /* caller can give its own IHDR data. */
+    if ((idatChunksHan == NullHandle) || ((state->rowBytes - 1) >= PNG_MAX_SCANLINE_SIZE) ||
+        (inflateInit2(&state->strm, 15) != Z_OK))
         return;
     /* inflateInit2(&state.strm, 15 + 32); */
 
@@ -369,7 +373,7 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
                 if (state->rowBufferOffset == rowBytes + 1)
                 {
                     /* Unfilter the scanline using the previous row's data */
-                    unfilterRow(state->currentRow, state->previousRow, state->bytesPerPixel, rowBytes);
+                    unfilterRow(state->currentRow, state->previousRow, (word)state->bytesPerPixel, (word)rowBytes);
 
                     /* Move the pixel data in the row buffer to skip the filter byte */
                     memmove(state->currentRow, state->currentRow + 1, rowBytes);
@@ -459,7 +463,7 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
                 if (state->rowBufferOffset == rowBytes + 1)
                 {
                     /* Unfilter the scanline */
-                    unfilterRow(state->currentRow, state->previousRow, state->bytesPerPixel, rowBytes);
+                    unfilterRow(state->currentRow, state->previousRow, (word)state->bytesPerPixel, (word)rowBytes);
 
                     /* Move the pixel data to skip the filter byte */
                     memmove(state->currentRow, state->currentRow + 1, rowBytes);
@@ -1168,50 +1172,69 @@ void _pascal _export pngPad2BitTo4Bit(unsigned char *input, unsigned int width, 
 }
 
 /* Unfilter-Function for processing PNG image data, basically the heart of PNG */
-static void unfilterRow(unsigned char *data, unsigned char *previousRow, unsigned long bytesPerPixel, unsigned long rowBytes)
+/* data[0] is the filter type, the row bytes follow. rowBytes is at most */
+/* PNG_MAX_SCANLINE_SIZE (checked at init), thus 16-bit counters are enough. */
+/* rowBytes >= bytesPerPixel, because the width is at least 1. */
+static void _pascal unfilterRow(unsigned char *data, unsigned char *previousRow, word bytesPerPixel, word rowBytes)
 {
-    unsigned char *currentRow = data;
-    unsigned char filterType = *currentRow; /* just the first byte! */
-    unsigned long i;
-
-    /* Pointer to the first byte after the filter type */
-    currentRow++;
+    unsigned char *cur = data + 1;      /* byte to unfilter */
+    unsigned char *left = data + 1;     /* byte one pixel to the left of cur */
+    unsigned char *up = previousRow;    /* byte above cur */
+    unsigned char *upLeft = previousRow; /* byte above left */
+    word n = rowBytes - bytesPerPixel;  /* bytes that have a left neighbor */
 
     /* Apply the filter */
-    switch (filterType)
+    switch (data[0])
     {
-        case PNG_FILTER_NONE:
-            /* No filter, data is already in place */
-            break;
         case PNG_FILTER_SUB:
-            for (i = bytesPerPixel; i < rowBytes; i++) {
-                currentRow[i] += currentRow[i - bytesPerPixel];
+            /* The first pixel has no left neighbor: it stays */
+            cur += bytesPerPixel;
+            while (n--)
+            {
+                *cur++ += *left++;
             }
             break;
+
         case PNG_FILTER_UP:
-            for (i = 0; i < rowBytes; i++) {
-                currentRow[i] += previousRow[i];
+            n = rowBytes;
+            while (n--)
+            {
+                *cur++ += *up++;
             }
             break;
+
         case PNG_FILTER_AVERAGE:
-            for (i = 0; i < rowBytes; i++)
+            /* First pixel: left is 0, thus the average is up / 2 */
+            for (n = bytesPerPixel; n != 0; n--)
             {
-                unsigned char left = (i >= bytesPerPixel) ? currentRow[i - bytesPerPixel] : 0;
-                unsigned char up = previousRow[i];
-                currentRow[i] += (left + up) / 2;
+                *cur++ += *up++ >> 1;
+            }
+
+            /* The sum is not negative: an unsigned shift divides by 2 */
+            n = rowBytes - bytesPerPixel;
+            while (n--)
+            {
+                *cur++ += (byte)(((word)*left++ + *up++) >> 1);
             }
             break;
+
         case PNG_FILTER_PAETH:
-            for (i = 0; i < rowBytes; i++)
+            /* First pixel: left and upLeft are 0, thus Paeth gives up */
+            for (n = bytesPerPixel; n != 0; n--)
             {
-                unsigned char left = (i >= bytesPerPixel) ? currentRow[i - bytesPerPixel] : 0;
-                unsigned char up = previousRow[i];
-                unsigned char upLeft = (i >= bytesPerPixel) ? previousRow[i - bytesPerPixel] : 0;
-                currentRow[i] += paethPredictor(left, up, upLeft);
+                *cur++ += *up++;
+            }
+
+            n = rowBytes - bytesPerPixel;
+            while (n--)
+            {
+                *cur++ += paethPredictor(*left++, *up++, *upLeft++);
             }
             break;
+
         default:
-            /* Invalid filter type */
-            return;
+            /* PNG_FILTER_NONE: data is already in place. Invalid filter type: */
+            /* the data stays as it is, as before. */
+            break;
     }
 }
