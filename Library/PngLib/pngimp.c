@@ -869,28 +869,13 @@ unsigned long _pascal _export pngCalcLineAllocSize(unsigned long width, unsigned
 /* reduce 16 bit values to 8 bit, GEOS doesn't know about 16 bit ;-) */
 void _pascal _export pngConvert16BitLineTo8Bit(unsigned char *line, unsigned long width, unsigned char colorType, unsigned char bitDepth)
 {
-    /* Variable declarations */
-    unsigned long i;
-    unsigned long index16;
-    unsigned long index8;
-    unsigned long bytes_per_pixel_16;
-    unsigned long bytes_per_pixel_8;
-    unsigned long rowBytes;
-    MemHandle dstHan;
-    unsigned char *dst;
-    unsigned char *dstStart;
-    unsigned short value16;
-    unsigned short grayValue16;
-    unsigned short alphaValue16;
-    int channels;
-    int c;
+    unsigned char *src = line;
+    unsigned char *dst = line;
+    word samples;
+    Boolean scale257;
+    unsigned char hi;
 
-    /* Initialize variables */
-    dstHan = NullHandle;
-    dst = NULL;
-    dstStart = NULL;
-    rowBytes = 0;
-    channels = 0;
+    EC_ERROR_IF(line == NULL, -1);
 
     /* Check if the bitDepth is 16 bits. If not, return as this function only handles 16-bit channels. */
     if (bitDepth != 16)
@@ -898,102 +883,53 @@ void _pascal _export pngConvert16BitLineTo8Bit(unsigned char *line, unsigned lon
         return;
     }
 
-    /* Determine the number of channels and bytes per pixel based on colorType */
+    /* Number of channels per pixel. Grey and alpha values are scaled */
+    /* (value / 257), RGB values use the high byte (value >> 8). */
     switch (colorType)
     {
-        case PNG_COLOR_TYPE_RGB:
-            channels = 3; /* RGB: 3 channels (R, G, B) */
-            break;
-        case PNG_COLOR_TYPE_RGBA:
-            channels = 4; /* RGBA: 4 channels (R, G, B, A) */
-            break;
         case PNG_COLOR_TYPE_GREY:
-            channels = 1; /* Grayscale: 1 channel */
+            samples = 1;
+            scale257 = TRUE;
             break;
         case PNG_COLOR_TYPE_GREY_ALPHA:
-            channels = 2; /* Grayscale with alpha: 2 channels (grayscale, alpha) */
+            samples = 2;
+            scale257 = TRUE;
+            break;
+        case PNG_COLOR_TYPE_RGB:
+            samples = 3;
+            scale257 = FALSE;
+            break;
+        case PNG_COLOR_TYPE_RGBA:
+            samples = 4;
+            scale257 = FALSE;
             break;
         default:
             /* Unsupported or invalid colorType */
             return;
     }
 
-    /* Calculate the number of bytes per row for both 16-bit (input) and 8-bit (output) data */
-    bytes_per_pixel_16 = channels * 2; /* 2 bytes per channel in 16-bit data */
-    bytes_per_pixel_8 = channels * 1;  /* 1 byte per channel in 8-bit data */
-    rowBytes = pngCalcBytesPerRow(width, colorType, 8); /* 8 bits per channel after conversion */
+    /* The line holds 2 * samples bytes in one segment, thus samples fits in 16 bits */
+    samples *= (word)width;
 
-    /* Allocate memory for the destination buffer */
-    dstHan = MemAlloc(rowBytes, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
-    if (dstHan == NullHandle)
+    /* Convert in place: each 8-bit value goes to a lower address than */
+    /* the 16-bit value it comes from, thus no source byte is lost. */
+    if (scale257)
     {
-        return;
-    }
-
-    dst = MemLock(dstHan);
-    if (dst == NULL)
-    {
-        MemFree(dstHan);
-        return;
-    }
-
-    dstStart = dst;
-
-    /* Process each pixel */
-    for (i = 0; i < width; i++)
-    {
-        index16 = i * bytes_per_pixel_16; /* Index in the 16-bit source line */
-        index8 = i * bytes_per_pixel_8;   /* Index in the 8-bit destination line */
-
-        /* Handle each colorType separately */
-        if (colorType == PNG_COLOR_TYPE_GREY)
+        /* For v = hi * 256 + lo: v / 257 = hi - (lo < hi) */
+        while (samples--)
         {
-            /* Combine two bytes to form the 16-bit grayscale value */
-            grayValue16 = (line[index16] << 8) | line[index16 + 1];
-            /* Scale 16-bit grayscale to 8-bit */
-            dst[index8] = grayValue16 / 257;
-        }
-        else if (colorType == PNG_COLOR_TYPE_GREY_ALPHA)
-        {
-            /* Combine two bytes to form the 16-bit grayscale value */
-            grayValue16 = (line[index16] << 8) | line[index16 + 1];
-            /* Scale 16-bit grayscale to 8-bit */
-            dst[index8] = grayValue16 / 257;
-
-            /* Combine two bytes to form the 16-bit alpha value */
-            alphaValue16 = (line[index16 + 2] << 8) | line[index16 + 3];
-            /* Scale 16-bit alpha to 8-bit */
-            dst[index8 + 1] = alphaValue16 / 257;
-        }
-        else if (colorType == PNG_COLOR_TYPE_RGB)
-        {
-            /* For RGB, we have 3 channels: R, G, B */
-            for (c = 0; c < 3; c++)
-            {
-                /* Combine two bytes to form the 16-bit value for each channel (R, G, or B) */
-                value16 = (line[index16 + c * 2] << 8) | line[index16 + c * 2 + 1];
-                /* Convert to 8-bit per channel */
-                dst[index8 + c] = value16 >> 8;
-            }
-        }
-        else if (colorType == PNG_COLOR_TYPE_RGBA)
-        {
-            /* For RGBA, we have 4 channels: R, G, B, A */
-            for (c = 0; c < 4; c++)
-            {
-                /* Combine two bytes to form the 16-bit value for each channel (R, G, B, or A) */
-                value16 = (line[index16 + c * 2] << 8) | line[index16 + c * 2 + 1];
-                /* Convert to 8-bit per channel */
-                dst[index8 + c] = value16 >> 8;
-            }
+            hi = *src++;
+            *dst++ = hi - (*src++ < hi);
         }
     }
-
-    /* Copy the converted 8-bit values back to the original buffer */
-    memcpy(line, dstStart, rowBytes);
-
-    /* Free the memory allocated for the destination buffer */
-    MemFree(dstHan);
+    else
+    {
+        while (samples--)
+        {
+            *dst++ = *src;
+            src += 2;
+        }
+    }
 }
 
 /* remove the alpha channel, for now. blend it with a blendColor */
@@ -1161,112 +1097,73 @@ void _pascal _export pngAlphaChannelToMask(
 /* Function to convert 1-bit packed values to 4-bit padded values */
 void _pascal _export pngPad1BitTo4Bit(unsigned char *input, unsigned int width, unsigned char colorType, unsigned char bitDepth)
 {
-    unsigned int in_index = 0;   /* Index for the input array */
-    unsigned int out_index = 0;  /* Index for the output array */
-    unsigned int bit;
-    unsigned int x = 0;
+    /* Output bytes: 2 pixels per byte. This form does not overflow for width 0xFFFF. */
+    word j = (width >> 1) + (width & 1);
+    unsigned char in;
 
-    /* Calculate the number of output bytes needed (4 bits per pixel, so 2 pixels per byte) */
-    unsigned int rowBytes = (width + 1) / 2;  /* Each byte holds 2 pixels in 4-bit format */
-
-    MemHandle outputHan = NullHandle;
-    unsigned char* output;
+    EC_ERROR_IF(input == NULL, -1);
 
     /* Apply only to paletted colorTypes and only if bitDepth is 1. */
     /* we don't need to convert PNG_COLOR_TYPE_GREY at 1-bit, as this is MONO */
     /* and GEOS has its own format for this */
-    if (
-         (colorType == PNG_COLOR_TYPE_PALETTE) && (bitDepth == 1)
-       )
+    if ((colorType != PNG_COLOR_TYPE_PALETTE) || (bitDepth != 1))
     {
-        /* Allocate memory for the output row */
-        outputHan = MemAlloc(rowBytes, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT); /* Allocate memory with zero-initialization */
-        output = (unsigned char*) MemLock(outputHan);  /* Lock the memory to access the output array */
+        return;
+    }
 
-        /* Process each bit in the input array */
-        for (x = 0; x < width; x++)
-        {
-            /* Get the current bit (extract from the input byte) */
-            bit = (input[in_index] >> (7 - (x % 8))) & 1;
+    /* Expand in place from the end. Output byte j holds pixels 2j and 2j+1. */
+    /* They come from input byte j/4, which is at or before byte j, and */
+    /* input bytes before j are not written yet. */
+    while (j--)
+    {
+        /* The 2 pixel bits are at bits 7-6, 5-4, 3-2 or 1-0 of the input byte */
+        in = input[j >> 2] >> (6 - ((j & 3) << 1));
 
-            /* Place the bit as a 4-bit value (0x0 or 0x1) into the correct nibble */
-            if (x % 2 == 0) {
-                /* If even index, put the 4-bit value in the high nibble */
-                output[out_index] = bit << 4;  /* 0 or 1 shifted to the high nibble */
-            } else {
-                /* If odd index, put the 4-bit value in the low nibble */
-                output[out_index] |= bit;  /* Place bit in the low nibble */
-                out_index++;  /* Move to the next byte in the output array after filling both nibbles */
-            }
+        /* High pixel to bit 4, low pixel to bit 0 */
+        input[j] = ((in & 0x02) << 3) | (in & 0x01);
+    }
 
-            /* Move to the next byte in the input after processing 8 pixels (1 byte) */
-            if ((x % 8) == 7) {
-                in_index++;
-            }
-        }
-
-        /* Copy the padded 4-bit values back to the input buffer */
-        memcpy(input, output, rowBytes);
-
-        /* Free the allocated memory */
-        MemFree(outputHan);
+    /* For an odd width the low nibble of the last byte is no pixel: clear it */
+    if (width & 1)
+    {
+        input[width >> 1] &= 0xF0;
     }
 }
 
 /* function to convert 2-bit packed values to 4-bit padded values */
 void _pascal _export pngPad2BitTo4Bit(unsigned char *input, unsigned int width, unsigned char colorType, unsigned char bitDepth)
 {
-    unsigned int in_index = 0;   /* Index for the input array */
-    unsigned int out_index = 0;  /* Index for the output array */
-    unsigned int pixel;
-    unsigned int x = 0;
-    MemHandle outputHan = NullHandle;
-    unsigned char* output = 0;
+    /* Output bytes: 2 pixels per byte. This form does not overflow for width 0xFFFF. */
+    word j = (width >> 1) + (width & 1);
+    unsigned char in;
 
-    /* Calculate the number of output bytes needed (4 bits per pixel, so 2 pixels per byte) */
-    unsigned int rowBytes = (width + 1) / 2;  /* Each byte holds 2 pixels in 4-bit format */
+    EC_ERROR_IF(input == NULL, -1);
 
     /* Apply only to paletted or grayscale colorTypes and only if bitDepth is 2 */
-    if (
-         ((colorType == PNG_COLOR_TYPE_PALETTE) && (bitDepth == 2)) ||
-         ((colorType == PNG_COLOR_TYPE_GREY) && (bitDepth == 2))
-       )
+    if (((colorType != PNG_COLOR_TYPE_PALETTE) && (colorType != PNG_COLOR_TYPE_GREY)) || (bitDepth != 2))
     {
-        /* Allocate memory for the output row */
-        outputHan = MemAlloc(rowBytes, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT); /* Allocate memory with zero-initialization */
-        output = (unsigned char*) MemLock(outputHan);  /* Lock the memory to access the output array */
+        return;
+    }
 
-        /* Process each 2-bit pixel in the input array */
-        for (x = 0; x < width; x++)
+    /* Expand in place from the end. Output byte j holds pixels 2j and 2j+1. */
+    /* They are one nibble of input byte j/2 (high nibble for even j), which */
+    /* is at or before byte j, and input bytes before j are not written yet. */
+    while (j--)
+    {
+        in = input[j >> 1];
+        if ((j & 1) == 0)
         {
-            /* Get the current 2-bit pixel (extract from the input byte) */
-            pixel = (input[in_index] >> (6 - (x % 4) * 2)) & 0x03;
-
-            /* Place the 2-bit value as a 4-bit value (0x0 to 0x3) into the correct nibble */
-            if (x % 2 == 0)
-            {
-                /* If even index, put the 4-bit value in the high nibble */
-                output[out_index] = pixel << 4;  /* Shift 2-bit value to the high nibble */
-            }
-            else
-            {
-                /* If odd index, put the 4-bit value in the low nibble */
-                output[out_index] |= pixel;  /* Place the 2-bit value in the low nibble */
-                out_index++;  /* Move to the next byte in the output array after filling both nibbles */
-            }
-
-            /* Move to the next byte in the input after processing 4 pixels (1 byte) */
-            if ((x % 4) == 3)
-            {
-                in_index++;
-            }
+            in >>= 4;
         }
 
-        /* Copy the padded 4-bit values back to the input buffer */
-        memcpy(input, output, rowBytes);
+        /* Pixel in bits 3-2 to bits 5-4, pixel in bits 1-0 stays */
+        input[j] = ((in & 0x0C) << 2) | (in & 0x03);
+    }
 
-        /* Free the allocated memory */
-        MemFree(outputHan);
+    /* For an odd width the low nibble of the last byte is no pixel: clear it */
+    if (width & 1)
+    {
+        input[width >> 1] &= 0xF0;
     }
 }
 
