@@ -31,7 +31,7 @@ dword _pascal calculateScanlineBufferSize(dword width, BMFormat bitform);
 word _pascal calcBytesPerPixel(pngIHDRData* ihdrData);
 static dword _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, word scanlineSize, word pixelWidth);
 void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *prevScanlinePtr, word scanlineSize, word bytesPerPixel, word bitDepth);
-Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush);
+Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush, byte *outBuffer);
 
 /* Utility Functions */
 word _pascal mapGEOSToPNGColorType(BMType bmptype);
@@ -180,13 +180,11 @@ PngError _pascal writePLTEChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
 {
     pngChunkHeader header = {0};
     dword crc = 0;
-    word i = 0;
     word numEntries = 0;
     RGBValue *palPtr = NULL;
     MemHandle palMem = NullHandle;
     EGError bmpErr = EGE_NO_ERROR;
-    byte rgb[3] = {0};
-    Boolean stat = PE_NO_ERROR;
+    PngError stat = PE_NO_ERROR;
 
     if ((bmptype & BMT_PALETTE) && ihdrData && (ihdrData->colorType == PNG_COLOR_TYPE_PALETTE))
     {
@@ -223,20 +221,14 @@ PngError _pascal writePLTEChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
         /* Initialize CRC calculation */
         crc = crc32(0, (byte *)&header.type, sizeof(header.type));
 
-        /* Write palette data and update CRC per byte */
-        for (i = 0; i < numEntries; i++)
-        {
-            rgb[0] = palPtr[i].RGB_red;
-            rgb[1] = palPtr[i].RGB_green;
-            rgb[2] = palPtr[i].RGB_blue;
-
-            if (!FILE_WRITE_CHECKED(file, rgb, 3)) {
-                stat = PE_WRITE_PROBLEM;
-                goto exit;
-            }
-
-            crc = crc32(crc, rgb, 3); /* Update CRC correctly for each RGB triplet */
+        /* Write the palette data in one call. RGBValue is red, green, blue */
+        /* (3 bytes, no padding), which is the PLTE entry format. */
+        if (!FILE_WRITE_CHECKED(file, palPtr, numEntries * 3)) {
+            stat = PE_WRITE_PROBLEM;
+            goto exit;
         }
+
+        crc = crc32(crc, (byte *)palPtr, numEntries * 3);
 
         /* Finalize CRC */
         crc = swapEndian(crc);
@@ -273,6 +265,8 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
     MemHandle prevScanlineHan = NullHandle;
     MemHandle pngScanlineHan = NullHandle;
     MemHandle unpackedScanlineHan = NullHandle;
+    MemHandle outBufferHan = NullHandle;
+    byte *outBuffer = NULL;
     byte *filteredScanlinePtr = NULL;
     byte *prevScanlinePtr = NULL;
     byte *pngScanlinePtr = NULL;
@@ -430,6 +424,13 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
         goto exit;
     }
 
+    /* Output buffer of deflate: one for the whole image, not one per row */
+    outBufferHan = MemAlloc(PNG_CHUNK_SIZE_OUT, HF_SWAPABLE, HAF_ZERO_INIT);
+    if (!outBufferHan) {
+        stat = PE_OUT_OF_MEMORY;
+        goto exit;
+    }
+
     /* Lock the memory */
     filteredScanlinePtr = MemLock(filteredScanlineHan);
     if (!filteredScanlinePtr) {
@@ -445,6 +446,12 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
 
     pngScanlinePtr = MemLock(pngScanlineHan);
     if (!pngScanlinePtr) {
+        stat = PE_BLOCK_LOCK_FAILURE;
+        goto exit;
+    }
+
+    outBuffer = MemLock(outBufferHan);
+    if (!outBuffer) {
         stat = PE_BLOCK_LOCK_FAILURE;
         goto exit;
     }
@@ -507,14 +514,9 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
             {
                 case PNG_COLOR_TYPE_GREY:
                 case PNG_COLOR_TYPE_PALETTE:
-                {
-                    /* Copy pixel data directly, ignoring mask (there is none) */
-                    memcpy(dst, pixelPtr, (word)pngRowBytes);
-                    break;
-                }
-
                 case PNG_COLOR_TYPE_RGB:
                 {
+                    /* Copy pixel data directly, ignoring mask (there is none) */
                     memcpy(dst, pixelPtr, (word)pngRowBytes);
                     break;
                 }
@@ -616,7 +618,7 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
             }
 
             /* Deflate and append to IDAT chunk */
-            if (!deflateScanline(filteredScanlinePtr, (word)scanlineSizeWithFilterByte, &zstrm, file, &idatChunkSize, &crc, Z_NO_FLUSH))
+            if (!deflateScanline(filteredScanlinePtr, (word)scanlineSizeWithFilterByte, &zstrm, file, &idatChunkSize, &crc, Z_NO_FLUSH, outBuffer))
             {
                 HugeArrayUnlock(scanlinePtr);
                 stat = PE_OTHER_ERROR; /* Compression failed */
@@ -635,7 +637,7 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
     /* Finish the zlib stream: write the last block and the Adler-32 checksum */
     if (stat == PE_NO_ERROR)
     {
-        if (!deflateScanline((void *)0, 0, &zstrm, file, &idatChunkSize, &crc, Z_FINISH))
+        if (!deflateScanline((void *)0, 0, &zstrm, file, &idatChunkSize, &crc, Z_FINISH, outBuffer))
         {
             stat = PE_OTHER_ERROR; /* Compression failed */
         }
@@ -664,6 +666,7 @@ exit:
     if (prevScanlineHan) MemFree(prevScanlineHan);
     if (pngScanlineHan) MemFree(pngScanlineHan);
     if (unpackedScanlineHan) MemFree(unpackedScanlineHan);
+    if (outBufferHan) MemFree(outBufferHan);
     if (palettePtr) MemUnlock(paletteHan);
     if (paletteHan) MemFree(paletteHan);
 
@@ -675,25 +678,20 @@ exit:
 *********************************************************************/
 PngError _pascal writeIENDChunk(FileHandle file)
 {
-    pngChunkHeader iendHeader = {0};
-    dword crc = {0};
+    /* The IEND chunk is constant: length 0, type, CRC of "IEND". The fields */
+    /* get constant values here: no data in dgroup and no CRC calculation. */
+    struct {
+        pngChunkHeader header;
+        dword crc;
+    } iend;
 
-    /* Prepare IEND chunk header */
-    iendHeader.length = 0; /* IEND has no data */
-    iendHeader.type = SWAP_ENDIAN_CONST(PNG_CHUNK_IEND);
+    iend.header.length = 0; /* IEND has no data */
+    iend.header.type = SWAP_ENDIAN_CONST(PNG_CHUNK_IEND);
+    iend.crc = SWAP_ENDIAN_CONST(0xAE426082UL); /* crc32("IEND") */
 
-    /* Write IEND chunk header */
-    if (!FILE_WRITE_CHECKED(file, &iendHeader, sizeof(iendHeader))) {
-        return PE_WRITE_PROBLEM; /* Failed to write IEND header */
-    }
-
-    /* Calculate CRC for IEND chunk */
-    crc = crc32(0, (byte *)&iendHeader.type, sizeof(iendHeader.type));
-    crc = swapEndian(crc);
-
-    /* Write CRC at the end of the IEND chunk */
-    if (!FILE_WRITE_CHECKED(file, &crc, sizeof(crc))) {
-        return PE_WRITE_PROBLEM; /* Failed to write IEND CRC */
+    /* Write the whole IEND chunk */
+    if (!FILE_WRITE_CHECKED(file, &iend, sizeof(iend))) {
+        return PE_WRITE_PROBLEM; /* Failed to write IEND chunk */
     }
 
     return PE_NO_ERROR;
@@ -833,26 +831,12 @@ void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *
 /*********************************************************************
 * Map GEOS bitmap format flags to the corresponding PNG color type.
 *********************************************************************/
-Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush)
+Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush, byte *outBuffer)
 {
     int ret = 0;
-    dword compressedSize = 0;
-    MemHandle outBufferMem = NullHandle;
-    byte *outBuffer = NULL;
-    Boolean stat = TRUE;
+    word compressedSize = 0;
 
-    /* Allocate memory for the output buffer */
-    outBufferMem = MemAlloc(PNG_CHUNK_SIZE_OUT, HF_SWAPABLE, HAF_ZERO_INIT);
-    if (!outBufferMem) {
-        stat = FALSE; /* Memory allocation failed */
-        goto exit;
-    }
-
-    outBuffer = (byte *)MemLock(outBufferMem);
-    if (!outBuffer) {
-        stat = FALSE; /* Memory lock failed */
-        goto exit;
-    }
+    EC_ERROR_IF((zstrm == NULL) || (outBuffer == NULL), -1);
 
     /* Set input for deflation */
     zstrm->next_in = (byte *)filteredScanlinePtr;
@@ -868,8 +852,7 @@ Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_
         ret = deflate(zstrm, flush);
         if (ret != Z_OK && ret != Z_STREAM_END && ret != Z_BUF_ERROR)
         {
-            stat = FALSE; /* Compression failed */
-            goto exit;
+            return FALSE; /* Compression failed */
         }
 
         /* Calculate the number of compressed bytes */
@@ -878,8 +861,7 @@ Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_
         /* Write compressed data to the file */
         if (!FILE_WRITE_CHECKED(file, outBuffer, compressedSize))
         {
-            stat = FALSE; /* Writing failed */
-            goto exit;
+            return FALSE; /* Writing failed */
         }
 
         /* Update CRC and chunk size */
@@ -890,10 +872,7 @@ Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_
         /* when all input is used. Repeat until deflate leaves space free. */
     } while (zstrm->avail_out == 0);
 
-exit:
-    /* Free memory */
-    if (outBufferMem) MemFree(outBufferMem);
-    return stat;
+    return TRUE;
 }
 
 /*********************************************************************
