@@ -34,7 +34,8 @@ static PngError _pascal writeIENDChunk(FileHandle file);
 
 /* Processing Functions */
 static Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word destSize);
-static dword _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, word scanlineSize, word pixelWidth);
+static void _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, word scanlineSize, word pixelWidth);
+static dword _pascal filterCost(byte *data, word size);
 static void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *prevScanlinePtr, word scanlineSize, word pixelWidth);
 static Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush, byte *outBuffer);
 
@@ -707,15 +708,13 @@ static PngError _pascal writeIENDChunk(FileHandle file)
 
 /*********************************************************************
 * Apply one PNG filter to a scanline. out[0] gets the filter type,
-* out[1..scanlineSize] the filtered bytes. Returns the sum of the
-* filtered bytes (unsigned), which rates the filter: lower is better.
+* out[1..scanlineSize] the filtered bytes.
 * The first pixelWidth bytes have no left neighbor (left = 0).
 *********************************************************************/
-static dword _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, word scanlineSize, word pixelWidth)
+static void _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, word scanlineSize, word pixelWidth)
 {
     byte *left = in;        /* byte one pixel to the left of in */
     byte *upLeft = prev;    /* byte above left */
-    dword sum = 0;
     word n;
     byte v;
 
@@ -738,7 +737,6 @@ static dword _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, w
                 break;
         }
         *out++ = v;
-        sum += v;
         in++;
         prev++;
     }
@@ -752,7 +750,6 @@ static dword _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, w
             {
                 v = *in++;
                 *out++ = v;
-                sum += v;
             }
             break;
 
@@ -761,7 +758,6 @@ static dword _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, w
             {
                 v = *in++ - *left++;
                 *out++ = v;
-                sum += v;
             }
             break;
 
@@ -770,7 +766,6 @@ static dword _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, w
             {
                 v = *in++ - *prev++;
                 *out++ = v;
-                sum += v;
             }
             break;
 
@@ -780,7 +775,6 @@ static dword _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, w
             {
                 v = *in++ - (byte)(((word)*left++ + *prev++) >> 1);
                 *out++ = v;
-                sum += v;
             }
             break;
 
@@ -789,9 +783,31 @@ static dword _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, w
             {
                 v = *in++ - paethPredictor(*left++, *prev++, *upLeft++);
                 *out++ = v;
-                sum += v;
             }
             break;
+    }
+}
+
+/*********************************************************************
+* Rate a filtered scanline: lower is better. Each byte costs its
+* absolute value as a signed byte (0..128), the "minimum sum of
+* absolute differences" of the PNG specification. Thus small
+* differences of both signs (1 and 255 = -1) cost little, and deflate
+* gets more equal bytes.
+*********************************************************************/
+static dword _pascal filterCost(byte *data, word size)
+{
+    dword sum = 0;
+    byte v;
+
+    while (size--)
+    {
+        v = *data++;
+        if (v & 0x80)
+        {
+            v = 0 - v;          /* 0x80 (-128) stays 0x80 (128) */
+        }
+        sum += v;
     }
 
     return sum;
@@ -816,7 +832,8 @@ static void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr,
     /* The first filter with the lowest sum wins */
     for (filter = PNG_FILTER_NONE; filter <= PNG_FILTER_PAETH; filter++)
     {
-        sum = applyFilter(filter, scanlinePtr, prevScanlinePtr, filteredScanlinePtr, scanlineSize, pixelWidth);
+        applyFilter(filter, scanlinePtr, prevScanlinePtr, filteredScanlinePtr, scanlineSize, pixelWidth);
+        sum = filterCost(filteredScanlinePtr + 1, scanlineSize);
         if (sum < bestSum)
         {
             bestSum = sum;
