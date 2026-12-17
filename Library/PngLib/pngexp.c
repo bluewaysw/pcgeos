@@ -489,7 +489,7 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
     }
 
     /* Loop through all scanlines */
-    for (y = 0; y < height; y++)
+    for (y = 0; y < height; ++y)
     {
         if (HAL_COUNT(HugeArrayLock(srcfile, bmpblock, y, &scanlinePtr, &scanlineSize)))
         {
@@ -536,8 +536,8 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
                     if (bit == 0)
                     {
                         bit = 0x80;
-                        src++;
-                        maskPtr++;
+                        ++src;
+                        ++maskPtr;
                     }
                 }
             }
@@ -555,7 +555,7 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
                     if (bit == 0)
                     {
                         bit = 0x80;
-                        maskPtr++;
+                        ++maskPtr;
                     }
                 }
             }
@@ -586,7 +586,7 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
                     if (bit == 0)
                     {
                         bit = 0x80;
-                        maskPtr++;
+                        ++maskPtr;
                     }
                 }
             }
@@ -702,7 +702,7 @@ static void _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, wo
     *out++ = filter;
 
     /* First pixel: left and upLeft are 0 */
-    for (n = pixelWidth; n != 0; n--)
+    for (n = pixelWidth; n != 0; --n)
     {
         switch (filter)
         {
@@ -718,8 +718,8 @@ static void _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, wo
                 break;
         }
         *out++ = v;
-        in++;
-        prev++;
+        ++in;
+        ++prev;
     }
 
     /* Remaining bytes have a left neighbor */
@@ -829,7 +829,7 @@ static void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr,
     EC_ERROR_IF((pixelWidth == 0) || (pixelWidth > scanlineSize), -1);
 
     /* The first filter with the lowest sum wins */
-    for (filter = PNG_FILTER_NONE; filter <= PNG_FILTER_PAETH; filter++)
+    for (filter = PNG_FILTER_NONE; filter <= PNG_FILTER_PAETH; ++filter)
     {
         applyFilter(filter, scanlinePtr, prevScanlinePtr, filteredScanlinePtr, scanlineSize, pixelWidth);
         sum = filterCost(filteredScanlinePtr + 1, scanlineSize, bestSum);
@@ -911,7 +911,7 @@ static Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word 
     while ((srcSize != 0) && (destSize != 0))
     {
         control = (signed char)*src++;
-        srcSize--;
+        --srcSize;
 
         if (control >= 0)
         {
@@ -936,7 +936,7 @@ static Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word 
             }
 
             memset(dest, *src++, count);
-            srcSize--;
+            --srcSize;
         }
         else
         {

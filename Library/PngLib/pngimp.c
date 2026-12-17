@@ -209,7 +209,7 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
                     MemUnlock(tableH);
                 }
 
-                idatChunkIdx++;
+                ++idatChunkIdx;
                 *idatNumChunks = idatChunkIdx;
                 break;
             }
@@ -432,7 +432,7 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
             state->rowBufferOffset = 0;
             unfilterRow((byte)state->bytesToRead, state->currentRow, state->previousRow, (word)state->bytesPerPixel, rowSize - 1);
             memcpy(state->previousRow, state->currentRow, rowSize - 1);
-            state->lineNo++;  /* NOT zero-based */
+            ++state->lineNo;  /* NOT zero-based */
             return 1;
         }
 
@@ -470,7 +470,7 @@ static int _pascal nextIDATChunk(pngIDATState* state)
         FilePos(state->file, chdr.length + 4, FILE_POS_RELATIVE);
     }
 
-    state->idatChunkIdx++;
+    ++state->idatChunkIdx;
     state->length = chdr.length;
     return 1;
 }
@@ -534,7 +534,7 @@ void _pascal _export pngImportHandlePalette(FileHandle file, pngPLTEChunkEntry p
         palette = (RGBValue*) MemLock(paletteHan);
 
         /* Create the grayscale palette: entry i gets i * 255 / (numColors - 1) */
-        for (i = 0; i < numColors; i++)
+        for (i = 0; i < numColors; ++i)
         {
             palette[i].RGB_red = gray;
             palette[i].RGB_green = gray;
@@ -1055,7 +1055,7 @@ static void _pascal alphaToMask(unsigned char *data, unsigned char *mask, word n
 
     /* 1. Mask bits (opaque = 1, MSB first) to the mask buffer. The unused */
     /* bits of the last mask byte stay 0. */
-    for (i = n; i != 0; i--)
+    for (i = n; i != 0; --i)
     {
         if (*src >= alphaThreshold) { bits |= bit; }
         src += channels;
@@ -1068,22 +1068,22 @@ static void _pascal alphaToMask(unsigned char *data, unsigned char *mask, word n
     /* 2. Pixels maskBytes..n-1, forward (maskBytes <= n for n >= 1) */
     src = data + maskBytes * channels;
     dst = src;                          /* maskBytes + p * maskBytes */
-    for (i = n - maskBytes; i != 0; i--)
+    for (i = n - maskBytes; i != 0; --i)
     {
-        for (j = p; j != 0; j--)
+        for (j = p; j != 0; --j)
         {
             *dst++ = *src++;
         }
-        src++;                          /* skip alpha */
+        ++src;                          /* skip alpha */
     }
 
     /* 3. Pixels maskBytes-1..0, backward, last byte of each pixel first */
     src = data + maskBytes * channels - 1;  /* alpha of pixel maskBytes-1 */
     dst = data + maskBytes + maskBytes * p; /* after pixel maskBytes-1 */
-    for (i = maskBytes; i != 0; i--)
+    for (i = maskBytes; i != 0; --i)
     {
-        src--;                          /* skip alpha */
-        for (j = p; j != 0; j--)
+        --src;                          /* skip alpha */
+        for (j = p; j != 0; --j)
         {
             *--dst = *src--;
         }
@@ -1200,7 +1200,7 @@ static void _pascal unfilterRow(byte filter, unsigned char *data, unsigned char 
 
         case PNG_FILTER_AVERAGE:
             /* First pixel: left is 0, thus the average is up / 2 */
-            for (n = bytesPerPixel; n != 0; n--)
+            for (n = bytesPerPixel; n != 0; --n)
             {
                 *cur++ += *up++ >> 1;
             }
@@ -1215,7 +1215,7 @@ static void _pascal unfilterRow(byte filter, unsigned char *data, unsigned char 
 
         case PNG_FILTER_PAETH:
             /* First pixel: left and upLeft are 0, thus Paeth gives up */
-            for (n = bytesPerPixel; n != 0; n--)
+            for (n = bytesPerPixel; n != 0; --n)
             {
                 *cur++ += *up++;
             }
