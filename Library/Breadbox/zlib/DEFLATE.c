@@ -57,8 +57,11 @@
 #endif
 
 
+/* Not in GEOS: the string used fixed memory in dgroup; the copyright notice is in the file header (usernotes in zlib.gp). */
+#ifndef __GEOS__
 const char deflate_copyright[] =
    " deflate 1.1.3 Copyright 1995-1998 Jean-loup Gailly ";
+#endif
 /*
   If you use the zlib library in a product, an acknowledgment is welcome
   in the documentation of your product. If for some reason you cannot

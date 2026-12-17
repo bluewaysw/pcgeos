@@ -22,8 +22,11 @@
 
 #define MAXBITS 15
 
+/* Not in GEOS: the string used fixed memory in dgroup; the copyright notice is in the file header (usernotes in zlib.gp). */
+#ifndef __GEOS__
 const char inflate_copyright[] =
    " inflate 1.3.2 Copyright 1995-2026 Mark Adler ";
+#endif
 /*
   If you use the zlib library in a product, an acknowledgment is welcome
   in the documentation of your product. If for some reason you cannot
