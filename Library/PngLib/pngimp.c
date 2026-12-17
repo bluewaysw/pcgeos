@@ -24,6 +24,7 @@ VMBlockHandle _pascal _export pngImportConvertFile(FileHandle fileHan, VMFileHan
     pngPLTEChunkEntry plteChunk = {0};
     pngIDATState state = {0};
     BMFormat fmt = 0;
+    int ret;
 
     if (pngImportCheckHeader(fileHan))
     {
@@ -35,31 +36,45 @@ VMBlockHandle _pascal _export pngImportConvertFile(FileHandle fileHan, VMFileHan
             {
                 /* Initialize output bitmap */
                 vmBlock = pngImportInitiateOutputBitmap(vmFile, ihdrData, fmt);
-
-                /* transfers only if a palette exists, also creates palettes for grayscale images */
-                pngImportHandlePalette(fileHan, plteChunk, vmFile, vmBlock, ihdrData.colorType, ihdrData.bitDepth);
-
-                /* Initialize the IDAT state */
-                pngImportInitIDATProcessingState(&state, fileHan, idatChunksHan, idatNumChunks, ihdrData);
-
-                /* Process each scanline */
-                while (pngImportGetNextIDATScanline(&state) == 1)
-                {
-                    pngImportIDATProcessingUnlockHandles(&state);
-
-                    pngImportApplyGEOSFormatTransformations(&state, pngAlphaTransform);
-
-                    /* Write the processed scanline (without the filter byte) to the VMFile */
-                    pngImportWriteScanlineToBitmap(vmFile, vmBlock, state.lineNo - 1, state.currentRow);
-
-                    pngImportIDATProcessingLockHandles(&state);
-                }
-
-                /* Clean up resources */
-                pngImportCleanupIDATProcessingState(&state);
-
-                return vmBlock;
             }
+
+            if (vmBlock == NullHandle)
+            {
+                /* No IDAT state owns the chunk table yet, thus free it here */
+                MemFree(idatChunksHan);
+                return NullHandle;
+            }
+
+            /* transfers only if a palette exists, also creates palettes for grayscale images */
+            pngImportHandlePalette(fileHan, plteChunk, vmFile, vmBlock, ihdrData.colorType, ihdrData.bitDepth);
+
+            /* Initialize the IDAT state */
+            pngImportInitIDATProcessingState(&state, fileHan, idatChunksHan, idatNumChunks, ihdrData);
+
+            /* Process each scanline */
+            while ((ret = pngImportGetNextIDATScanline(&state)) == 1)
+            {
+                pngImportIDATProcessingUnlockHandles(&state);
+
+                pngImportApplyGEOSFormatTransformations(&state, pngAlphaTransform);
+
+                /* Write the processed scanline (without the filter byte) to the VMFile */
+                pngImportWriteScanlineToBitmap(vmFile, vmBlock, state.lineNo - 1, state.currentRow);
+
+                pngImportIDATProcessingLockHandles(&state);
+            }
+
+            /* Clean up resources */
+            pngImportCleanupIDATProcessingState(&state);
+
+            /* A decode error gives no bitmap, not a partial one */
+            if (ret < 0)
+            {
+                HugeArrayDestroy(vmFile, vmBlock);
+                vmBlock = NullHandle;
+            }
+
+            return vmBlock;
         }
     }
 
@@ -95,7 +110,13 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
     pngIDATChunkEntry* idatChunks;
     unsigned int bytesRead = 0;
     unsigned int headerSize = sizeof(pngIHDRData);
-    unsigned int lineSize = 0;
+    unsigned long lineSize = 0;
+    MemHandle tableH = NullHandle;  /* IDAT chunk table, given to the caller at IEND */
+
+    EC_ERROR_IF((ihdrData == NULL) || (idatChunksHan == NULL) || (idatNumChunks == NULL) || (plteChunk == NULL), -1);
+
+    /* The caller gets a table only on success. tableH == NullHandle means "no IHDR seen yet". */
+    *idatChunksHan = NullHandle;
 
 	 /* make sure we start at the beginning, but after the PNG header */
 	FilePos(file, sizeof(PNG_SIGNATURE), FILE_POS_START);
@@ -106,33 +127,47 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
         chdr.length = swapEndian(chdr.length);
         chdr.type = swapEndian(chdr.type);
 
+        /* PNG limits the chunk length to 2^31-1. A larger value is a negative */
+        /* offset for FilePos and can move back to the same chunk (endless loop). */
+        if (chdr.length > 0x7FFFFFFFUL)
+            goto fail;
+
         switch (chdr.type)
         {
             case PNG_CHUNK_IHDR:
             {
+                /* Only one IHDR is permitted, and its data has a fixed size */
+                if ((tableH != NullHandle) || (chdr.length != headerSize))
+                    goto fail;
+
                 /* read file */
                 bytesRead = FileRead(file, ihdrData, headerSize, FALSE);
                 if (bytesRead != headerSize)
-                    return 0;
+                    goto fail;
 
-                /* we don't support interlacing (yet?) */
-                if (ihdrData->interlaceMethod != 0)
-                    return 0;
+                /* Compression and filter method 0 are the only ones that PNG defines. */
+                /* We don't support interlacing (yet?). */
+                if ((ihdrData->compressionMethod | ihdrData->filterMethod | ihdrData->interlaceMethod) != 0)
+                    goto fail;
 
                 ihdrData->width = swapEndian(ihdrData->width);
                 ihdrData->height = swapEndian(ihdrData->height);
 
+                /* A GEOS bitmap has 16-bit dimensions (1..0xFFFF). The unsigned "- 1" */
+                /* also rejects 0. This limit prevents a 32-bit overflow of */
+                /* width * bitsPerPixel in pngCalcBytesPerRow. */
+                if (((ihdrData->width - 1) >= 0xFFFFUL) || ((ihdrData->height - 1) >= 0xFFFFUL))
+                    goto fail;
+
+                /* Compare the full 32-bit value, not a 16-bit truncation of it */
                 lineSize = pngCalcBytesPerRow(ihdrData->width, ihdrData->colorType, ihdrData->bitDepth);
                 if (lineSize > PNG_MAX_SCANLINE_SIZE)
-                    return 0;
+                    goto fail;
 
                 /* now that we seem to have a valid IHDR, create the memory for an array of IDATChunks */
-                *idatChunksHan = MemAlloc(PNG_MAX_IDAT_CHUNKS * sizeof(pngIDATChunkEntry), HF_SWAPABLE | HF_SHARABLE, HAF_ZERO_INIT);
-                if (*idatChunksHan == NullHandle)
+                tableH = MemAlloc(PNG_MAX_IDAT_CHUNKS * sizeof(pngIDATChunkEntry), HF_SWAPABLE | HF_SHARABLE, HAF_ZERO_INIT);
+                if (tableH == NullHandle)
                     return 0;
-
-                /* Move file pointer forward by the remaining part of the IHDR chunk */
-                FilePos(file, chdr.length - sizeof(pngIHDRData), FILE_POS_RELATIVE);
 
                 break;
             }
@@ -151,12 +186,16 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
 
             case PNG_CHUNK_IDAT:
             {
+                /* IDAT before IHDR: there is no chunk table yet */
+                if (tableH == NullHandle)
+                    goto fail;
+
                 if (idatChunkIdx < PNG_MAX_IDAT_CHUNKS) /* Prevent buffer overflow */
                 {
-                    idatChunks = MemLock(*idatChunksHan);
+                    idatChunks = MemLock(tableH);
                     idatChunks[idatChunkIdx].length = chdr.length;
                     idatChunks[idatChunkIdx].chunkPos = FilePos(file, 0, FILE_POS_RELATIVE); /* Store current position */
-                    MemUnlock(*idatChunksHan);
+                    MemUnlock(tableH);
 
                     idatChunkIdx++;
                     *idatNumChunks = idatChunkIdx;
@@ -164,8 +203,7 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
                 else
                 {
                     /* Handle error: too many IDAT chunks */
-                    if (*idatChunksHan != NullHandle) MemFree(*idatChunksHan);
-                    return 0;
+                    goto fail;
                 }
 
                 /* Skip the IDAT chunk's data only, but not the CRC (CRC will be skipped outside the switch) */
@@ -175,8 +213,9 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
 
             case PNG_CHUNK_IEND:
             {
-                /* Stop processing at IEND */
-                return 1;
+                /* Stop processing at IEND. Without IHDR there is nothing to decode. */
+                *idatChunksHan = tableH;
+                return (tableH != NullHandle);
             }
 
             default:
@@ -191,7 +230,9 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
         FilePos(file, 4, FILE_POS_RELATIVE);
     }
 
-    if (*idatChunksHan != NullHandle) MemFree(*idatChunksHan);
+fail:
+    if (tableH != NullHandle)
+        MemFree(tableH);
     return 0;
 }
 
@@ -199,32 +240,41 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
 void _pascal _export pngImportInitIDATProcessingState(pngIDATState* state, FileHandle file, MemHandle idatChunksHan, int idatNumChunks, pngIHDRData ihdr)
 {
     /* how many bytes to allocate for a scanline */
-    unsigned long allocSize = NULL;
+    unsigned long allocSize = 0;
     pngIDATChunkEntry* idatChunks;
 
-    /* Initialize the zlib stream */
-    state->strm.zalloc = Z_NULL;
-    state->strm.zfree = Z_NULL;
-    state->strm.opaque = Z_NULL;
-    state->strm.avail_in = 0;
-    state->strm.next_in = Z_NULL;
+    EC_ERROR_IF(state == NULL, -1);
 
-    inflateInit2(&state->strm, 15);
-    /* inflateInit2(&state.strm, 15 + 32); */
+    /* Clear the whole state: the zlib stream gets Z_NULL for zalloc, zfree and */
+    /* next_in, and all handles start empty. Thus the cleanup can free a partial */
+    /* state, and pngImportGetNextIDATScanline sees previousRow == NULL as "init failed". */
+    memset(state, 0, sizeof(pngIDATState));
 
-    /* memory for the input data from file to zlib */
-    state->inHan = MemAlloc(PNG_CHUNK_SIZE_IN, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
-    state->in = MemLock(state->inHan);
-    state->inOff = 0;
+    /* avail_out != 0 means: the output buffer is not full, thus zlib has no pending output */
+    state->strm.avail_out = PNG_CHUNK_SIZE_OUT;
 
-    /* memory for what zlib decodes */
-    state->outHan = MemAlloc(PNG_CHUNK_SIZE_OUT, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
-    state->out = MemLock(state->outHan);
-    state->outOff = 0;
+    state->file = file;
+    state->ihdr = ihdr;
+    state->idatNumChunks = idatNumChunks;
+    state->idatChunksHan = idatChunksHan;
 
     /* how many bytes in a pixel, how many bytes in a row? */
     state->bytesPerPixel = pngCalcBytesPerPixel(ihdr.colorType, ihdr.bitDepth);
     state->rowBytes = pngCalcBytesPerRow(ihdr.width, ihdr.colorType, ihdr.bitDepth);
+
+    if ((idatChunksHan == NullHandle) || (inflateInit2(&state->strm, 15) != Z_OK))
+        return;
+    /* inflateInit2(&state.strm, 15 + 32); */
+
+    /* memory for the input data from file to zlib */
+    state->inHan = MemAlloc(PNG_CHUNK_SIZE_IN, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
+    if (state->inHan == NullHandle)
+        return;
+
+    /* memory for what zlib decodes */
+    state->outHan = MemAlloc(PNG_CHUNK_SIZE_OUT, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
+    if (state->outHan == NullHandle)
+        return;
 
     /* determine how much memory to allocate per line, this is NOT always the same */
     /* as "rowBytes" */
@@ -232,22 +282,19 @@ void _pascal _export pngImportInitIDATProcessingState(pngIDATState* state, FileH
 
     /* Allocate memory for the zlib-decoded and unfiltered current row, raw pixel data */
     state->currentRowHan = MemAlloc(allocSize, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT); /* +1 for filter byte */
-    state->currentRow = MemLock(state->currentRowHan);
+    if (state->currentRowHan == NullHandle)
+        return;
 
     /* Allocate memory for the previous row - needed for the PNG unfilter mechanism */
     state->previousRowHandle = MemAlloc(allocSize, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT); /* +1 for filter byte */
+    if (state->previousRowHandle == NullHandle)
+        return;
+
+    /* All allocations are done: lock the buffers. previousRow is set last. */
+    state->in = MemLock(state->inHan);
+    state->out = MemLock(state->outHan);
+    state->currentRow = MemLock(state->currentRowHan);
     state->previousRow = MemLock(state->previousRowHandle);
-
-    state->rowBufferOffset = 0;
-    state->lineNo = 0;
-    state->file = file;
-    state->ihdr = ihdr;
-    state->have = 0;
-    state->outBufferPos = 0;
-
-    state->idatNumChunks = idatNumChunks;
-    state->idatChunkIdx = 0;
-    state->idatChunksHan = idatChunksHan;
 
     idatChunks = MemLock(state->idatChunksHan);
     state->length = idatChunks[state->idatChunkIdx].length;
@@ -288,6 +335,17 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
     int ret;  /* Return value of the zlib inflate function */
 
     unsigned long rowBytes = state->rowBytes;  /* Total number of bytes per scanline (excluding the filter byte) */
+
+    EC_ERROR_IF(state == NULL, -1);
+
+    /* The init failed (no memory or no zlib stream) */
+    if (state->previousRow == NULL)
+        return -1;
+
+    /* All rows are done. Do not read data after the last row: it can be */
+    /* extra data, and the bitmap has no line for it. */
+    if (state->lineNo >= state->ihdr.height)
+        return 0;
 
     do
     {
@@ -337,18 +395,20 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
             state->outBufferPos = 0;
         }
 
-        /* If there is still data to read from the file or data left in the zlib stream, continue processing */
-        while (state->length > 0 || state->strm.avail_in > 0)
+        /* If there is still data to read from the file or data left in the zlib stream, continue processing. */
+        /* avail_out == 0: the last call filled the output buffer, thus zlib can have more output */
+        /* in its window, also when all input is used. */
+        while (state->length > 0 || state->strm.avail_in > 0 || state->strm.avail_out == 0)
         {
             /* If there is no more input data in the zlib stream, read more from the file */
             if (state->strm.avail_in == 0 && state->length > 0)
             {
                 unsigned long bytesToRead = (state->length < PNG_CHUNK_SIZE_IN) ? state->length : PNG_CHUNK_SIZE_IN;
 
-                /* Read the next chunk of compressed data from the file */
+                /* Read the next chunk of compressed data from the file. */
+                /* pngImportCleanupIDATProcessingState calls inflateEnd. */
                 if (FileRead(state->file, state->in, bytesToRead, FALSE) != bytesToRead)
                 {
-                    inflateEnd(&state->strm);  /* Clean up if there is an error */
                     return -1;  /* Return error code */
                 }
 
@@ -365,10 +425,20 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
             /* Decompress the data from the input buffer into the output buffer */
             ret = inflate(&state->strm, Z_NO_FLUSH);
 
-            if (ret != Z_OK && ret != Z_STREAM_END)
+            /* Z_BUF_ERROR is no error: zlib could not continue without more input. */
+            /* avail_out is not 0 then, thus the loop gets more input or stops. */
+            if (ret != Z_OK && ret != Z_STREAM_END && ret != Z_BUF_ERROR)
             {
-                inflateEnd(&state->strm);  /* Clean up if decompression error occurs */
                 return -1;  /* Return error code */
+            }
+
+            /* At the end of the zlib stream, ignore all remaining input. inflate */
+            /* does not use data after the end, thus without this the loop does not stop. */
+            if (ret == Z_STREAM_END)
+            {
+                state->length = 0;
+                state->strm.avail_in = 0;
+                state->idatChunkIdx = state->idatNumChunks;
             }
 
             /* Calculate how much data was decompressed */
@@ -413,8 +483,8 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
     }
     while(nextIDATChunk(state));
 
-    /* Return 0 when all scanlines are processed */
-    return 0;
+    /* Return 0 when all scanlines are processed, -1 if the data ended too early */
+    return (state->lineNo < state->ihdr.height) ? -1 : 0;
 }
 
 int nextIDATChunk(pngIDATState* state)
@@ -436,12 +506,16 @@ int nextIDATChunk(pngIDATState* state)
 
 void _pascal _export pngImportCleanupIDATProcessingState(pngIDATState* state)
 {
+    EC_ERROR_IF(state == NULL, -1);
+
+    /* After a failed init some handles are NullHandle. inflateEnd is safe */
+    /* also when inflateInit2 failed. */
     inflateEnd(&state->strm);
-    MemFree(state->inHan);
-    MemFree(state->outHan);
-    MemFree(state->currentRowHan);
-    MemFree(state->idatChunksHan);
-    MemFree(state->previousRowHandle);
+    if (state->inHan != NullHandle) MemFree(state->inHan);
+    if (state->outHan != NullHandle) MemFree(state->outHan);
+    if (state->currentRowHan != NullHandle) MemFree(state->currentRowHan);
+    if (state->idatChunksHan != NullHandle) MemFree(state->idatChunksHan);
+    if (state->previousRowHandle != NullHandle) MemFree(state->previousRowHandle);
 }
 
 void _pascal _export pngImportHandlePalette(FileHandle file, pngPLTEChunkEntry plteChunk, VMFileHandle vmFile, VMBlockHandle vmBlock, unsigned char colorType, unsigned char bitDepth)
@@ -940,10 +1014,12 @@ void _pascal _export pngAlphaChannelBlend(unsigned char *data, unsigned long wid
             unsigned char b = src[2];  /* Blue component */
             a = src[3];  /* Alpha component */
 
-            /* Blend RGB with the provided background color using alpha blending */
-            dst[0] = (r * a + blendColor.RGB_red * (255 - a)) / 255;
-            dst[1] = (g * a + blendColor.RGB_green * (255 - a)) / 255;
-            dst[2] = (b * a + blendColor.RGB_blue * (255 - a)) / 255;
+            /* Blend RGB with the provided background color using alpha blending. */
+            /* The sum is up to 65025: use unsigned 16-bit arithmetic. With int it */
+            /* overflows and the signed division gives wrong values (255 -> 254). */
+            dst[0] = ((word)r * a + (word)blendColor.RGB_red * (word)(255 - a)) / 255;
+            dst[1] = ((word)g * a + (word)blendColor.RGB_green * (word)(255 - a)) / 255;
+            dst[2] = ((word)b * a + (word)blendColor.RGB_blue * (word)(255 - a)) / 255;
 
             /* Move pointers: skip the alpha channel for the destination */
             src += 4; /* Move forward by 4 in the source (RGBA) */
@@ -959,7 +1035,7 @@ void _pascal _export pngAlphaChannelBlend(unsigned char *data, unsigned long wid
             a = src[1];     /* Alpha component */
 
             /* Blend the grayscale value with the provided background grayscale value */
-            blendedGray = (gray * a + blendColor.RGB_red * (255 - a)) / 255;  /* Assume blendColor.RGB_red is used for grayscale */
+            blendedGray = ((word)gray * a + (word)blendColor.RGB_red * (word)(255 - a)) / 255;  /* Assume blendColor.RGB_red is used for grayscale */
 
             /* Set the blended grayscale value (single byte, no RGB expansion) */
             dst[0] = blendedGray;

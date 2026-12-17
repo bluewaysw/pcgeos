@@ -31,7 +31,7 @@ dword _pascal calculateScanlineBufferSize(dword width, BMFormat bitform);
 word _pascal calcBytesPerPixel(pngIHDRData* ihdrData);
 byte _pascal getFilterForScanline(byte* scanlinePtr, byte *prevScanlinePtr, word scanlineSize, word bytesPerPixel, word bitDepth);
 void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *prevScanlinePtr, word scanlineSize, word bytesPerPixel, word bitDepth);
-Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc);
+Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush);
 
 /* Utility Functions */
 word _pascal mapGEOSToPNGColorType(BMType bmptype);
@@ -406,8 +406,8 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
     }
 
     scanlineSizeWithFilterByte = pngRowBytes + 1; /* +1 for PNG filter byte */
-    if (scanlineSizeWithFilterByte == 1) {
-        stat = PE_OTHER_ERROR; /* Invalid format or scanline too small */
+    if (scanlineSizeWithFilterByte > 0xFFFF) {
+        stat = PE_OTHER_ERROR; /* The row buffers use 16-bit sizes */
         goto exit;
     }
 
@@ -610,7 +610,7 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
             memcpy(prevScanlinePtr, pngScanlinePtr, (word)pngRowBytes);
 
             /* Deflate and append to IDAT chunk */
-            if (!deflateScanline(filteredScanlinePtr, (word)scanlineSizeWithFilterByte, &zstrm, file, &idatChunkSize, &crc))
+            if (!deflateScanline(filteredScanlinePtr, (word)scanlineSizeWithFilterByte, &zstrm, file, &idatChunkSize, &crc, Z_NO_FLUSH))
             {
                 HugeArrayUnlock(scanlinePtr);
                 stat = PE_OTHER_ERROR; /* Compression failed */
@@ -623,6 +623,15 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
         else
         {
             break; /* whatever the reason, this is a REGULAR exit... */
+        }
+    }
+
+    /* Finish the zlib stream: write the last block and the Adler-32 checksum */
+    if (stat == PE_NO_ERROR)
+    {
+        if (!deflateScanline((void *)0, 0, &zstrm, file, &idatChunkSize, &crc, Z_FINISH))
+        {
+            stat = PE_OTHER_ERROR; /* Compression failed */
         }
     }
 
@@ -715,7 +724,7 @@ byte _pascal getFilterForScanline(byte* scanlinePtr, byte *prevScanlinePtr, word
     /* **Allocate test buffer dynamically** */
     testBufferMem = MemAlloc(scanlineSize + 1, HF_SWAPABLE, HAF_ZERO_INIT);
     if (!testBufferMem) {
-        return PE_OUT_OF_MEMORY; /* Memory allocation failed */
+        return PNG_FILTER_NONE; /* Memory allocation failed, use a valid filter */
     }
 
     testBuffer = (byte *)MemLock(testBufferMem);
@@ -857,7 +866,7 @@ void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *
 /*********************************************************************
 * Map GEOS bitmap format flags to the corresponding PNG color type.
 *********************************************************************/
-Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc)
+Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush)
 {
     int ret = 0;
     dword compressedSize = 0;
@@ -888,8 +897,9 @@ Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_
         zstrm->next_out = outBuffer;
         zstrm->avail_out = PNG_CHUNK_SIZE_OUT;
 
-        ret = deflate(zstrm, Z_SYNC_FLUSH); /* Ensure all output is flushed */
-        if (ret != Z_OK && ret != Z_STREAM_END)
+        /* Z_BUF_ERROR is no error: there was nothing to do in this call */
+        ret = deflate(zstrm, flush);
+        if (ret != Z_OK && ret != Z_STREAM_END && ret != Z_BUF_ERROR)
         {
             stat = FALSE; /* Compression failed */
             goto exit;
@@ -909,7 +919,9 @@ Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_
         *crc = crc32(*crc, outBuffer, compressedSize);
         *idatChunkSize += compressedSize;
 
-    } while (zstrm->avail_in > 0);
+        /* A full output buffer can mean that deflate has more output, also */
+        /* when all input is used. Repeat until deflate leaves space free. */
+    } while (zstrm->avail_out == 0);
 
 exit:
     /* Free memory */
@@ -932,7 +944,8 @@ Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word destSiz
         {
             word count = (word)control + 1;
 
-            if ((srcPos + count) > srcSize || (destPos + count) > destSize)
+            /* Compare with the remaining sizes: srcPos + count can overflow 16 bits */
+            if (count > (srcSize - srcPos) || count > (destSize - destPos))
             {
                 return FALSE;
             }
@@ -945,7 +958,7 @@ Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word destSiz
         {
             word count = (word)(1 - control);
 
-            if (srcPos >= srcSize || (destPos + count) > destSize)
+            if (srcPos >= srcSize || count > (destSize - destPos))
             {
                 return FALSE;
             }
