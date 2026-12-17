@@ -57,6 +57,10 @@ PngError _pascal _export pngExportBitmapFHandle(VMFileHandle srcfile, VMBlockHan
     pngIHDRData ihdrData;
     Boolean hasMask = FALSE;
 
+EC( ECVMCheckVMFile(srcfile);)
+EC( ECVMCheckVMBlockHandle(srcfile, bmpblock);)
+EC( ECCheckFileHandle(destfile);)
+
     /* Determine bitmap size */
     size_xy = BmpGetBitmapSize(srcfile, bmpblock, &egStat);
     if (egStat != EGE_NO_ERROR) {

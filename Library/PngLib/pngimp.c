@@ -87,6 +87,8 @@ int _pascal _export pngImportCheckHeader(FileHandle file)
 {
     dword header[2];
 
+EC( ECCheckFileHandle(file);)
+
     /* Read first 8 bytes */
     if (FileRead(file, header, PNG_SIGNATURE_SIZE, FALSE) != PNG_SIGNATURE_SIZE)
     {
@@ -115,6 +117,7 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
     MemHandle tableH = NullHandle;  /* IDAT chunk table, given to the caller at IEND */
 
     EC_ERROR_IF((ihdrData == NULL) || (idatChunksHan == NULL) || (idatNumChunks == NULL) || (plteChunk == NULL), -1);
+EC( ECCheckFileHandle(file);)
 
     /* The caller gets a table only on success. tableH == NullHandle means "no IHDR seen yet". */
     *idatChunksHan = NullHandle;
@@ -246,6 +249,9 @@ void _pascal _export pngImportInitIDATProcessingState(pngIDATState* state, FileH
     pngIDATChunkEntry* idatChunks;
 
     EC_ERROR_IF(state == NULL, -1);
+EC( ECCheckFileHandle(file);)
+    /* NullHandle is a permitted failure case (see below), thus check only other values */
+EC( if (idatChunksHan != NullHandle) ECCheckMemHandle(idatChunksHan);)
 
     /* Clear the whole state: the zlib stream gets Z_NULL for zalloc, zfree and */
     /* next_in, and all handles start empty. Thus the cleanup can free a partial */
@@ -504,6 +510,10 @@ void _pascal _export pngImportHandlePalette(FileHandle file, pngPLTEChunkEntry p
     byte step;
     byte* palPtr;
 
+EC( ECCheckFileHandle(file);)
+EC( ECVMCheckVMFile(vmFile);)
+EC( ECVMCheckVMBlockHandle(vmFile, vmBlock);)
+
     /* Check if the color type is grayscale (except for 1-bit mono) */
     if (
          ((colorType == PNG_COLOR_TYPE_GREY) || (colorType == PNG_COLOR_TYPE_GREY_ALPHA)) &&
@@ -711,6 +721,8 @@ VMBlockHandle _pascal _export pngImportInitiateOutputBitmap(VMFileHandle vmFile,
     GStateHandle bmstate;
     VMBlockHandle vmBlock = NullHandle;
 
+EC( ECVMCheckVMFile(vmFile);)
+
     vmBlock = GrCreateBitmap(
         fmt,
         ihdrData.width, ihdrData.height,
@@ -784,6 +796,9 @@ void _pascal _export pngImportWriteScanlineToBitmap(VMFileHandle vmFile, VMBlock
 {
     void *scanlinePtr;
     word size;
+
+EC( ECVMCheckVMFile(vmFile);)
+EC( ECVMCheckVMBlockHandle(vmFile, vmBlock);)
 
     HugeArrayLock(
         vmFile,
