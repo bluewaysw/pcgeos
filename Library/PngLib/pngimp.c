@@ -11,18 +11,18 @@
 #include "common.h"
 
 /* some forward declarations for internal functions */
-int nextIDATChunk(pngIDATState* state);
+static int _pascal nextIDATChunk(pngIDATState* state);
 static void _pascal unfilterRow(unsigned char *data, unsigned char *previousRow, word bytesPerPixel, word rowBytes);
 
 /* Reading and processing a complete PNG file */
 VMBlockHandle _pascal _export pngImportConvertFile(FileHandle fileHan, VMFileHandle vmFile, pngAlphaTransformData* pngAlphaTransform)
 {
-    pngIHDRData ihdrData = {0};
+    pngIHDRData ihdrData;               /* set by pngImportProcessChunks */
     VMBlockHandle vmBlock = NullHandle;
     MemHandle idatChunksHan = NullHandle; /* this is freed via pngImportCleanupIDATProcessingState! */
     int idatNumChunks = 0;
-    pngPLTEChunkEntry plteChunk = {0};
-    pngIDATState state = {0};
+    pngPLTEChunkEntry plteChunk;        /* set by pngImportProcessChunks */
+    pngIDATState state;                 /* set by pngImportInitIDATProcessingState */
     BMFormat fmt = 0;
     int ret;
 
@@ -84,7 +84,7 @@ VMBlockHandle _pascal _export pngImportConvertFile(FileHandle fileHan, VMFileHan
 /* check PNG Header */
 int _pascal _export pngImportCheckHeader(FileHandle file)
 {
-    unsigned char header[sizeof(PNG_SIGNATURE)] = {0};
+    unsigned char header[sizeof(PNG_SIGNATURE)];
 
     /* Read first 8 bytes */
     if (FileRead(file, header, sizeof(PNG_SIGNATURE), FALSE) != sizeof(PNG_SIGNATURE))
@@ -105,7 +105,7 @@ int _pascal _export pngImportCheckHeader(FileHandle file)
 /* main function for processing PNG-Chunks */
 int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrData, MemHandle* idatChunksHan, int *idatNumChunks, pngPLTEChunkEntry* plteChunk)
 {
-    pngChunkHeader chdr = {0};
+    pngChunkHeader chdr;
     int idatChunkIdx = 0;
     pngIDATChunkEntry* idatChunks;
     unsigned int bytesRead = 0;
@@ -118,18 +118,24 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
     /* The caller gets a table only on success. tableH == NullHandle means "no IHDR seen yet". */
     *idatChunksHan = NullHandle;
 
+    /* Length 0 means "no PLTE chunk" for pngImportHandlePalette */
+    plteChunk->length = 0;
+    plteChunk->chunkPos = 0;
+
 	 /* make sure we start at the beginning, but after the PNG header */
 	FilePos(file, sizeof(PNG_SIGNATURE), FILE_POS_START);
 
-    while (FileRead(file, &chdr, sizeof(pngChunkHeader), FALSE))
+    /* A part of a chunk header (end of file) is not a chunk */
+    while (FileRead(file, &chdr, sizeof(pngChunkHeader), FALSE) == sizeof(pngChunkHeader))
     {
         /* Swap endianness for chunk length and type */
         chdr.length = swapEndian(chdr.length);
         chdr.type = swapEndian(chdr.type);
 
-        /* PNG limits the chunk length to 2^31-1. A larger value is a negative */
-        /* offset for FilePos and can move back to the same chunk (endless loop). */
-        if (chdr.length > 0x7FFFFFFFUL)
+        /* The chunk data and the CRC are skipped with one signed 32-bit */
+        /* FilePos offset (length + 4). A larger value is a negative offset */
+        /* and can move back to the same chunk (endless loop). */
+        if (chdr.length > 0x7FFFFFFBUL)
             goto fail;
 
         switch (chdr.type)
@@ -169,6 +175,8 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
                 if (tableH == NullHandle)
                     return 0;
 
+                /* The data is read: skip only the CRC below */
+                chdr.length = 0;
                 break;
             }
 
@@ -177,10 +185,6 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
                 /* Read PLTE chunk */
                 plteChunk->length = chdr.length;
                 plteChunk->chunkPos = FilePos(file, 0, FILE_POS_RELATIVE); /* Store current position */
-
-                /* Skip the PLTE chunk's data only, but not the CRC (CRC will be skipped outside the switch) */
-                FilePos(file, chdr.length, FILE_POS_RELATIVE);
-
                 break;
             }
 
@@ -205,9 +209,6 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
                     /* Handle error: too many IDAT chunks */
                     goto fail;
                 }
-
-                /* Skip the IDAT chunk's data only, but not the CRC (CRC will be skipped outside the switch) */
-                FilePos(file, chdr.length, FILE_POS_RELATIVE);
                 break;
             }
 
@@ -220,14 +221,13 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
 
             default:
             {
-                /* Skip unknown chunks */
-                FilePos(file, chdr.length, FILE_POS_RELATIVE);
+                /* Unknown chunks are skipped below */
                 break;
             }
         }
 
-        /* Skip the CRC (4 bytes) for all chunks */
-        FilePos(file, 4, FILE_POS_RELATIVE);
+        /* Skip the chunk data that is not read and the CRC (4 bytes) */
+        FilePos(file, chdr.length + 4, FILE_POS_RELATIVE);
     }
 
 fail:
@@ -494,7 +494,7 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
     return (state->lineNo < state->ihdr.height) ? -1 : 0;
 }
 
-int nextIDATChunk(pngIDATState* state)
+static int _pascal nextIDATChunk(pngIDATState* state)
 {
     pngIDATChunkEntry* idatChunks;
 
@@ -635,16 +635,10 @@ void _pascal _export pngImportHandlePalette(FileHandle file, pngPLTEChunkEntry p
 BMFormat _pascal _export pngImportWhatOutputFormat(unsigned char colorType, unsigned char bitDepth, pngAlphaTransformData* pngAlphaTransform)
 {
     BMFormat output = 0;
-    pngAlphaTransformData defaults = {0};
 
-    if (pngAlphaTransform == (void*) 0)
-    {
-        defaults.method = PNG_AT_BLEND;
-        defaults.blendColor.RGB_red = 255;
-        defaults.blendColor.RGB_green = 255;
-        defaults.blendColor.RGB_blue = 255;
-        pngAlphaTransform = &defaults;
-    }
+    /* Only the threshold method adds a mask. Without transform data the */
+    /* default is PNG_AT_BLEND (see pngImportApplyGEOSFormatTransformations). */
+    Boolean threshold = (pngAlphaTransform != (void*) 0) && (pngAlphaTransform->method == PNG_AT_TRESHOLD);
 
     switch (colorType)
     {
@@ -685,7 +679,7 @@ BMFormat _pascal _export pngImportWhatOutputFormat(unsigned char colorType, unsi
                 case 8:
                 case 16:
                     /* Paletted GREY plus a 1-bit mask */
-                    if (pngAlphaTransform->method == PNG_AT_TRESHOLD) {
+                    if (threshold) {
                         output = BMF_8BIT | BMT_COMPLEX | BMT_PALETTE | BMT_MASK;
                     } else {
                         output = BMF_8BIT | BMT_COMPLEX | BMT_PALETTE;
@@ -701,7 +695,7 @@ BMFormat _pascal _export pngImportWhatOutputFormat(unsigned char colorType, unsi
             {
                 case 8: /* Processing 8-bit Truecolor + Alpha */
                 case 16: /* Processing 16-bit Truecolor + Alpha */
-                    if (pngAlphaTransform->method == PNG_AT_TRESHOLD) {
+                    if (threshold) {
                         output = BMF_24BIT | BMT_COMPLEX | BMT_MASK;
                     } else {
                         output = BMF_24BIT | BMT_COMPLEX;
@@ -842,13 +836,11 @@ unsigned long _pascal _export pngCalcBytesPerRow(unsigned long width, unsigned c
     switch (colorType)
     {
         case PNG_COLOR_TYPE_GREY: /* Grayscale */
+        case PNG_COLOR_TYPE_PALETTE: /* Indexed color */
             bitsPerPixel = bitDepth;
             break;
         case PNG_COLOR_TYPE_RGB: /* Truecolor (RGB) */
             bitsPerPixel = 3 * bitDepth;
-            break;
-        case PNG_COLOR_TYPE_PALETTE: /* Indexed color */
-            bitsPerPixel = bitDepth;
             break;
         case PNG_COLOR_TYPE_GREY_ALPHA: /* Grayscale with Alpha */
             bitsPerPixel = 2 * bitDepth;
@@ -876,25 +868,14 @@ unsigned long _pascal _export pngCalcBytesPerPixel(unsigned char colorType, unsi
 /* for 1 and 2 bit pixel data as it gets "padded to 4" */
 unsigned long _pascal _export pngCalcLineAllocSize(unsigned long width, unsigned char colorType, unsigned char bitDepth)
 {
-    unsigned long allocSize = 0;
-
-    if ((colorType == PNG_COLOR_TYPE_GREY) && (bitDepth == 2))
+    /* These formats are expanded to 4 bits per pixel in the row buffer */
+    if (((colorType == PNG_COLOR_TYPE_GREY) && (bitDepth == 2)) ||
+        ((colorType == PNG_COLOR_TYPE_PALETTE) && ((bitDepth == 1) || (bitDepth == 2))))
     {
-        allocSize = pngCalcBytesPerRow(width, colorType, 4) + 1;
-    }
-    else if (
-        ((colorType == PNG_COLOR_TYPE_PALETTE) && (bitDepth == 1)) ||
-        ((colorType == PNG_COLOR_TYPE_PALETTE) && (bitDepth == 2))
-    )
-    {
-        allocSize = pngCalcBytesPerRow(width, colorType, 4) + 1;
-    }
-    else
-    {
-        allocSize = pngCalcBytesPerRow(width, colorType, bitDepth) + 1;
+        bitDepth = 4;
     }
 
-    return allocSize;
+    return pngCalcBytesPerRow(width, colorType, bitDepth) + 1;
 }
 
 /* reduce 16 bit values to 8 bit, GEOS doesn't know about 16 bit ;-) */

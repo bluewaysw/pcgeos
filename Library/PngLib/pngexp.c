@@ -16,25 +16,30 @@
 ********************************************************************/
 
 /* returns FALSE on error */
+/* CRC-32 of the chunk type names, as zlib crc32() returns them. The CRC */
+/* of a chunk covers the type and the data, thus the CRC of the data */
+/* continues from these values: no crc32() call for the type is needed. */
+#define PNG_CRC_IHDR 0xA8A1AE0AUL
+#define PNG_CRC_PLTE 0x4BA88955UL
+#define PNG_CRC_IDAT 0x35AF061EUL
+
 #define FILE_WRITE_CHECKED(file, buffer, size) (FileWrite((file), (buffer), (size), FALSE) == (size))
 
 /* Chunk Writing Functions */
-PngError _pascal writePngHeader(FileHandle file);
-PngError _pascal writeIHDRChunk(FileHandle file, pngIHDRData* ihdrData);
-PngError _pascal writePLTEChunk(FileHandle file, VMFileHandle srcfile, VMBlockHandle bmpblock, BMType bmptype, BMFormat bitform, pngIHDRData* ihdrData);
-PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHandle bmpblock, pngIHDRData* ihdrData, BMType bmptype, BMFormat bitform);
-PngError _pascal writeIENDChunk(FileHandle file);
+static PngError _pascal writePngHeader(FileHandle file);
+static PngError _pascal writeIHDRChunk(FileHandle file, pngIHDRData* ihdrData);
+static PngError _pascal writePLTEChunk(FileHandle file, VMFileHandle srcfile, VMBlockHandle bmpblock, BMType bmptype, BMFormat bitform, pngIHDRData* ihdrData);
+static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHandle bmpblock, pngIHDRData* ihdrData, BMType bmptype, BMFormat bitform);
+static PngError _pascal writeIENDChunk(FileHandle file);
 
 /* Processing Functions */
 static Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word destSize);
-dword _pascal calculateScanlineBufferSize(dword width, BMFormat bitform);
-word _pascal calcBytesPerPixel(pngIHDRData* ihdrData);
 static dword _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, word scanlineSize, word pixelWidth);
-void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *prevScanlinePtr, word scanlineSize, word bytesPerPixel, word bitDepth);
-Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush, byte *outBuffer);
+static void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *prevScanlinePtr, word scanlineSize, word pixelWidth);
+static Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush, byte *outBuffer);
 
 /* Utility Functions */
-word _pascal mapGEOSToPNGColorType(BMType bmptype);
+static word _pascal mapGEOSToPNGColorType(BMType bmptype);
 
 /*********************************************************************
 * Export a GEOS bitmap block to PNG and stream the required chunks.
@@ -48,7 +53,7 @@ PngError _pascal _export pngExportBitmapFHandle(VMFileHandle srcfile, VMBlockHan
     SizeAsDWord size_xy = 0;
     PngError stat = PE_NO_ERROR;
     EGError egStat = EGE_NO_ERROR;
-    pngIHDRData ihdrData = {0};
+    pngIHDRData ihdrData;
     Boolean hasMask = FALSE;
 
     /* Determine bitmap size */
@@ -125,7 +130,7 @@ PngError _pascal _export pngExportBitmapFHandle(VMFileHandle srcfile, VMBlockHan
 /*********************************************************************
 * Write the canonical PNG file signature at the current file offset.
 *********************************************************************/
-PngError _pascal writePngHeader(FileHandle file)
+static PngError _pascal writePngHeader(FileHandle file)
 {
     /* make sure we are at the beginning of the file */
     FilePos(file, 0, FILE_POS_START);
@@ -141,10 +146,10 @@ PngError _pascal writePngHeader(FileHandle file)
 /*********************************************************************
 * Emit the IHDR chunk header and payload using the prepared metadata.
 *********************************************************************/
-PngError _pascal writeIHDRChunk(FileHandle file, pngIHDRData* ihdrData)
+static PngError _pascal writeIHDRChunk(FileHandle file, pngIHDRData* ihdrData)
 {
-    pngChunkHeader ihdrHeader = {0};
-    dword crc = 0;
+    pngChunkHeader ihdrHeader;
+    dword crc;
 
     /* Prepare IHDR chunk header */
     ihdrHeader.length = SWAP_ENDIAN_CONST(sizeof(pngIHDRData));
@@ -156,8 +161,7 @@ PngError _pascal writeIHDRChunk(FileHandle file, pngIHDRData* ihdrData)
     }
 
     /* Initialize CRC calculation */
-    crc = crc32(0, (byte *)&ihdrHeader.type, sizeof(ihdrHeader.type));
-    crc = crc32(crc, (byte *)ihdrData, sizeof(*ihdrData));
+    crc = crc32(PNG_CRC_IHDR, (byte *)ihdrData, sizeof(*ihdrData));
 
     /* Write IHDR data */
     if (!FILE_WRITE_CHECKED(file, ihdrData, sizeof(pngIHDRData))) {
@@ -176,10 +180,10 @@ PngError _pascal writeIHDRChunk(FileHandle file, pngIHDRData* ihdrData)
 /*********************************************************************
 * Emit a PLTE chunk for paletted images, loading palette data as needed.
 *********************************************************************/
-PngError _pascal writePLTEChunk(FileHandle file, VMFileHandle srcfile, VMBlockHandle bmpblock, BMType bmptype, BMFormat bitform, pngIHDRData* ihdrData)
+static PngError _pascal writePLTEChunk(FileHandle file, VMFileHandle srcfile, VMBlockHandle bmpblock, BMType bmptype, BMFormat bitform, pngIHDRData* ihdrData)
 {
-    pngChunkHeader header = {0};
-    dword crc = 0;
+    pngChunkHeader header;
+    dword crc;
     word numEntries = 0;
     RGBValue *palPtr = NULL;
     MemHandle palMem = NullHandle;
@@ -218,9 +222,6 @@ PngError _pascal writePLTEChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
             goto exit;
         }
 
-        /* Initialize CRC calculation */
-        crc = crc32(0, (byte *)&header.type, sizeof(header.type));
-
         /* Write the palette data in one call. RGBValue is red, green, blue */
         /* (3 bytes, no padding), which is the PLTE entry format. */
         if (!FILE_WRITE_CHECKED(file, palPtr, numEntries * 3)) {
@@ -228,7 +229,7 @@ PngError _pascal writePLTEChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
             goto exit;
         }
 
-        crc = crc32(crc, (byte *)palPtr, numEntries * 3);
+        crc = crc32(PNG_CRC_PLTE, (byte *)palPtr, numEntries * 3);
 
         /* Finalize CRC */
         crc = swapEndian(crc);
@@ -246,7 +247,7 @@ exit:
 /*********************************************************************
 * Compress bitmap rows and write the IDAT chunk containing image data.
 *********************************************************************/
-PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHandle bmpblock, pngIHDRData* ihdrData, BMType bmptype, BMFormat bitform)
+static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHandle bmpblock, pngIHDRData* ihdrData, BMType bmptype, BMFormat bitform)
 {
     void *scanlinePtr = NULL;
     word scanlineSize = 0;
@@ -254,11 +255,11 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
     dword scanlineSizeWithFilterByte = 0;
     dword idatChunkSize = 0;
     dword idatChunkPos = 0;
-    dword crc = 0;
-    z_stream zstrm = {0};
+    dword crc = PNG_CRC_IDAT; /* The IDAT data CRC continues from here */
+    z_stream zstrm;
     Boolean zstrmInited = FALSE;
     word y = 0;
-    pngChunkHeader idatHeader = {0};
+    pngChunkHeader idatHeader;
     PngError stat = PE_NO_ERROR; /* the concept is: if anything fails, this is set to FALSE */
 
     MemHandle filteredScanlineHan = NullHandle;
@@ -271,7 +272,8 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
     byte *prevScanlinePtr = NULL;
     byte *pngScanlinePtr = NULL;
     byte *unpackedScanlinePtr = NULL;
-    word bytesPerPixel = calcBytesPerPixel(ihdrData);
+    word channels = 0;
+    word pixelWidth = 0;
     Boolean hasMask = (bmptype & BMT_MASK) ? TRUE : FALSE;
     dword width = swapEndian(ihdrData->width);
     dword height = swapEndian(ihdrData->height);
@@ -283,11 +285,6 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
     RGBValue *palettePtr = NULL;
     MemHandle paletteHan = NullHandle;
     word paletteEntries = 0;
-
-    if (bytesPerPixel == 0) {
-        stat = PE_OTHER_ERROR; /* Invalid format */
-        goto exit;
-    }
 
     {
         EGError compactErr = EGE_NO_ERROR;
@@ -372,26 +369,32 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
         }
     }
 
-    /* Calculate PNG row bytes */
+    /* Get the number of channels of the PNG color type */
     switch (ihdrData->colorType)
     {
         case PNG_COLOR_TYPE_GREY:
         case PNG_COLOR_TYPE_PALETTE:
-            pngRowBytes = ((width * ihdrData->bitDepth) + 7) >> 3;
-            break;
-        case PNG_COLOR_TYPE_RGB:
-            pngRowBytes = width * 3 * (ihdrData->bitDepth / 8);
+            channels = 1;
             break;
         case PNG_COLOR_TYPE_GREY_ALPHA:
-            pngRowBytes = width * 2 * (ihdrData->bitDepth / 8);
+            channels = 2;
+            break;
+        case PNG_COLOR_TYPE_RGB:
+            channels = 3;
             break;
         case PNG_COLOR_TYPE_RGBA:
-            pngRowBytes = width * 4 * (ihdrData->bitDepth / 8);
+            channels = 4;
             break;
         default:
             stat = PE_OTHER_ERROR;
             goto exit;
     }
+
+    /* Calculate PNG row bytes, rounded up to full bytes. The filters use */
+    /* the distance to the left neighbor: 1 byte for packed pixels, else */
+    /* the bytes of one pixel (the export writes 8-bit channels only). */
+    pngRowBytes = ((width * channels * ihdrData->bitDepth) + 7) >> 3;
+    pixelWidth = (ihdrData->bitDepth < 8) ? 1 : channels;
 
     if (pngRowBytes == 0)
     {
@@ -468,9 +471,6 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
         stat = PE_WRITE_PROBLEM; /* Failed to write chunk header */
         goto exit;
     }
-
-    /* Initialize CRC calculation */
-    crc = crc32(0, (byte *)&idatHeader.type, sizeof(idatHeader.type));
 
     /* Initialize Zlib */
     zstrm.zalloc = Z_NULL;
@@ -606,7 +606,7 @@ PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VMBlockHa
             }
 
             /* Apply best PNG filter using prepared PNG scanline data */
-            filterScanline(pngScanlinePtr, filteredScanlinePtr, prevScanlinePtr, (word)pngRowBytes, bytesPerPixel, ihdrData->bitDepth);
+            filterScanline(pngScanlinePtr, filteredScanlinePtr, prevScanlinePtr, (word)pngRowBytes, pixelWidth);
 
             /* This row is the previous row of the next iteration: swap the */
             /* buffers instead of a copy. Both have pngRowBytes, and the next */
@@ -676,7 +676,7 @@ exit:
 /*********************************************************************
 * Select and apply the optimal PNG filter for the provided scanline.
 *********************************************************************/
-PngError _pascal writeIENDChunk(FileHandle file)
+static PngError _pascal writeIENDChunk(FileHandle file)
 {
     /* The IEND chunk is constant: length 0, type, CRC of "IEND". The fields */
     /* get constant values here: no data in dgroup and no CRC calculation. */
@@ -799,9 +799,8 @@ static dword _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, w
 * is written to the output buffer and rated; the best one is written
 * again at the end, if it is not the last one (Paeth).
 *********************************************************************/
-void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *prevScanlinePtr, word scanlineSize, word bytesPerPixel, word bitDepth)
+static void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *prevScanlinePtr, word scanlineSize, word pixelWidth)
 {
-    word pixelWidth = (bitDepth < 8) ? 1 : bytesPerPixel; /* Handle packed formats correctly */
     byte filter;
     byte bestFilter = PNG_FILTER_NONE;
     dword bestSum = 0xFFFFFFFFUL;
@@ -831,7 +830,7 @@ void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *
 /*********************************************************************
 * Map GEOS bitmap format flags to the corresponding PNG color type.
 *********************************************************************/
-Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush, byte *outBuffer)
+static Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush, byte *outBuffer)
 {
     int ret = 0;
     word compressedSize = 0;
@@ -877,7 +876,7 @@ Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_
 
 /*********************************************************************
 *********************************************************************/
-Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word destSize)
+static Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word destSize)
 {
     word srcPos = 0;
     word destPos = 0;
@@ -923,7 +922,7 @@ Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word destSiz
 
 /*********************************************************************
 *********************************************************************/
-word _pascal mapGEOSToPNGColorType(BMType bmptype)
+static word _pascal mapGEOSToPNGColorType(BMType bmptype)
 {
     switch (bmptype & BMT_FORMAT)
     {
@@ -940,37 +939,4 @@ word _pascal mapGEOSToPNGColorType(BMType bmptype)
         default:
             return 0xFFFF; /* Invalid format */
     }
-}
-
-/*********************************************************************
-* This also respects 16 bit output values that we don't even support
-* yet?
-*********************************************************************/
-word calcBytesPerPixel(pngIHDRData* ihdrData)
-{
-    word bytesPerPixel = 0;
-
-    /* Determine bytes per pixel based on PNG color type */
-    switch (ihdrData->colorType)
-    {
-        case PNG_COLOR_TYPE_GREY:
-            bytesPerPixel = (ihdrData->bitDepth == 8) ? 1 : 2; /* 1 byte for 8-bit, 2 for 16-bit */
-            break;
-        case PNG_COLOR_TYPE_RGB:
-            bytesPerPixel = (ihdrData->bitDepth == 8) ? 3 : 6; /* 3 bytes per pixel for 8-bit, 6 for 16-bit */
-            break;
-        case PNG_COLOR_TYPE_PALETTE:
-            bytesPerPixel = 1; /* 1 byte per pixel (index) */
-            break;
-        case PNG_COLOR_TYPE_GREY_ALPHA:
-            bytesPerPixel = (ihdrData->bitDepth == 8) ? 2 : 4; /* 2 bytes for 8-bit (gray+alpha), 4 for 16-bit */
-            break;
-        case PNG_COLOR_TYPE_RGBA:
-            bytesPerPixel = (ihdrData->bitDepth == 8) ? 4 : 8; /* 4 bytes for 8-bit RGBA, 8 for 16-bit */
-            break;
-        default:
-            bytesPerPixel = 0; /* Unsupported format */
-    }
-
-    return bytesPerPixel;
 }
