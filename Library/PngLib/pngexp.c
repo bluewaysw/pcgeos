@@ -16,7 +16,6 @@
 * forward declarations for internal functions
 ********************************************************************/
 
-/* returns FALSE on error */
 /* CRC-32 of the chunk type names, as zlib crc32() returns them. The CRC */
 /* of a chunk covers the type and the data, thus the CRC of the data */
 /* continues from these values: no crc32() call for the type is needed. */
@@ -262,7 +261,7 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
     Boolean zstrmInited = FALSE;
     word y;
     pngChunkHeader idatHeader;
-    PngError stat = PE_NO_ERROR; /* the concept is: if anything fails, this is set to FALSE */
+    PngError stat = PE_NO_ERROR; /* the first step that fails sets its error code */
 
     MemHandle filteredScanlineHan = NullHandle;
     MemHandle prevScanlineHan = NullHandle;
@@ -628,7 +627,7 @@ exit:
 }
 
 /*********************************************************************
-* Select and apply the optimal PNG filter for the provided scanline.
+* Write the IEND chunk, which ends the PNG file.
 *********************************************************************/
 static PngError _pascal writeIENDChunk(FileHandle file)
 {
@@ -822,7 +821,9 @@ static void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr,
 }
 
 /*********************************************************************
-* Map GEOS bitmap format flags to the corresponding PNG color type.
+* Deflate a filtered scanline and append the output to the IDAT chunk
+* (data, CRC and size). flush = Z_FINISH with no data ends the zlib
+* stream. Returns FALSE on error.
 *********************************************************************/
 static Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush, byte *outBuffer)
 {
@@ -869,6 +870,9 @@ static Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineS
 }
 
 /*********************************************************************
+* Unpack a PackBits-compressed row from src (srcSize bytes) to dest.
+* Returns TRUE if dest gets exactly destSize bytes. Data in src after
+* that is ignored.
 *********************************************************************/
 static Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word destSize)
 {
@@ -920,6 +924,8 @@ static Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word 
 }
 
 /*********************************************************************
+* Map GEOS bitmap format flags to the corresponding PNG color type.
+* Returns 0xFFFF for an unknown format.
 *********************************************************************/
 static word _pascal mapGEOSToPNGColorType(BMType bmptype)
 {

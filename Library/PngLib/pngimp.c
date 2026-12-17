@@ -278,7 +278,6 @@ EC( if (idatChunksHan != NullHandle) ECCheckMemHandle(idatChunksHan);)
     if ((idatChunksHan == NullHandle) || ((state->rowBytes - 1) >= PNG_MAX_SCANLINE_SIZE) ||
         (inflateInit2(&state->strm, 15) != Z_OK))
         return;
-    /* inflateInit2(&state.strm, 15 + 32); */
 
     /* memory for the input data from file to zlib */
     state->inHan = MemAlloc(PNG_CHUNK_SIZE_IN, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
@@ -299,8 +298,10 @@ EC( if (idatChunksHan != NullHandle) ECCheckMemHandle(idatChunksHan);)
         allocSize += (ihdr.width + 7) >> 3;
     }
 
-    /* Allocate memory for the zlib-decoded and unfiltered current row, raw pixel data */
-    state->currentRowHan = MemAlloc(allocSize, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT); /* +1 for filter byte */
+    /* Allocate memory for the zlib-decoded and unfiltered current row, raw pixel data. */
+    /* pngCalcLineAllocSize adds 1 byte for the filter type byte, which is not used */
+    /* now: the filter type byte goes to bytesToRead. */
+    state->currentRowHan = MemAlloc(allocSize, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
     if (state->currentRowHan == NullHandle)
         return;
 
@@ -580,17 +581,7 @@ EC( ECVMCheckVMBlockHandle(vmFile, vmBlock);)
 
     if (paletteHan != NullHandle)
     {
-        /* Copy palette data to Bitmap VM File - hacked version */
-        /* We leave this version in here as there are other places */
-        /* in the source where this is done that way, so a grep */
-        /* will reveal the "clean" version below... */
-        /* */
-        /* bmblock = VMLock(vmFile, vmBlock, &bmmem); */
-        /* offset = bmblock[0x28]+256*(bmblock[0x29]);  WHUT?! */
-        /* offset += 0x1c; */
-        /* memcpy(&(bmblock[offset]), rawPalette, paletteSize); */
-
-        /* Copy palette data to Bitmap VM File - clean version. CB_palette is */
+        /* Copy palette data to Bitmap VM File. CB_palette is */
         /* 0 if the bitmap has no palette (RGB and RGBA: there a PLTE chunk is */
         /* only a suggested palette). Else it is the offset of the entry */
         /* count, and the entries follow the count. */
@@ -820,7 +811,8 @@ EC( ECVMCheckVMBlockHandle(vmFile, vmBlock);)
  ********************************************************************
  */
 
-/* Calculate the number of bits per pixel based on bitDepth and colorType */
+/* Bytes of one row (without the filter type byte), rounded up to full bytes. */
+/* Returns 0 for an unsupported color type. */
 unsigned long _pascal _export pngCalcBytesPerRow(unsigned long width, unsigned char colorType, unsigned char bitDepth)
 {
     unsigned long bitsPerPixel;
