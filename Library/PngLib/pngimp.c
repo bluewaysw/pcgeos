@@ -751,33 +751,53 @@ VMBlockHandle _pascal _export pngImportInitiateOutputBitmap(VMFileHandle vmFile,
 /* transform the original bitmap data for the target GEOS format */
 void _pascal _export pngImportApplyGEOSFormatTransformations(pngIDATState* state, pngAlphaTransformData* pngAlphaTransform)
 {
-    pngAlphaTransformData defaults = {0};
+    unsigned char colorType = state->ihdr.colorType;
+    unsigned char bitDepth = state->ihdr.bitDepth;
+    RGBValue blendColor;
+
+    EC_ERROR_IF(state == NULL, -1);
 
     /* Convert any 16-bit channel data to 8-bit, we don't support more than 8-bit per Channel */
-    pngConvert16BitLineTo8Bit(state->currentRow, state->ihdr.width, state->ihdr.colorType, state->ihdr.bitDepth);
-
-    if (pngAlphaTransform == (void*) 0) {
-        defaults.method = PNG_AT_BLEND;
-        defaults.blendColor.RGB_red = 255;
-        defaults.blendColor.RGB_green = 255;
-        defaults.blendColor.RGB_blue = 255;
-        pngAlphaTransform = &defaults;
+    if (bitDepth == 16)
+    {
+        pngConvert16BitLineTo8Bit(state->currentRow, state->ihdr.width, colorType, bitDepth);
     }
 
-    if (pngAlphaTransform->method == PNG_AT_TRESHOLD)
+    /* Only GREY_ALPHA (4) and RGBA (6) have an alpha channel */
+    if ((colorType == PNG_COLOR_TYPE_GREY_ALPHA) || (colorType == PNG_COLOR_TYPE_RGBA))
     {
-        /* remove alpha channel by converting to mask */
-        pngAlphaChannelToMask(state->currentRow, state->ihdr.width, state->ihdr.colorType, pngAlphaTransform->alphaThreshold);
-    }
-    else
-    {
-        /* Blend alpha channel with color */
-        pngAlphaChannelBlend(state->currentRow, state->ihdr.width, state->ihdr.colorType, pngAlphaTransform->blendColor);
+        if ((pngAlphaTransform != (void*) 0) && (pngAlphaTransform->method == PNG_AT_TRESHOLD))
+        {
+            /* remove alpha channel by converting to mask */
+            pngAlphaChannelToMask(state->currentRow, state->ihdr.width, colorType, pngAlphaTransform->alphaThreshold);
+        }
+        else
+        {
+            /* Blend alpha channel with color. Without transform data: white. */
+            if (pngAlphaTransform != (void*) 0)
+            {
+                blendColor = pngAlphaTransform->blendColor;
+            }
+            else
+            {
+                blendColor.RGB_red = 255;
+                blendColor.RGB_green = 255;
+                blendColor.RGB_blue = 255;
+            }
+            pngAlphaChannelBlend(state->currentRow, state->ihdr.width, colorType, blendColor);
+        }
     }
 
     /* add "padding" to 1- and 2-bitted paletted data bytes or to 2-bitted grayscale values */
-    pngPad1BitTo4Bit(state->currentRow, state->ihdr.width, state->ihdr.colorType, state->ihdr.bitDepth);
-    pngPad2BitTo4Bit(state->currentRow, state->ihdr.width, state->ihdr.colorType, state->ihdr.bitDepth);
+    /* (the functions check the color type) */
+    else if (bitDepth == 1)
+    {
+        pngPad1BitTo4Bit(state->currentRow, (word)state->ihdr.width, colorType, bitDepth);
+    }
+    else if (bitDepth == 2)
+    {
+        pngPad2BitTo4Bit(state->currentRow, (word)state->ihdr.width, colorType, bitDepth);
+    }
 }
 
 /* write a scanline to the VMFile */
@@ -937,52 +957,76 @@ void _pascal _export pngConvert16BitLineTo8Bit(unsigned char *line, unsigned lon
 }
 
 /* remove the alpha channel, for now. blend it with a blendColor */
+/* result = (c * a + blend * (255 - a)) / 255. The sum v is at most 65025, */
+/* thus unsigned 16-bit arithmetic is enough. v / 255 is calculated as */
+/* t = v + 1; (t + (t >> 8)) >> 8, which is exact for 0 <= v <= 65025. */
 void _pascal _export pngAlphaChannelBlend(unsigned char *data, unsigned long width, int colorType, RGBValue blendColor)
 {
-    unsigned long j;
     unsigned char *src = data; /* Start at the first pixel */
     unsigned char *dst = data;
-    unsigned char gray, a, blendedGray;
+    word n = (word)width;      /* the row is in one segment, thus width fits in 16 bits */
+    word a, na, t;
 
-    /* RGBA (Truecolor with alpha) */
+    EC_ERROR_IF(data == NULL, -1);
+
+    /* RGBA (Truecolor with alpha). dst moves 3 bytes, src 4 bytes per pixel: */
+    /* each byte is read before it is written. */
     if (colorType == PNG_COLOR_TYPE_RGBA)
     {
-        for (j = 0; j < width; j++)
+        while (n--)
         {
-            unsigned char r = src[0];  /* Red component */
-            unsigned char g = src[1];  /* Green component */
-            unsigned char b = src[2];  /* Blue component */
-            a = src[3];  /* Alpha component */
+            a = src[3];
+            if (a == 255)
+            {
+                /* Opaque: keep the color */
+                dst[0] = src[0];
+                dst[1] = src[1];
+                dst[2] = src[2];
+            }
+            else if (a == 0)
+            {
+                /* Transparent: background color */
+                dst[0] = blendColor.RGB_red;
+                dst[1] = blendColor.RGB_green;
+                dst[2] = blendColor.RGB_blue;
+            }
+            else
+            {
+                na = 255 - a;
+                t = (word)src[0] * a + (word)blendColor.RGB_red * na + 1;
+                dst[0] = (t + (t >> 8)) >> 8;
+                t = (word)src[1] * a + (word)blendColor.RGB_green * na + 1;
+                dst[1] = (t + (t >> 8)) >> 8;
+                t = (word)src[2] * a + (word)blendColor.RGB_blue * na + 1;
+                dst[2] = (t + (t >> 8)) >> 8;
+            }
 
-            /* Blend RGB with the provided background color using alpha blending. */
-            /* The sum is up to 65025: use unsigned 16-bit arithmetic. With int it */
-            /* overflows and the signed division gives wrong values (255 -> 254). */
-            dst[0] = ((word)r * a + (word)blendColor.RGB_red * (word)(255 - a)) / 255;
-            dst[1] = ((word)g * a + (word)blendColor.RGB_green * (word)(255 - a)) / 255;
-            dst[2] = ((word)b * a + (word)blendColor.RGB_blue * (word)(255 - a)) / 255;
-
-            /* Move pointers: skip the alpha channel for the destination */
-            src += 4; /* Move forward by 4 in the source (RGBA) */
-            dst += 3; /* Move forward by 3 in the destination (RGB) */
+            src += 4;
+            dst += 3;
         }
     }
-    /* Grayscale with Alpha (colorType 4) */
+    /* Grayscale with Alpha (colorType 4). blendColor.RGB_red is the background grey. */
     else if (colorType == PNG_COLOR_TYPE_GREY_ALPHA)
     {
-        for (j = 0; j < width; j++)
+        while (n--)
         {
-            gray = src[0];  /* Grayscale value */
-            a = src[1];     /* Alpha component */
+            a = src[1];
+            if (a == 255)
+            {
+                *dst = src[0];
+            }
+            else if (a == 0)
+            {
+                *dst = blendColor.RGB_red;
+            }
+            else
+            {
+                t = (word)src[0] * a + (word)blendColor.RGB_red * (word)(255 - a) + 1;
+                *dst = (t + (t >> 8)) >> 8;
+            }
 
-            /* Blend the grayscale value with the provided background grayscale value */
-            blendedGray = ((word)gray * a + (word)blendColor.RGB_red * (word)(255 - a)) / 255;  /* Assume blendColor.RGB_red is used for grayscale */
-
-            /* Set the blended grayscale value (single byte, no RGB expansion) */
-            dst[0] = blendedGray;
-
-            /* Move pointers: skip alpha for destination */
-            src += 2; /* Move forward by 2 in the source (Grayscale + Alpha) */
-            dst += 1; /* Move forward by 1 in the destination (Grayscale only) */
+            src += 2;
+            dst += 1;
         }
     }
     /* If any other colorType with alpha is introduced in the future, handle it here */
@@ -1006,11 +1050,15 @@ void _pascal _export pngAlphaChannelToMask(
 {
     MemHandle       tmpHan;
     unsigned char  *tmp;
-    unsigned long   maskBytes;
-    unsigned long   outBytes;
-    unsigned char  *dstMask;
+    word            n = (word)width;  /* the row is in one segment, thus width fits in 16 bits */
+    word            maskBytes;
+    word            outBytes;
+    unsigned char  *mask;
     unsigned char  *dstPix;
-    unsigned long   x;
+    unsigned char  *src = data;
+    unsigned char   bit = 0x80;
+
+    EC_ERROR_IF(data == NULL, -1);
 
     /* Only RGBA and GREY+ALPHA have alpha to convert. */
     if (!((colorType == PNG_COLOR_TYPE_RGBA) ||
@@ -1019,13 +1067,14 @@ void _pascal _export pngAlphaChannelToMask(
         return;
     }
 
-    maskBytes = (width + 7) / 8;
+    maskBytes = (n >> 3) + ((n & 7) != 0);
     outBytes  = (colorType == PNG_COLOR_TYPE_RGBA)
-                ? (maskBytes + 3 * width)     /* RGB */
-                : (maskBytes + 1 * width);    /* GRAY */
+                ? (maskBytes + 3 * n)     /* RGB */
+                : (maskBytes + n);        /* GRAY */
 
-    /* Temp row for [mask][payload] */
-    tmpHan = MemAlloc((word)outBytes, HF_SWAPABLE, HAF_ZERO_INIT);
+    /* Temp row for [mask][payload]. HAF_ZERO_INIT clears the mask, also */
+    /* the unused bits at the end of the last mask byte. */
+    tmpHan = MemAlloc(outBytes, HF_SWAPABLE, HAF_ZERO_INIT);
     if (tmpHan == NullHandle) { return; }
 
     tmp = (unsigned char*) MemLock(tmpHan);
@@ -1035,65 +1084,44 @@ void _pascal _export pngAlphaChannelToMask(
         return;
     }
 
-    dstMask = tmp;
-    dstPix  = tmp + maskBytes;
+    mask   = tmp;
+    dstPix = tmp + maskBytes;
 
     if (colorType == PNG_COLOR_TYPE_RGBA)
     {
-        const unsigned char *src = data;   /* R G B A */
-        unsigned long  mIdx = 0;
-        unsigned char  bit  = 0x80;
-
-        /* mask is zeroed by HAF_ZERO_INIT */
-        for (x = 0; x < width; x++)
+        /* R G B A -> mask bit (opaque=1) and R G B */
+        while (n--)
         {
-            unsigned char r = src[0];
-            unsigned char g = src[1];
-            unsigned char b = src[2];
-            unsigned char a = src[3];
+            if (src[3] >= alphaThreshold) { *mask |= bit; }
 
-            if (a >= alphaThreshold) { dstMask[mIdx] |= bit; } /* opaque=1 */
+            dstPix[0] = src[0];
+            dstPix[1] = src[1];
+            dstPix[2] = src[2];
 
-            dstPix[0] = r; dstPix[1] = g; dstPix[2] = b;
-
-            src   += 4;
-            dstPix+= 3;
+            src    += 4;
+            dstPix += 3;
 
             bit >>= 1;
-            if (bit == 0) { bit = 0x80; mIdx++; }
+            if (bit == 0) { bit = 0x80; mask++; }
         }
     }
     else /* PNG_COLOR_TYPE_GREY_ALPHA */
     {
-        const unsigned char *src = data;   /* Gray, Alpha */
-        unsigned long  mIdx = 0;
-        unsigned char  bit  = 0x80;
-
-        for (x = 0; x < width; x++)
+        /* Gray, Alpha -> mask bit (opaque=1) and Gray; palette already handled */
+        while (n--)
         {
-            unsigned char gray = src[0];
-            unsigned char a    = src[1];
+            if (src[1] >= alphaThreshold) { *mask |= bit; }
 
-            if (a >= alphaThreshold) { dstMask[mIdx] |= bit; } /* opaque=1 */
-
-            dstPix[0] = gray;  /* keep grayscale sample; palette already handled */
-
-            src   += 2;
-            dstPix+= 1;
+            *dstPix++ = src[0];
+            src += 2;
 
             bit >>= 1;
-            if (bit == 0) { bit = 0x80; mIdx++; }
+            if (bit == 0) { bit = 0x80; mask++; }
         }
     }
 
-    /* Clear padding bits in the last mask byte if width%8 != 0 */
-    if ((width & 7) != 0)
-    {
-        dstMask[maskBytes - 1] &= (unsigned char)(0xFF << (8 - (width & 7)));
-    }
-
-    /* Copy result back to caller’s buffer */
-    memcpy(data, tmp, (word)outBytes);
+    /* Copy result back to caller's buffer */
+    memcpy(data, tmp, outBytes);
 
     MemFree(tmpHan);
 }
