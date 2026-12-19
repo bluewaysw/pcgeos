@@ -1,4 +1,4 @@
-/* PC/GEOS direct-output Inflate API and history management, phase 7.
+/* PC/GEOS direct-output Inflate API and history management.
  * Original Inflate: Copyright (C) 1995-1998 Mark Adler.
  * Modified source; distribution terms see zlib.h.
  */
@@ -9,16 +9,18 @@
 /* Smallest history block. The block doubles up to windowSize. */
 #define ZI_MIN_HISTORY 1024U
 
-/* Stream message outlives this movable resource. */
+/* Error text in dgroup: the stream message outlives this movable resource */
 static char ziErrorMessage[] = "invalid zlib header or checksum";
 
-/* A stable state pointer is required by the existing public ABI. */
+/* Check the stream and its state. The public ABI requires a stable */
+/* state pointer. */
 static Boolean validState(z_streamp z)
 {
     return z != Z_NULL && z->state != Z_NULL &&
            z->zalloc != Z_NULL && z->zfree != Z_NULL;
 }
 
+/* Free the history and the dynamic table blocks */
 static void releaseWork(ZInflate FAR *s)
 {
     zMemFreeBlock(&s->owner, &s->window);
@@ -26,6 +28,7 @@ static void releaseWork(ZInflate FAR *s)
     zMemFreeBlock(&s->owner, &s->lengths);
 }
 
+/* Set the state and the stream counters to the start of a new stream */
 static void resetState(z_streamp z, ZInflate FAR *s)
 {
     s->mode = s->raw ? ZI_BLOCK : ZI_HEAD;
@@ -43,6 +46,8 @@ static void resetState(z_streamp z, ZInflate FAR *s)
     z->data_type = Z_UNKNOWN;
 }
 
+/* Initialize a stream for inflate. A negative w means a raw stream */
+/* without zlib header and trailer. */
 int ZEXPORT inflateInit2_(z_streamp z, int w, const char *version,
                           int stream_size)
 {
@@ -54,6 +59,8 @@ int ZEXPORT inflateInit2_(z_streamp z, int w, const char *version,
     z->msg = Z_NULL;
     z->state = Z_NULL;
     if ((w < 8 || w > 15) && (w > -8 || w < -15)) return Z_STREAM_ERROR;
+
+    /* Allocate the state; the work blocks follow when they are necessary */
     zMemInit(&owner, z);
     s = (ZInflate FAR *)zMemAllocState(&owner, sizeof(ZInflate));
     if (s == Z_NULL) return Z_MEM_ERROR;
@@ -66,12 +73,14 @@ int ZEXPORT inflateInit2_(z_streamp z, int w, const char *version,
     return Z_OK;
 }
 
+/* Initialize a stream for inflate with the largest window */
 int ZEXPORT inflateInit_(z_streamp z, const char *version, int stream_size)
 {
     /* Decode the complete Deflate format independently of encoder limits. */
     return inflateInit2_(z, DEF_WBITS, version, stream_size);
 }
 
+/* Start a new stream with the same parameters and free the work blocks */
 int ZEXPORT inflateReset(z_streamp z)
 {
     ZInflate FAR *s;
@@ -82,6 +91,7 @@ int ZEXPORT inflateReset(z_streamp z)
     return Z_OK;
 }
 
+/* Free all memory of the stream */
 int ZEXPORT inflateEnd(z_streamp z)
 {
     ZInflate FAR *s;
@@ -125,8 +135,9 @@ fail:
     return Z_MEM_ERROR;
 }
 
-/* Store only the suffix needed for subsequent calls. Never lock a history
- * block across a public call; even the first allocation is deferred. */
+/* Add count output bytes to the history ring. Store only the suffix */
+/* needed for subsequent calls. Never lock a history block across a public */
+/* call; even the first allocation is deferred. */
 static int saveHistory(ZInflate FAR *s, const Bytef *out, word count)
 {
     Bytef *window;
@@ -141,9 +152,12 @@ static int saveHistory(ZInflate FAR *s, const Bytef *out, word count)
         rc = growHistory(s, need);
         if (rc != Z_OK) return rc;
     }
+
+    /* The caller unlocks the block before it returns */
     window = s->window.locked ? (Bytef *)s->window.pointer :
              (Bytef *)zMemLockBlock(&s->window);
     if (window == Z_NULL) return Z_MEM_ERROR;
+    /* Keep the last windowSize bytes, or add the bytes to the ring */
     if (count >= s->windowSize) {
         zmemcpy(window, out + (count - s->windowSize), s->windowSize);
         s->writePos = 0;
@@ -160,10 +174,12 @@ static int saveHistory(ZInflate FAR *s, const Bytef *out, word count)
     return Z_OK;
 }
 
-/* The bit reader never speculatively consumes a whole trailing byte at EOB.
- * Header and checksum bytes are therefore read directly from next_in. */
+/* Read the next input byte. The bit reader never speculatively consumes a */
+/* whole trailing byte at EOB. Header and checksum bytes are therefore read */
+/* directly from next_in. */
 #define ZI_NEXT(z) (--(z)->avail_in, ++(z)->total_in, *(z)->next_in++)
 
+/* Decompress as much data as possible into the output buffer */
 int ZEXPORT inflate(z_streamp z, int flush)
 {
     ZInflate FAR *s;
@@ -176,6 +192,8 @@ int ZEXPORT inflate(z_streamp z, int flush)
     if (!validState(z) || z->next_out == Z_NULL ||
         (z->next_in == Z_NULL && z->avail_in) ||
         flush < Z_NO_FLUSH || flush > Z_FINISH) return Z_STREAM_ERROR;
+
+    /* A finished or failed stream gives the same result again */
     s = ZI_STATE(z);
     if (s->mode == ZI_DONE) return Z_STREAM_END;
     if (s->mode == ZI_BAD || s->mode == ZI_SYNC) return Z_DATA_ERROR;
@@ -219,6 +237,8 @@ int ZEXPORT inflate(z_streamp z, int flush)
             return Z_STREAM_ERROR;
         }
     }
+
+    /* Decode blocks, update the checksum and keep the history */
     if (s->mode < ZI_TRAILER) {
         rc = zInfDecode(z, s);
         produced = (word)(initialOut - z->avail_out);
@@ -236,6 +256,8 @@ int ZEXPORT inflate(z_streamp z, int flush)
         /* No history is required after the last block. */
         releaseWork(s);
     }
+
+    /* Read and check the Adler-32 trailer */
     if (s->mode == ZI_TRAILER) {
         while (s->count < 4) {
             if (!z->avail_in) goto leave;
@@ -252,6 +274,8 @@ bad:
     z->msg = ziErrorMessage;
     rc = Z_DATA_ERROR;
 leave:
+    /* Never keep a block locked across the public call. After an error */
+    /* the work blocks are not necessary any more. */
     if (s->window.locked) zMemUnlockBlock(&s->window);
     if (rc == Z_MEM_ERROR) {
         s->mode = ZI_MEM;
@@ -264,6 +288,7 @@ leave:
     return rc;
 }
 
+/* Set the preset dictionary after inflate() returned Z_NEED_DICT */
 int ZEXPORT inflateSetDictionary(z_streamp z, const Bytef *dictionary,
                                  uInt dictLength)
 {
@@ -283,6 +308,7 @@ int ZEXPORT inflateSetDictionary(z_streamp z, const Bytef *dictionary,
     return Z_OK;
 }
 
+/* Skip input until the next full flush point (00 00 FF FF) */
 int ZEXPORT inflateSync(z_streamp z)
 {
     ZInflate FAR *s;
@@ -292,6 +318,7 @@ int ZEXPORT inflateSync(z_streamp z)
         return Z_STREAM_ERROR;
     s = ZI_STATE(z);
     if (s->syncForbidden) return Z_DATA_ERROR;
+    /* The first call drops the bits of a partial byte */
     if (s->mode != ZI_SYNC) {
         s->hold >>= s->bits & 7;
         s->bits &= (word)~7U;
@@ -310,6 +337,8 @@ int ZEXPORT inflateSync(z_streamp z)
         else s->syncMark = 4 - s->syncMark;
     }
     if (s->syncMark != 4) return Z_DATA_ERROR;
+
+    /* Continue with a new block, but keep the stream counters */
     totalIn = z->total_in;
     totalOut = z->total_out;
     releaseWork(s);
@@ -322,6 +351,8 @@ int ZEXPORT inflateSync(z_streamp z)
     return Z_OK;
 }
 
+/* Return 1 if inflate stopped at a sync point: in the header of a stored */
+/* block, before its length, with no bits left in hold */
 int ZEXPORT inflateSyncPoint(z_streamp z)
 {
     ZInflate FAR *s;

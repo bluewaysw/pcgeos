@@ -1,4 +1,4 @@
-/* PC/GEOS zlib memory management, modernization phase 6.
+/* PC/GEOS zlib memory management.
  * Default pointer allocator derived from zutil.c, Copyright (C) 1995-1998
  * Jean-loup Gailly. For distribution terms see zlib.h. Modified for PC/GEOS.
  */
@@ -9,12 +9,12 @@
 #include <Ansi/stdlib.h>
 #include <Ansi/string.h>
 
-/* GEOS heap allocations are segment-sized. Check before narrowing. */
+/* A GEOS heap block is at most one segment. Check before narrowing. */
 #define ZMEM_MAX_BYTES 65535UL
 
-/* Keep the existing default callback retry policy. Native movable blocks
- * below do not retry in a sleep loop; allocation failure is returned.
- */
+/* Default allocation callback of z_stream. It keeps the retry policy of */
+/* the old library: up to 10 tries with a short sleep. The native movable */
+/* blocks below do not retry, they return the allocation error. */
 voidpf zcalloc(voidpf opaque, uInt items, uInt size)
 {
     unsigned retries = 10;
@@ -33,20 +33,21 @@ voidpf zcalloc(voidpf opaque, uInt items, uInt size)
     return Z_NULL;
 }
 
+/* Default free callback of z_stream */
 void zcfree(voidpf opaque, voidpf ptr)
 {
     (void)opaque;
     free(ptr);
 }
 
-/* Callbacks may live in movable code resources. Retain the existing cdecl
- * trampoline convention; a host test shim can exercise the direct calls.
- */
+/* The callbacks can be in movable code resources: call them through the */
+/* cdecl trampoline as before. A host test calls them directly. */
 #ifdef __GEOS__
 typedef voidpf (*ZAllocCall)(voidpf, voidpf, uInt, uInt);
 typedef void (*ZFreeCall)(voidpf, voidpf, voidpf);
 #endif
 
+/* Call the allocation callback of the owner */
 static voidpf callAlloc(const ZMemory *owner, uInt items, uInt size)
 {
 #ifdef __GEOS__
@@ -57,6 +58,7 @@ static voidpf callAlloc(const ZMemory *owner, uInt items, uInt size)
 #endif
 }
 
+/* Call the free callback of the owner */
 static void callFree(const ZMemory *owner, voidpf ptr)
 {
 #ifdef __GEOS__
@@ -67,6 +69,8 @@ static void callFree(const ZMemory *owner, voidpf ptr)
 #endif
 }
 
+/* Set the default callbacks in the stream if necessary and fill the owner. */
+/* Native blocks are used only if the caller gave no callback. */
 void zMemInit(ZMemory *owner, z_streamp stream)
 {
     owner->nativeBlocks = (stream->zalloc == Z_NULL &&
@@ -82,6 +86,7 @@ void zMemInit(ZMemory *owner, z_streamp stream)
     owner->opaque = stream->opaque;
 }
 
+/* Allocate the zero-filled stream state through the callback */
 voidpf zMemAllocState(const ZMemory *owner, word size)
 {
     voidpf ptr;
@@ -95,12 +100,15 @@ voidpf zMemAllocState(const ZMemory *owner, word size)
     return ptr;
 }
 
+/* Free the stream state. NULL is permitted. */
 void zMemFreeState(const ZMemory *owner, voidpf state)
 {
     if (state != Z_NULL)
         callFree(owner, state);
 }
 
+/* Allocate one work block of items * itemSize bytes into an empty */
+/* descriptor. The block is not locked after the call. */
 int zMemAllocBlock(const ZMemory *owner, ZBlock *block,
                    uInt items, uInt itemSize, Boolean clear)
 {
@@ -136,6 +144,8 @@ int zMemAllocBlock(const ZMemory *owner, ZBlock *block,
     return Z_OK;
 }
 
+/* Lock a block and return its pointer. It returns NULL for an empty or */
+/* already locked block, and if MemLock fails. */
 voidpf zMemLockBlock(ZBlock *block)
 {
     if (block->size == 0 || block->locked)
@@ -149,6 +159,7 @@ voidpf zMemLockBlock(ZBlock *block)
     return block->pointer;
 }
 
+/* Unlock a block. An unlocked block is ignored. */
 void zMemUnlockBlock(ZBlock *block)
 {
     if (!block->locked)
@@ -160,6 +171,7 @@ void zMemUnlockBlock(ZBlock *block)
     block->locked = FALSE;
 }
 
+/* Free a block (also a locked one) and empty the descriptor */
 void zMemFreeBlock(const ZMemory *owner, ZBlock *block)
 {
     if (block->size == 0)
@@ -175,12 +187,14 @@ void zMemFreeBlock(const ZMemory *owner, ZBlock *block)
     block->locked = FALSE;
 }
 
+/* Unlock count blocks of an array */
 void zMemUnlockBlocks(ZBlock *blocks, word count)
 {
     while (count != 0)
         zMemUnlockBlock(&blocks[--count]);
 }
 
+/* Free count blocks of an array */
 void zMemFreeBlocks(const ZMemory *owner, ZBlock *blocks, word count)
 {
     while (count != 0)
@@ -209,7 +223,8 @@ static int copyBlock(ZBlock *dest, ZBlock *source)
     return Z_OK;
 }
 
-/* The deflate codec validates the parameters before the first call. */
+/* Calculate the size of each deflate work block. The deflate codec */
+/* validates the parameters before the first call. */
 static void deflateSizes(int windowBits, int memLevel, word pendingExtra,
                          word *sizes)
 {
@@ -221,6 +236,7 @@ static void deflateSizes(int windowBits, int memLevel, word pendingExtra,
     sizes[ZMEM_PENDING] += pendingExtra;
 }
 
+/* Allocate the deflate work blocks, all or none */
 static int allocDeflateBlocks(const ZMemory *owner, ZBlock *blocks,
                               int windowBits, int memLevel, word pendingExtra,
                               Boolean clear, Boolean hashes)
@@ -247,6 +263,7 @@ static int allocDeflateBlocks(const ZMemory *owner, ZBlock *blocks,
     return Z_OK;
 }
 
+/* Allocate zero-filled deflate work blocks */
 int zMemAllocDeflateWork(const ZMemory *owner, ZBlock *blocks,
                          int windowBits, int memLevel, word pendingExtra,
                          Boolean hashes)
@@ -255,13 +272,14 @@ int zMemAllocDeflateWork(const ZMemory *owner, ZBlock *blocks,
                               TRUE, hashes);
 }
 
+/* Copy the deflate work blocks of source into new blocks in dest */
 int zMemCopyDeflateWork(const ZMemory *owner, ZBlock *dest, ZBlock *source,
                         int windowBits, int memLevel, word pendingExtra)
 {
     word i;
     int result;
 
-    /* Each byte is overwritten by copyBlock before publication. */
+    /* No zero fill: copyBlock overwrites each byte before use */
     result = allocDeflateBlocks(owner, dest, windowBits, memLevel, pendingExtra,
                                 FALSE, source[ZMEM_HEAD].size != 0);
     if (result != Z_OK)

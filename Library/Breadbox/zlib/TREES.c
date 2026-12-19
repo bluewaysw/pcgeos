@@ -1,37 +1,29 @@
-/* Altered for PC/GEOS, modernization phase 8, based on zlib 1.4.
- * Public GEOS ABI retained; movable work buffers and resource-local hot paths.
- */
+/* Altered for PC/GEOS, based on zlib 1.4. The public GEOS ABI is the */
+/* same; movable work buffers and resource-local hot paths. */
 /* trees.c -- output deflated data using Huffman coding
  * Copyright (C) 1995-2026 Jean-loup Gailly
  * detect_data_type() function provided freely by Cosmin Truta, 2006
  * For conditions of distribution and use, see copyright notice in zlib.h
  */
 
-/*
- *  ALGORITHM
- *
- *      The "deflation" process uses several Huffman trees. The more
- *      common source values are represented by shorter bit sequences.
- *
- *      Each code tree is stored in a compressed form which is itself
- * a Huffman encoding of the lengths of all the code strings (in
- * ascending order by source values).  The actual code strings are
- * reconstructed from the lengths in the inflate process, as described
- * in the deflate specification.
- *
- *  REFERENCES
- *
- *      Deutsch, L.P.,"'Deflate' Compressed Data Format Specification".
- *      Available in ftp.uu.net:/pub/archiving/zip/doc/deflate-1.1.doc
- *
- *      Storer, James A.
- *          Data Compression:  Methods and Theory, pp. 49-50.
- *          Computer Science Press, 1988.  ISBN 0-7167-8156-5.
- *
- *      Sedgewick, R.
- *          Algorithms, p290.
- *          Addison-Wesley, 1983. ISBN 0-201-06672-6.
- */
+/* ALGORITHM */
+/* The "deflation" process uses several Huffman trees. The more common */
+/* source values are represented by shorter bit sequences. */
+/* Each code tree is stored in a compressed form which is itself a Huffman */
+/* encoding of the lengths of all the code strings (in ascending order by */
+/* source values). The actual code strings are reconstructed from the */
+/* lengths in the inflate process, as described in the deflate */
+/* specification. */
+
+/* REFERENCES */
+/* Deutsch, L.P.,"'Deflate' Compressed Data Format Specification". */
+/* Available in ftp.uu.net:/pub/archiving/zip/doc/deflate-1.1.doc */
+/* Storer, James A. */
+/* Data Compression: Methods and Theory, pp. 49-50. */
+/* Computer Science Press, 1988. ISBN 0-7167-8156-5. */
+/* Sedgewick, R. */
+/* Algorithms, p290. */
+/* Addison-Wesley, 1983. ISBN 0-201-06672-6. */
 
 /* @(#) $Id$ */
 
@@ -41,9 +33,7 @@
 #include "zdbits.h"
 
 
-/* ===========================================================================
- * Constants
- */
+/* Constants */
 
 static const uch extra_lbits[LENGTH_CODES] /* extra bits for each length code */
    = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
@@ -54,34 +44,33 @@ static const uch extra_dbits[D_CODES] /* extra bits for each distance code */
 static const uch extra_blbits[BL_CODES]/* extra bits for each bit length code */
    = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,3,7};
 
+/* The lengths of the bit length codes are sent in order of decreasing */
+/* probability, to avoid transmitting the lengths for unused bit length */
+/* codes. */
 static const uch bl_order[BL_CODES]
    = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
-/* The lengths of the bit length codes are sent in order of decreasing
- * probability, to avoid transmitting the lengths for unused bit length codes.
- */
 
-/* ===========================================================================
- * Local data. These are initialized only once.
- */
+/* Local data. These are constant tables in the code resource. */
 
-/* Only the encoder uses this table. At windowBits <= 14, distance-1
- * is <= 16383, hence the maximum index is 256 + 127. Inflate's 32 KiB
- * window is independent and its tables are not affected. */
+/* Only the encoder uses this table. At windowBits <= 14, distance-1 is <= */
+/* 16383, hence the maximum index is 256 + 127. Inflate's 32 KiB window is */
+/* independent and its tables are not affected. */
 #if MAX_WBITS <= 14
 #define DIST_CODE_LEN 384
 #else
 #define DIST_CODE_LEN 512
 #endif
 
+/* Static trees and the code tables (generated with -DGEN_TREES_H) */
 #  include "trees.h"
 
-/* Map a distance - 1 to a distance code. The argument must not have side
- * effects. _dist_code[256] and _dist_code[257] are never used. */
+/* Map a distance - 1 to a distance code. The argument must not have side */
+/* effects. _dist_code[256] and _dist_code[257] are never used. */
 #define d_code(dist) \
    ((dist) < 256 ? _dist_code[dist] : _dist_code[256+((dist)>>7)])
 
-/* Block headers and alignment are not per symbol: share one copy of the
- * bit writer here. compress_block uses its own local writer. */
+/* Block headers and alignment are not per symbol: share one copy of the bit */
+/* writer here. compress_block uses its own local writer. */
 static void blockBits(deflate_state *s, unsigned value, int length)
 {
     send_bits(s, value, length);
@@ -89,9 +78,7 @@ static void blockBits(deflate_state *s, unsigned value, int length)
 #undef send_bits
 #define send_bits(s, value, length) blockBits((s), (value), (length))
 
-/* ===========================================================================
- * Flush the bit buffer, keeping at most 7 bits in it.
- */
+/* Flush the bit buffer, keeping at most 7 bits in it. */
 static void bi_flush(deflate_state *s) {
     if (s->bi_valid == 16) {
         put_short(s, s->bi_buf);
@@ -104,9 +91,7 @@ static void bi_flush(deflate_state *s) {
     }
 }
 
-/* ===========================================================================
- * Flush the bit buffer and align the output on a byte boundary
- */
+/* Flush the bit buffer and align the output on a byte boundary */
 static void bi_windup(deflate_state *s) {
     if (s->bi_valid > 8) {
         put_short(s, s->bi_buf);
@@ -129,9 +114,7 @@ static void bindTrees(deflate_state *s) {
     s->depth = trees->depth;
 }
 
-/* ===========================================================================
- * Initialize the various 'constant' tables.
- */
+/* Initialize a new block: clear the frequencies of all trees */
 static void init_block(deflate_state *s) {
     int n; /* iterates over tree elements */
     ct_data *tree;
@@ -149,9 +132,7 @@ static void init_block(deflate_state *s) {
     s->sym_next = 0;
 }
 
-/* ===========================================================================
- * Initialize the tree data structures for a new zlib stream.
- */
+/* Initialize the tree data structures for a new zlib stream. */
 void ZLIB_INTERNAL _tr_init(deflate_state *s) {
 
     bindTrees(s);
@@ -166,9 +147,7 @@ void ZLIB_INTERNAL _tr_init(deflate_state *s) {
     init_block(s);
 }
 
-/* ===========================================================================
- * Send a stored block
- */
+/* Send a stored block */
 void ZLIB_INTERNAL _tr_stored_block(deflate_state *s, charf *buf,
                                     ulg stored_len, int last) {
     send_bits(s, (STORED_BLOCK<<1) + last, 3);  /* send block type */
@@ -180,27 +159,22 @@ void ZLIB_INTERNAL _tr_stored_block(deflate_state *s, charf *buf,
     s->pending += stored_len;
 }
 
-/* ===========================================================================
- * Flush the bits in the bit buffer to pending output (leaves at most 7 bits)
- */
+/* Flush the bits in the bit buffer to pending output (leaves at most 7 */
+/* bits) */
 void ZLIB_INTERNAL _tr_flush_bits(deflate_state *s) {
     bi_flush(s);
 }
 
-/* ===========================================================================
- * Send one empty static block to give enough lookahead for inflate.
- * This takes 10 bits, of which 7 may remain in the bit buffer.
- */
+/* Send one empty static block to give enough lookahead for inflate. This */
+/* takes 10 bits, of which 7 may remain in the bit buffer. */
 void ZLIB_INTERNAL _tr_align(deflate_state *s) {
     send_bits(s, STATIC_TREES<<1, 3);
     send_code(s, END_BLOCK, static_ltree);
     bi_flush(s);
 }
 
-/* ===========================================================================
- * Count the length and distance codes of the current block. The tally
- * stores only the symbols; literal frequencies are counted there.
- */
+/* Count the length and distance codes of the current block. The tally */
+/* stores only the symbols; literal frequencies are counted there. */
 static void count_matches(deflate_state *s) {
     uchf *sym = s->sym_buf;
     unsigned end = s->sym_next;
@@ -218,8 +192,8 @@ static void count_matches(deflate_state *s) {
     }
 }
 
-/* Bit writer on local copies of bi_buf, bi_valid and the pending pointer.
- * Same result as send_bits; the state is written back once per block. */
+/* Bit writer on local copies of bi_buf, bi_valid and the pending pointer. */
+/* Same result as send_bits; the state is written back once per block. */
 #define put_bits(value, length) { \
     int len_ = (length); \
     unsigned val_ = (unsigned)(value); \
@@ -235,11 +209,11 @@ static void count_matches(deflate_state *s) {
         bv += len_; \
     } \
 }
+
+/* Send the code of symbol c of a tree */
 #define put_code(c, tree) put_bits(tree[c].Code, tree[c].Len)
 
-/* ===========================================================================
- * Send the block data compressed using the given Huffman trees
- */
+/* Send the block data compressed using the given Huffman trees */
 static void compress_block(deflate_state *s, const ct_data *ltree,
                           const ct_data *dtree) {
     unsigned dist;      /* distance of matched string */
@@ -297,23 +271,8 @@ static void compress_block(deflate_state *s, const ct_data *ltree,
 #undef put_code
 #undef put_bits
 
-/* ===========================================================================
- * Check if the data type is TEXT or BINARY, using the following algorithm:
- * - TEXT if the two conditions below are satisfied:
- *    a) There are no non-portable control characters belonging to the
- *       "block list" (0..6, 14..25, 28..31).
- *    b) There is at least one printable character belonging to the
- *       "allow list" (9 {TAB}, 10 {LF}, 13 {CR}, 32..255).
- * - BINARY otherwise.
- * - The following partially-portable control characters form a
- *   "gray list" that is ignored in this detection algorithm:
- *   (7 {BEL}, 8 {BS}, 11 {VT}, 12 {FF}, 26 {SUB}, 27 {ESC}).
- * IN assertion: the fields Freq of dyn_ltree are set.
- */
-/* ===========================================================================
- * Determine the best encoding for the current block: dynamic trees, static
- * trees or store, and write out the encoded block.
- */
+/* Determine the best encoding for the current block: dynamic trees, static */
+/* trees or store, and write out the encoded block. */
 void ZLIB_INTERNAL _tr_flush_block(deflate_state *s, charf *buf,
                                    ulg stored_len, int last) {
     ulg opt_lenb, static_lenb; /* opt_len and static_len in bytes */
@@ -324,8 +283,8 @@ void ZLIB_INTERNAL _tr_flush_block(deflate_state *s, charf *buf,
     /* Build the Huffman trees unless a stored block is forced */
     if (s->level > 0) {
 
-        /* The caller resource remains locked while the builder uses these
-         * descriptors. Do not retain their addresses between API calls. */
+        /* The caller resource remains locked while the builder uses these */
+        /* descriptors. Do not retain their addresses between API calls. */
         static_tree_desc ldesc, ddesc, bdesc;
         count_matches(s);
         ldesc.static_tree = static_ltree;
@@ -367,14 +326,13 @@ void ZLIB_INTERNAL _tr_flush_block(deflate_state *s, charf *buf,
         opt_lenb = static_lenb = stored_len + 5; /* force a stored block */
     }
 
+    /* 4: two words for the lengths */
     if (stored_len + 4 <= opt_lenb && buf != (char*)0) {
-                       /* 4: two words for the lengths */
-        /* The test buf != NULL is only necessary if LIT_BUFSIZE > WSIZE.
-         * Otherwise we can't have processed more than WSIZE input bytes since
-         * the last block flush, because compression would have been
-         * successful. If LIT_BUFSIZE <= WSIZE, it is never too late to
-         * transform a block into a stored block.
-         */
+        /* The test buf != NULL is only necessary if LIT_BUFSIZE > WSIZE. */
+        /* Otherwise we can't have processed more than WSIZE input bytes */
+        /* since the last block flush, because compression would have been */
+        /* successful. If LIT_BUFSIZE <= WSIZE, it is never too late to */
+        /* transform a block into a stored block. */
         _tr_stored_block(s, buf, stored_len, last);
 
     } else if (static_lenb == opt_lenb) {
@@ -389,9 +347,8 @@ void ZLIB_INTERNAL _tr_flush_block(deflate_state *s, charf *buf,
                        (const ct_data *)s->dyn_dtree);
     }
     Assert (s->compressed_len == s->bits_sent, "bad compressed size");
-    /* The above check is made mod 2^32, for files larger than 512 MB
-     * and uLong implemented on 32 bits.
-     */
+    /* The above check is made mod 2^32, for files larger than 512 MB and */
+    /* uLong implemented on 32 bits. */
     init_block(s);
 
     if (last) {

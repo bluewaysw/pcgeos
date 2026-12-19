@@ -1,6 +1,5 @@
-/* Altered for PC/GEOS, modernization phase 8, based on zlib 1.4.
- * Public GEOS ABI retained; movable work buffers and resource-local hot paths.
- */
+/* Altered for PC/GEOS, based on zlib 1.4. The public GEOS ABI is the */
+/* same; movable work buffers and resource-local hot paths. */
 /* Stored and Huffman-only encoders, from zlib 1.4 deflate.c.
  * Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler.
  * See zlib.h for distribution terms. */
@@ -14,42 +13,37 @@
 /* Minimum of a and b. */
 #define MIN(a, b) ((a) > (b) ? (b) : (a))
 
-/* ===========================================================================
- * Copy without compression as much as possible from the input stream, return
- * the current block state.
- *
- * No hash arrays exist in stored mode. The window retains history for a
- * subsequent deflateParams() transition to LZ77.
- *
- * deflate_stored() is written to minimize the number of times an input byte is
- * copied. It is most efficient with large input and output buffers, which
- * maximizes the opportunities to have a single copy from next_in to next_out.
- */
+/* Copy without compression as much as possible from the input stream, */
+/* return the current block state. */
+/* No hash arrays exist in stored mode. The window retains history for a */
+/* subsequent deflateParams() transition to LZ77. */
+/* deflate_stored() is written to minimize the number of times an input byte */
+/* is copied. It is most efficient with large input and output buffers, */
+/* which maximizes the opportunities to have a single copy from next_in to */
+/* next_out. */
 static block_state deflate_stored(deflate_state *s, int flush) {
-    /* Smallest worthy block size when not flushing or finishing. By default
-     * this is 32K. This can be as small as 507 bytes for memLevel == 1. For
-     * large input and output buffers, the stored block size will be larger.
-     */
+    /* Smallest worthy block size when not flushing or finishing. By default */
+    /* this is 32K. This can be as small as 507 bytes for memLevel == 1. For */
+    /* large input and output buffers, the stored block size will be larger. */
     unsigned min_block = (unsigned)(MIN(4 * s->lit_bufsize - 5, s->w_size));
 
-    /* Copy as many min_block or larger stored blocks directly to next_out as
-     * possible. If flushing, copy the remaining available input to next_out as
-     * stored blocks, if there is enough space.
-     */
+    /* Copy as many min_block or larger stored blocks directly to next_out */
+    /* as possible. If flushing, copy the remaining available input to */
+    /* next_out as stored blocks, if there is enough space. */
     int last = 0, all;
     unsigned len, left, have;
     z_streamp strm = s->strm;
     unsigned used = strm->avail_in;
     do {
-        /* Set len to the maximum size block that we can copy directly with the
-         * available input data and output space. Set left to how much of that
-         * would be copied from what's left in the window.
-         */
+        /* Set len to the maximum size block that we can copy directly with */
+        /* the available input data and output space. Set left to how much */
+        /* of that would be copied from what's left in the window. */
         len = MAX_STORED;       /* maximum deflate stored block length */
         have = ((unsigned)s->bi_valid + 42) >> 3;   /* bytes in header */
         if (strm->avail_out < have)          /* need room for header */
             break;
-            /* maximum stored block length that will fit in avail_out: */
+
+        /* maximum stored block length that will fit in avail_out: */
         have = strm->avail_out - have;
         left = (unsigned)(s->strstart - s->block_start);    /* window bytes */
         if (left < len && strm->avail_in < len - left)
@@ -60,19 +54,18 @@ static block_state deflate_stored(deflate_state *s, int flush) {
         /* all is true if len is all of the available input */
         all = len >= left && len - left == strm->avail_in;
 
-        /* If the stored block would be less than min_block in length, or if
-         * unable to copy all of the available input when flushing, then try
-         * copying to the window and the pending buffer instead. Also don't
-         * write an empty block when flushing -- deflate() does that.
-         */
+        /* If the stored block would be less than min_block in length, or if */
+        /* unable to copy all of the available input when flushing, then try */
+        /* copying to the window and the pending buffer instead. Also don't */
+        /* write an empty block when flushing -- deflate() does that. */
         if (len < min_block && ((len == 0 && flush != Z_FINISH) ||
                                 flush == Z_NO_FLUSH ||
                                 !all))
             break;
 
-        /* Make a dummy stored block in pending to get the header bytes,
-         * including any pending bits. This also updates the debugging counts.
-         */
+        /* Make a dummy stored block in pending to get the header bytes, */
+        /* including any pending bits. This also updates the debugging */
+        /* counts. */
         last = flush == Z_FINISH && all ? 1 : 0;
         _tr_stored_block(s, (char *)0, 0L, last);
 
@@ -98,9 +91,8 @@ static block_state deflate_stored(deflate_state *s, int flush) {
             len -= left;
         }
 
-        /* Copy uncompressed bytes directly from next_in to next_out, updating
-         * the check value.
-         */
+        /* Copy uncompressed bytes directly from next_in to next_out, */
+        /* updating the check value. */
         if (len) {
             read_buf(strm, strm->next_out, len);
             strm->next_out += len;
@@ -109,17 +101,15 @@ static block_state deflate_stored(deflate_state *s, int flush) {
         }
     } while (last == 0);
 
-    /* Update the sliding window with the last s->w_size bytes of the copied
-     * data, or append all of the copied data to the existing window if less
-     * than s->w_size bytes were copied. Also update the number of bytes to
-     * insert in the hash tables, in the event that deflateParams() switches to
-     * a non-zero compression level.
-     */
+    /* Update the sliding window with the last s->w_size bytes of the copied */
+    /* data, or append all of the copied data to the existing window if less */
+    /* than s->w_size bytes were copied. Also update the number of bytes to */
+    /* insert in the hash tables, in the event that deflateParams() switches */
+    /* to a non-zero compression level. */
     used -= strm->avail_in;      /* number of input bytes directly copied */
     if (used) {
-        /* If any input was used, then no unused input remains in the window,
-         * therefore s->block_start == s->strstart.
-         */
+        /* If any input was used, then no unused input remains in the */
+        /* window, therefore s->block_start == s->strstart. */
         if (used >= s->w_size) {    /* supplant the previous history */
             zmemcpy(s->window, strm->next_in - s->w_size, s->w_size);
             s->strstart = s->w_size;
@@ -173,13 +163,14 @@ static block_state deflate_stored(deflate_state *s, int flush) {
     if (s->high_water < s->strstart)
         s->high_water = s->strstart;
 
-    /* There was not enough avail_out to write a complete worthy or flushed
-     * stored block to next_out. Write a stored block to pending instead, if we
-     * have enough input for a worthy block, or if flushing and there is enough
-     * room for the remaining input as a stored block in the pending buffer.
-     */
+    /* There was not enough avail_out to write a complete worthy or flushed */
+    /* stored block to next_out. Write a stored block to pending instead, if */
+    /* we have enough input for a worthy block, or if flushing and there is */
+    /* enough room for the remaining input as a stored block in the pending */
+    /* buffer. */
     have = ((unsigned)s->bi_valid + 42) >> 3;   /* bytes in header */
-        /* maximum stored block length that will fit in pending: */
+
+    /* maximum stored block length that will fit in pending: */
     /* pending buffer = 4 * lit_bufsize <= 32768, always < MAX_STORED. */
     have = 4 * s->lit_bufsize - have;
     min_block = MIN(have, s->w_size);
@@ -199,7 +190,7 @@ static block_state deflate_stored(deflate_state *s, int flush) {
     return last ? finish_started : need_more;
 }
 
-/* Huffman-only mode: no match search or hash chains. */
+/* Huffman-only mode: no match search or hash chains. Each byte is a literal. */
 static block_state deflate_huff(deflate_state *s, int flush) {
     int bflush;             /* set if current block must be flushed */
 
@@ -232,6 +223,7 @@ static block_state deflate_huff(deflate_state *s, int flush) {
     return block_done;
 }
 
+/* Strategy for level 0 (stored) and Z_HUFFMAN_ONLY */
 block_state zdEncodeSimple(deflate_state *s, int flush) {
     if (s->level == 0) return deflate_stored(s, flush);
     return deflate_huff(s, flush);

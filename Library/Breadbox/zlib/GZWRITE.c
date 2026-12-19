@@ -5,6 +5,7 @@
 #include "zgzip.h"
 #include <stdarg.h>
 
+/* Write the compressed bytes of the I/O buffer to the file */
 static int drain(ZGzip *s, Byte *buf)
 {
     if (s->count && FileWrite(s->file, buf, s->count, FALSE) != s->count) {
@@ -15,12 +16,14 @@ static int drain(ZGzip *s, Byte *buf)
     return 1;
 }
 
+/* Set the free part of the I/O buffer as deflate output */
 static void bindOutput(ZGzip *s, Byte *buf)
 {
     s->stream.next_out = buf + s->count;
     s->stream.avail_out = ZG_BUFFER - s->count;
 }
 
+/* Remove the buffer pointers from the stream and unlock the I/O buffer */
 static void unbind(ZGzip *s)
 {
     s->stream.next_in = s->stream.next_out = Z_NULL;
@@ -28,6 +31,8 @@ static void unbind(ZGzip *s)
     zMemUnlockBlock(&s->buffer);
 }
 
+/* Compress len bytes (at most ZG_MAX_IO) and return the number of bytes */
+/* that were used */
 int ZEXPORT gzwrite(gzFile file, const voidp input, unsigned len)
 {
     ZGzip *s = (ZGzip *)file;
@@ -52,6 +57,8 @@ int ZEXPORT gzwrite(gzFile file, const voidp input, unsigned len)
         }
         s->count = ZG_BUFFER - s->stream.avail_out;
     }
+
+    /* CRC and size of the uncompressed data for the trailer */
     done = (word)len - s->stream.avail_in;
     if (done) s->crc = crc32(s->crc, (const Bytef *)input, done);
     s->position += done;
@@ -59,12 +66,14 @@ int ZEXPORT gzwrite(gzFile file, const voidp input, unsigned len)
     return (int)done;
 }
 
+/* Write one byte. It returns the byte, or -1 on an error. */
 int ZEXPORT gzputc(gzFile file, int c)
 {
     Byte b = (Byte)c;
     return gzwrite(file, &b, 1) == 1 ? b : -1;
 }
 
+/* Write a string without its terminator */
 int ZEXPORT gzputs(gzFile file, const char *text)
 {
     word len;
@@ -78,6 +87,7 @@ int ZEXPORT gzputs(gzFile file, const char *text)
     return gzwrite(file, (voidp)text, len) == len ? (int)len : -1;
 }
 
+/* Flush deflate with the given mode and write all output to the file. */
 /* A Z_BUF_ERROR with no output is the normal repeated-flush case. */
 int zgWriteFlush(ZGzip *s, int flush)
 {
@@ -110,6 +120,7 @@ int zgWriteFlush(ZGzip *s, int flush)
     return s->error;
 }
 
+/* Flush the stream and commit the file. Z_FINISH also writes the trailer. */
 int ZEXPORT gzflush(gzFile file, int flush)
 {
     ZGzip *s = (ZGzip *)file;
@@ -120,6 +131,7 @@ int ZEXPORT gzflush(gzFile file, int flush)
     return rc;
 }
 
+/* Change level and strategy. Pending output goes to the file first. */
 int ZEXPORT gzsetparams(gzFile file, int level, int strategy)
 {
     ZGzip *s = (ZGzip *)file;
@@ -150,12 +162,14 @@ int ZEXPORT gzsetparams(gzFile file, int level, int strategy)
     return rc;
 }
 
+/* Store a 32-bit value LSB first */
 static void putLong(Byte *buf, uLong value)
 {
     int i;
     for (i = 0; i < 4; ++i) { *buf++ = (Byte)value; value >>= 8; }
 }
 
+/* Finish the deflate stream and write the GZIP trailer (CRC and size), once */
 int zgWriteFinish(ZGzip *s)
 {
     Byte trailer[8];
@@ -172,6 +186,7 @@ int zgWriteFinish(ZGzip *s)
     return Z_OK;
 }
 
+/* Move a write stream forward to target: write zero bytes */
 int zgWriteSeek(ZGzip *s, uLong target)
 {
     Byte zeros[256];
@@ -186,26 +201,31 @@ int zgWriteSeek(ZGzip *s, uLong target)
     return 1;
 }
 
-/* Bounded SBCS GZIP formatting for PC/GEOS, phase 9.
- * The target stdio has no vsnprintf; do not call unbounded vsprintf.
- * GZIP remains a byte-oriented interface even in a DBCS build.
- * Supported: integer, character, string, percent, width/precision/flags.
- * Unsupported conversions fail without writing a partial formatted string.
- */
+/* Bounded SBCS GZIP formatting for PC/GEOS. The target stdio has no */
+/* vsnprintf; do not call unbounded vsprintf. GZIP remains a */
+/* byte-oriented interface even in a DBCS build. Supported: integer, */
+/* character, string, percent, width/precision/flags. Unsupported */
+/* conversions fail without writing a partial formatted string. */
 
+/* Largest formatted result */
 #define ZG_FORMAT_MAX 4095U
+
+/* Format flags */
 #define F_LEFT 1
 #define F_PLUS 2
 #define F_SPACE 4
 #define F_ZERO 8
 #define F_ALT 16
 
+/* Output of the formatter. length can grow above capacity: the first */
+/* pass only measures the result. */
 typedef struct {
     char *data;
     word length;
     word capacity;
 } FormatBuffer;
 
+/* Append text; copy it only if it fits into the buffer */
 static int append(FormatBuffer *b, const char *text, word length)
 {
     if (length > ZG_FORMAT_MAX - b->length) return 0;
@@ -216,6 +236,7 @@ static int append(FormatBuffer *b, const char *text, word length)
     return 1;
 }
 
+/* Append length copies of c; set them only if they fit into the buffer */
 static int pad(FormatBuffer *b, char c, word length)
 {
     if (length > ZG_FORMAT_MAX - b->length) return 0;
@@ -226,6 +247,7 @@ static int pad(FormatBuffer *b, char c, word length)
     return 1;
 }
 
+/* Read a decimal width or precision. It returns -1 for a too large value. */
 static int decimal(const char **format)
 {
     word n = 0;
@@ -236,6 +258,7 @@ static int decimal(const char **format)
     return (int)n;
 }
 
+/* Append a field: prefix, zeros and text, padded to width */
 static int field(FormatBuffer *b, const char *text, word n,
                  const char *prefix, word p, word zeros, word width, int flags)
 {
@@ -250,7 +273,7 @@ static int field(FormatBuffer *b, const char *text, word n,
     return !(flags & F_LEFT) || pad(b, ' ', spaces);
 }
 
-/* Use an unsigned magnitude so LONG_MIN never overflows. */
+/* Format an integer. Use an unsigned magnitude so LONG_MIN never overflows. */
 static int number(FormatBuffer *b, unsigned long value, unsigned base,
                   int upper, int negative, int signedValue, int flags,
                   int precision, word width)
@@ -279,6 +302,8 @@ static int number(FormatBuffer *b, unsigned long value, unsigned base,
     return field(b, p, n, prefix, plen, zeros, width, flags);
 }
 
+/* Format fmt with args into b. It returns 0 for an unsupported or too */
+/* large conversion. */
 static int formatText(FormatBuffer *b, const char *fmt, va_list args)
 {
     int flags, width, precision, length, c, neg;
@@ -296,6 +321,8 @@ static int formatText(FormatBuffer *b, const char *fmt, va_list args)
         }
         if (!append(b, start, (word)(fmt - start))) return 0;
         if (!*fmt) break;
+
+        /* Conversion: flags, width, precision, length and type */
         ++fmt;
         flags = 0;
         for (;;) {
@@ -360,6 +387,8 @@ flagsDone:
     return 1;
 }
 
+/* Write formatted text. A result of up to 128 bytes uses a stack buffer, */
+/* a larger one a buffer of the exact size. */
 int ZEXPORTVA gzprintf(gzFile file, const char *format, ...)
 {
     ZGzip *s = (ZGzip *)file;
@@ -376,8 +405,8 @@ int ZEXPORTVA gzprintf(gzFile file, const char *format, ...)
     va_end(args);
     if (!rc) return 0;
     if (b.length <= b.capacity) return gzwrite(file, small, b.length);
-    /* The first pass measured the complete result without overrunning
-     * the small buffer. Allocate exactly the required size, then render. */
+    /* The first pass measured the complete result without overrunning the */
+    /* small buffer. Allocate exactly the required size, then render. */
     b.capacity = b.length;
     b.data = (char *)zcalloc(Z_NULL, 1, b.capacity);
     if (!b.data) { s->error = Z_MEM_ERROR; return 0; }

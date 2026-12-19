@@ -3,13 +3,14 @@
  * For conditions of distribution and use, see copyright notice in zlib.h 
  */
 
-/* Modified for PC/GEOS, modernization phase 11A. */
+/* Modified for PC/GEOS. */
 
 #include "zlib.h"
 
-/* Standard CRC-32 table. Intentionally non-const storage with -zc:
- * the public get_crc_table() pointer must remain valid after return.
- * Neither the library nor its callers may modify this table. */
+/* Standard CRC-32 table. It is not const on purpose: with -zc a const */
+/* table goes into the code resource, but the pointer of get_crc_table() */
+/* must stay valid after the return. The library and the callers must not */
+/* change this table. */
 static uLongf crc_table[256] = {
   0x00000000L, 0x77073096L, 0xee0e612cL, 0x990951baL, 0x076dc419L,
   0x706af48fL, 0xe963a535L, 0x9e6495a3L, 0x0edb8832L, 0x79dcb8a4L,
@@ -65,19 +66,22 @@ static uLongf crc_table[256] = {
   0x2d02ef8dL
 };
 
+/* Return the CRC-32 table (permanent address in dgroup) */
 const uLongf * ZEXPORT get_crc_table(void)
 {
     return crc_table;
 }
 
-/* Keep the canonical, permanently addressable public table. Split the
- * running CRC into two 16-bit words: the per-byte shift and XOR then
- * operate on words instead of a 32-bit accumulator on the GEOS target.
- * x86 is little-endian: byte offset 4*i holds the low half of
- * crc_table[i] and offset 4*i+2 the high half. Read the halves directly,
- * so no 32-bit temporary is built and split again. */
-/* The word access below needs four-byte table entries. */
+/* The CRC step uses the public table, but keeps the running CRC in two */
+/* 16-bit words: the shift and XOR of each byte then operate on words, */
+/* not on a 32-bit value. x86 is little-endian: byte offset 4*i holds the */
+/* low half of crc_table[i] and offset 4*i+2 the high half. The step reads */
+/* the halves directly, thus no 32-bit value is built and split again. */
+
+/* The word access needs table entries of four bytes */
 typedef char CrcEntrySizeCheck[sizeof(crc_table[0]) == 4 ? 1 : -1];
+
+/* Add one byte to the CRC in lo and hi */
 #define CRC_STEP() do { \
     idx = (unsigned)((Byte)lo ^ *buf++) << 2; \
     lo = (unsigned short)((lo >> 8) | (hi << 8)) ^ \
@@ -87,6 +91,7 @@ typedef char CrcEntrySizeCheck[sizeof(crc_table[0]) == 4 ? 1 : -1];
 #define CRC_STEP2() CRC_STEP(); CRC_STEP()
 #define CRC_STEP4() CRC_STEP2(); CRC_STEP2()
 
+/* Update the CRC-32 with len bytes. A NULL buffer gives the start value 0. */
 uLong ZEXPORT crc32(uLong crc, const Bytef *buf, uInt len)
 {
     unsigned short lo, hi;
@@ -95,8 +100,10 @@ uLong ZEXPORT crc32(uLong crc, const Bytef *buf, uInt len)
     if (buf == Z_NULL)
         return 0UL;
 
+    /* Split the inverted CRC into two words */
     lo = (unsigned short)crc ^ 0xffffU;
     hi = (unsigned short)(crc >> 16) ^ 0xffffU;
+    /* Groups of 4 bytes, then the remaining bytes */
     while (len >= 4) {
         CRC_STEP4();
         len -= 4;

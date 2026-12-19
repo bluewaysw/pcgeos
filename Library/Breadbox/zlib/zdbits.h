@@ -2,22 +2,20 @@
  * See zlib.h for distribution terms. */
 #ifndef ZD_BITS_H
 #define ZD_BITS_H
-/* ===========================================================================
- * Output a short LSB first on the stream.
- * IN assertion: there is enough room in pendingBuf.
- */
+/* Output a short LSB first on the stream. */
+/* IN assertion: there is enough room in pendingBuf. */
 #define put_short(s, w) { \
     put_byte(s, (uch)((w) & 0xff)); \
     put_byte(s, (uch)((ush)(w) >> 8)); \
 }
 
-/* ===========================================================================
- * Send a value on a given number of bits.
- * IN assertion: length <= 16 and value fits in length bits.
- */
-
+/* Send the code of symbol c of a Huffman tree */
 #define send_code(s, c, tree) send_bits(s, tree[c].Code, tree[c].Len)
 
+
+/* Send a value on a given number of bits. */
+/* IN assertion: length <= 16 and value fits in length bits. */
+/* The arguments must not have side effects. */
 #define send_bits(s, value, length) \
 { int len = length;\
   if (s->bi_valid > (int)Buf_size - len) {\
@@ -32,8 +30,5 @@
     s->bi_valid += len;\
   }\
 }
-
-
-/* the arguments must not have side effects */
 
 #endif

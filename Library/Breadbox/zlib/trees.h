@@ -1,8 +1,9 @@
-/* Altered for PC/GEOS, modernization phase 8, based on zlib 1.4.
- * Public GEOS ABI retained; movable work buffers and resource-local hot paths.
- */
+/* Altered for PC/GEOS, based on zlib 1.4. The public GEOS ABI is the */
+/* same; movable work buffers and resource-local hot paths. */
 /* header created automatically with -DGEN_TREES_H */
 
+/* The static literal tree. Since the bit lengths are imposed, there is no */
+/* need for the L_CODES extra codes used during heap construction. */
 static const ct_data static_ltree[L_CODES+2] = {
 {{ 12},{  8}}, {{140},{  8}}, {{ 76},{  8}}, {{204},{  8}}, {{ 44},{  8}},
 {{172},{  8}}, {{108},{  8}}, {{236},{  8}}, {{ 28},{  8}}, {{156},{  8}},
@@ -64,6 +65,8 @@ static const ct_data static_ltree[L_CODES+2] = {
 {{163},{  8}}, {{ 99},{  8}}, {{227},{  8}}
 };
 
+/* The static distance tree. (Actually a trivial tree since all codes use */
+/* 5 bits.) */
 static const ct_data static_dtree[D_CODES] = {
 {{ 0},{ 5}}, {{16},{ 5}}, {{ 8},{ 5}}, {{24},{ 5}}, {{ 4},{ 5}},
 {{20},{ 5}}, {{12},{ 5}}, {{28},{ 5}}, {{ 2},{ 5}}, {{18},{ 5}},
@@ -74,6 +77,9 @@ static const ct_data static_dtree[D_CODES] = {
 };
 
 /* Only TREES.c uses these tables: with -zc they stay in its code resource. */
+/* Distance codes. The first 256 values correspond to the distances 3 .. */
+/* 258, the last 256 values correspond to the top 8 bits of the 15 bit */
+/* distances. In PC/GEOS only DIST_CODE_LEN values are kept. */
 static const uch _dist_code[DIST_CODE_LEN] = {
   0,  1,  2,  3,  4,  4,  5,  5,  6,  6,  6,  6,  7,  7,  7,  7,
   8,  8,  8,  8,  8,  8,  8,  8,  9,  9,  9,  9,  9,  9,  9,  9,
@@ -111,6 +117,7 @@ static const uch _dist_code[DIST_CODE_LEN] = {
 #endif
 };
 
+/* length code for each normalized match length (0 == MIN_MATCH) */
 static const uch _length_code[MAX_MATCH-MIN_MATCH+1]= {
  0,  1,  2,  3,  4,  5,  6,  7,  8,  8,  9,  9, 10, 10, 11, 11, 12, 12, 12, 12,
 13, 13, 13, 13, 14, 14, 14, 14, 15, 15, 15, 15, 16, 16, 16, 16, 16, 16, 16, 16,
@@ -127,11 +134,13 @@ static const uch _length_code[MAX_MATCH-MIN_MATCH+1]= {
 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 28
 };
 
+/* First normalized length for each code (0 = MIN_MATCH) */
 static const uch base_length[LENGTH_CODES] = {
 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56,
 64, 80, 96, 112, 128, 160, 192, 224, 0
 };
 
+/* First normalized distance for each code (0 = distance of 1) */
 static const int base_dist[D_CODES] = {
     0,     1,     2,     3,     4,     6,     8,    12,    16,    24,
    32,    48,    64,    96,   128,   192,   256,   384,   512,   768,

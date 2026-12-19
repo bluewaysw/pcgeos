@@ -3,15 +3,14 @@
  * For conditions of distribution and use, see copyright notice in zlib.h 
  */
 
-/* Modified for PC/GEOS, modernization phase 5. */
+/* Modified for PC/GEOS. */
 
 #include "zutil.h"
 
 
-/* Fixed data: these addresses can escape a movable code resource. */
-/* Keep the characters in fixed data, not a table of far pointers.
- * Offsets are compile-time constants and do not require pointer relocations.
- * The offset table is local to zError; returned pointers address zmessages. */
+/* Error texts in fixed data: the returned pointers can escape a movable */
+/* code resource. The texts are characters in one struct, not a table of */
+/* far pointers: the offsets are constants and need no relocations. */
 static struct ZErrorStrings {
     char dict[sizeof("need dictionary")];
     char end[sizeof("stream end")];
@@ -33,7 +32,11 @@ static struct ZErrorStrings {
     "buffer error",
     "incompatible version",
 };
+
+/* Version string in fixed data, for the same reason */
 static char zversion[] = ZLIB_VERSION;
+
+/* Offset of each error text in zmessages, by index Z_NEED_DICT - err */
 static const unsigned char zmsg_offsets[10] = {
     offsetof(struct ZErrorStrings, dict),
     offsetof(struct ZErrorStrings, end),
@@ -46,8 +49,11 @@ static const unsigned char zmsg_offsets[10] = {
     offsetof(struct ZErrorStrings, version),
     offsetof(struct ZErrorStrings, empty)
 };
+
+/* The offsets must fit in one byte */
 typedef char ZErrorOffsetFits[(sizeof(struct ZErrorStrings) <= 256) ? 1 : -1];
 
+/* Return the zlib version string */
 const char * ZEXPORT zlibVersion(void)
 {
     return zversion;
@@ -60,6 +66,7 @@ const char * ZEXPORT zlibVersion(void)
 #  endif
 int z_verbose = verbose;
 
+/* Write a debug message and stop the program (host DEBUG build only) */
 void z_error(char *m)
 {
     fprintf(stderr, "%s\n", m);
@@ -67,9 +74,8 @@ void z_error(char *m)
 }
 #endif
 
-/* exported to allow conversion of error code to string for compress() and
- * uncompress()
- */
+/* Convert an error code to a text, e.g. for the result of compress() and */
+/* uncompress(). An unknown code gives an empty text. */
 const char * ZEXPORT zError(int err)
 {
     unsigned index;
@@ -81,6 +87,7 @@ const char * ZEXPORT zError(int err)
 
 #ifndef HAVE_MEMCPY
 
+/* Copy len bytes (only without HAVE_MEMCPY) */
 void zmemcpy(Bytef *dest, const Bytef *source, uInt len)
 {
     if (len == 0) return;
@@ -89,6 +96,7 @@ void zmemcpy(Bytef *dest, const Bytef *source, uInt len)
     } while (--len != 0);
 }
 
+/* Compare len bytes: 0 if equal, else -1 or 1 */
 int zmemcmp(const Bytef *s1, const Bytef *s2, uInt len)
 {
     uInt j;
@@ -99,6 +107,7 @@ int zmemcmp(const Bytef *s1, const Bytef *s2, uInt len)
     return 0;
 }
 
+/* Set len bytes to zero */
 void zmemzero(Bytef *dest, uInt len)
 {
     if (len == 0) return;
@@ -108,18 +117,19 @@ void zmemzero(Bytef *dest, uInt len)
 }
 #endif
 
-/* Default pointer allocation is implemented in ZMEMORY.c (phase 6). */
+/* The default allocation functions zcalloc and zcfree are in ZMEMORY.c */
 
 /* compress.c -- compress a memory buffer
  * Copyright (C) 1995-1998 Jean-loup Gailly.
  * For conditions of distribution and use, see copyright notice in zlib.h 
  */
 
-/* Modified for PC/GEOS, modernization phase 5. */
+/* Modified for PC/GEOS. */
 
-/* One-shot API: the caller's buffers must each fit in one segment.
- * Larger streams use the streaming API with separate input/output buffers.
- */
+/* One-shot API: each buffer of the caller must fit in one segment. */
+/* For larger data, use the streaming API with separate buffers. */
+/* Compress source into dest with the given level. On return, *destLen */
+/* is the compressed size. */
 int ZEXPORT compress2(Bytef *dest, uLongf *destLen,
                       const Bytef *source, uLong sourceLen, int level)
 {
@@ -156,6 +166,7 @@ int ZEXPORT compress2(Bytef *dest, uLongf *destLen,
     return deflateEnd(&stream);
 }
 
+/* Compress with the default level */
 int ZEXPORT compress(Bytef *dest, uLongf *destLen,
                      const Bytef *source, uLong sourceLen)
 {
@@ -167,11 +178,11 @@ int ZEXPORT compress(Bytef *dest, uLongf *destLen,
  * For conditions of distribution and use, see copyright notice in zlib.h 
  */
 
-/* Modified for PC/GEOS, modernization phase 5. */
+/* Modified for PC/GEOS. */
 
-/* One-shot API: the caller's buffers must each fit in one segment.
- * Larger streams use the streaming API with separate input/output buffers.
- */
+/* One-shot API: each buffer of the caller must fit in one segment. */
+/* For larger data, use the streaming API with separate buffers. */
+/* Decompress source into dest. On return, *destLen is the size of the data. */
 int ZEXPORT uncompress(Bytef *dest, uLongf *destLen,
                        const Bytef *source, uLong sourceLen)
 {

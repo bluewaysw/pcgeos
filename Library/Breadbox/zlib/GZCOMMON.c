@@ -1,12 +1,13 @@
-/* PC/GEOS GZIP open/close, positions and error handling, phase 9.
+/* PC/GEOS GZIP open/close, positions and error handling.
  * Derived from gzio.c and zlib 1.4 gzlib.c, Copyright (C) 1995-2026
  * Jean-loup Gailly, Mark Adler. Modified source; see zlib.h for terms.
  */
 #include "zgzip.h"
 
-/* Translate legacy zlib mode into GEOS File API flags. Preserve the
- * legacy V switch (native rather than GEOS file), ignore binary mode.
- * Append and update modes were not supported by the old GEOS stdio. */
+/* Translate legacy zlib mode into GEOS File API flags. Preserve the legacy */
+/* V switch (native rather than GEOS file), ignore binary mode. Append and */
+/* update modes were not supported by the old GEOS stdio. It returns 'r', */
+/* 'w' or 0 for an invalid mode. */
 static int parseMode(const char *mode, word *flags, int *level, int *strategy)
 {
     char access = 0, c;
@@ -37,6 +38,8 @@ static int parseMode(const char *mode, word *flags, int *level, int *strategy)
     return access;
 }
 
+/* End the codec, close the file and free the memory of a GZIP stream. */
+/* It returns the first error. */
 static int release(ZGzip *s)
 {
     int rc = s->error, end;
@@ -50,6 +53,8 @@ static int release(ZGzip *s)
     return rc;
 }
 
+/* Open a GZIP stream on a path or on an open file handle (path NULL). */
+/* In write mode, write the GZIP header at once. */
 static gzFile openGzip(const char *path, int fd, const char *mode)
 {
     ZGzip *s;
@@ -59,26 +64,33 @@ static gzFile openGzip(const char *path, int fd, const char *mode)
     int rc;
     access = parseMode(mode, &flags, &level, &strategy);
     if (!access || (!path && fd < 0)) return Z_NULL;
+
+    /* Stream struct and I/O buffer; the buffer is a native movable block */
     s = (ZGzip *)zcalloc(Z_NULL, 1, sizeof(ZGzip));
     if (!s) return Z_NULL;
     s->mode = (Byte)access;
     s->memory.nativeBlocks = TRUE;
     rc = zMemAllocBlock(&s->memory, &s->buffer, ZG_BUFFER, 1, FALSE);
     if (rc != Z_OK) goto fail;
-    /* Do not initialize Inflate before detecting GZIP. Plain files need no
-     * codec. Prepare the writer before opening/truncating the output file. */
+    /* Do not initialize Inflate before detecting GZIP. Plain files need no */
+    /* codec. Prepare the writer before opening/truncating the output file. */
     if (access == 'w') {
         rc = deflateInit2_(&s->stream, level, Z_DEFLATED, -MAX_WBITS,
                            DEF_MEM_LEVEL, strategy, ZLIB_VERSION, sizeof(z_stream));
         if (rc != Z_OK) goto fail;
     }
+
+    /* Open or create the file */
     if (path) {
-        /* Preserve the legacy fopen path representation: the public
-         * char pointer was passed directly to the native File API. */
+        /* Preserve the legacy fopen path representation: the public char */
+        /* pointer was passed directly to the native File API. */
         s->file = access == 'w' ? FileCreate((const TCHAR *)path, flags, FILE_ATTR_NORMAL) :
                   FileOpen((const TCHAR *)path, (byte)flags);
     } else s->file = (FileHandle)fd;
     if (!s->file) goto fail;
+
+    /* Write mode: minimal GZIP header. Read mode: remember the start for */
+    /* gzrewind and gzseek. */
     if (access == 'w') {
         memset(header, 0, sizeof(header));
         header[0] = 0x1f; header[1] = 0x8b; header[2] = Z_DEFLATED;
@@ -96,18 +108,21 @@ fail:
     return Z_NULL;
 }
 
+/* Open a GZIP file by path */
 gzFile ZEXPORT gzopen(const char *path, const char *mode)
 {
     if (!path) return Z_NULL;
     return openGzip(path, -1, mode);
 }
 
+/* Open a GZIP stream on an open GEOS file handle */
 gzFile ZEXPORT gzdopen(int fd, const char *mode)
 {
     if (fd <= 0) return Z_NULL;
     return openGzip(Z_NULL, fd, mode);
 }
 
+/* Finish the member in write mode and close the stream */
 int ZEXPORT gzclose(gzFile file)
 {
     ZGzip *s = (ZGzip *)file;
@@ -116,7 +131,8 @@ int ZEXPORT gzclose(gzFile file)
     return release(s);
 }
 
-/* Only expose stable library strings; no allocation in an error path. */
+/* Return the error text and code of the stream. Only expose stable */
+/* library strings; no allocation in an error path. */
 const char * ZEXPORT gzerror(gzFile file, int *errnum)
 {
     ZGzip *s = (ZGzip *)file;
@@ -125,6 +141,7 @@ const char * ZEXPORT gzerror(gzFile file, int *errnum)
     return zError(rc);
 }
 
+/* Return the position in the uncompressed data */
 z_off_t ZEXPORT gztell(gzFile file)
 {
     ZGzip *s = (ZGzip *)file;
@@ -132,11 +149,15 @@ z_off_t ZEXPORT gztell(gzFile file)
     return (z_off_t)s->position;
 }
 
+/* Move to a position in the uncompressed data (SEEK_SET or SEEK_CUR). */
+/* In write mode only forward moves are possible. */
 z_off_t ZEXPORT gzseek(gzFile file, z_off_t offset, int whence)
 {
     ZGzip *s = (ZGzip *)file;
     uLong target, delta;
     if (!s || s->error < 0) return -1L;
+
+    /* Calculate the target without overflow */
     if (whence == SEEK_SET) {
         if (offset < 0 || (uLong)offset > ZG_SEEK_MAX) return -1L;
         target = (uLong)offset;
@@ -157,6 +178,7 @@ z_off_t ZEXPORT gzseek(gzFile file, z_off_t offset, int whence)
     return (z_off_t)s->position;
 }
 
+/* Return 1 if a read stream reached the end of the data */
 int ZEXPORT gzeof(gzFile file)
 {
     ZGzip *s = (ZGzip *)file;
@@ -168,8 +190,10 @@ int ZEXPORT gzeof(gzFile file)
  * Modified for PC/GEOS; distribution terms see zlib.h.
  */
 
-/* Retain up to two lookahead bytes across a refill. FileRead returns
- * (word)-1 on a hard error and a byte count on short read / EOF. */
+/* Fill the I/O buffer until it holds at least need bytes. It returns 0 at */
+/* the end of the file or on an error. */
+/* Retain up to two lookahead bytes across a refill. FileRead returns */
+/* (word)-1 on a hard error and a byte count on short read / EOF. */
 static int fill(ZGzip *s, Byte *buf, word need)
 {
     word n;
@@ -189,6 +213,7 @@ static int fill(ZGzip *s, Byte *buf, word need)
     return s->count >= need;
 }
 
+/* Return the next input byte, or -1 at the end of the file or on an error */
 static int getByte(ZGzip *s, Byte *buf)
 {
     if (!s->count && !fill(s, buf, 1)) return -1;
@@ -196,8 +221,9 @@ static int getByte(ZGzip *s, Byte *buf)
     return buf[s->first++];
 }
 
-/* Header CRC32 state (uncomplemented) is local to header parsing. Use
- * the existing fixed table, avoiding an exported checksum call per byte. */
+/* Return the next header byte and add it to the header CRC. */
+/* Header CRC32 state (uncomplemented) is local to header parsing. Use the */
+/* existing fixed table, avoiding an exported checksum call per byte. */
 static int headerByte(ZGzip *s, Byte *buf, const uLongf *table, uLong *crc)
 {
     int c = getByte(s, buf);
@@ -205,6 +231,9 @@ static int headerByte(ZGzip *s, Byte *buf, const uLongf *table, uLong *crc)
     return c;
 }
 
+/* Read the GZIP header of the next member and prepare inflate. Data */
+/* without a GZIP header at the start is read as plain data. It returns 0 */
+/* on an error. */
 static int header(ZGzip *s, Byte *buf)
 {
     const uLongf *table;
@@ -218,17 +247,21 @@ static int header(ZGzip *s, Byte *buf)
         return 1;
     }
     if (buf[s->first] != 0x1f || buf[s->first + 1] != 0x8b) {
-        /* Match upstream: initial plain data is transparent, trailing
-         * non-GZIP garbage after a complete member is ignored. */
+        /* Match upstream: initial plain data is transparent, trailing */
+        /* non-GZIP garbage after a complete member is ignored. */
         s->readMode = s->seenMember ? ZG_DONE : ZG_PLAIN;
         return 1;
     }
+
+    /* Magic, method, flags, time, extra flags and OS */
     table = get_crc_table();
     headerByte(s, buf, table, &check); headerByte(s, buf, table, &check);
     if (headerByte(s, buf, table, &check) != Z_DEFLATED) goto bad;
     flags = headerByte(s, buf, table, &check);
     if (flags < 0 || (flags & 0xe0)) goto bad;
     for (i = 0; i < 6; ++i) if (headerByte(s, buf, table, &check) < 0) goto bad;
+
+    /* Optional extra field, file name, comment and header CRC */
     if (flags & 4) {
         c = headerByte(s, buf, table, &check);
         hi = headerByte(s, buf, table, &check);
@@ -245,6 +278,8 @@ static int header(ZGzip *s, Byte *buf)
         if (c < 0 || hi < 0 || ((word)c | ((word)hi << 8)) !=
             (word)(check ^ 0xffffffffUL)) goto bad;
     }
+
+    /* Raw inflate for the member data */
     rc = s->stream.state ? inflateReset(&s->stream) :
         inflateInit2_(&s->stream, -Z_INFLATE_MAX_WBITS, ZLIB_VERSION, sizeof(z_stream));
     if (rc != Z_OK) { s->error = rc; return 0; }
@@ -257,6 +292,7 @@ bad:
     return 0;
 }
 
+/* Read a 32-bit value LSB first. It returns 0 at the end of the file. */
 static int readLong(ZGzip *s, Byte *buf, uLong *value)
 {
     int i, c;
@@ -269,8 +305,10 @@ static int readLong(ZGzip *s, Byte *buf, uLong *value)
     return 1;
 }
 
-/* The I/O block is locked by the public operation, not by each read.
- * Never retain codec pointers to this block after unlocking. */
+/* Read up to len uncompressed bytes into out. It returns the number of */
+/* bytes, or -1 on an error without data. */
+/* The I/O block is locked by the public operation, not by each read. Never */
+/* retain codec pointers to this block after unlocking. */
 static int readLocked(ZGzip *s, Byte *buf, Byte *out, word len)
 {
     word done = 0, n, before;
@@ -292,6 +330,8 @@ static int readLocked(ZGzip *s, Byte *buf, Byte *out, word len)
             s->first += n; s->count -= n; done += n;
             continue;
         }
+
+        /* GZIP member: inflate and check the CRC and size trailer */
         if (!s->count) fill(s, buf, 1);
         if (s->error < 0) break;
         s->stream.next_in = buf + s->first;
@@ -322,12 +362,15 @@ static int readLocked(ZGzip *s, Byte *buf, Byte *out, word len)
             break;
         }
     }
+
+    /* No pointer into the buffers stays in the stream */
     s->stream.next_in = s->stream.next_out = Z_NULL;
     s->stream.avail_in = s->stream.avail_out = 0;
     s->position += done;
     return done ? (int)done : (s->error < 0 ? -1 : 0);
 }
 
+/* Read up to len uncompressed bytes (at most ZG_MAX_IO) */
 int ZEXPORT gzread(gzFile file, voidp out, unsigned len)
 {
     ZGzip *s = (ZGzip *)file;
@@ -343,12 +386,14 @@ int ZEXPORT gzread(gzFile file, voidp out, unsigned len)
     return rc;
 }
 
+/* Read one byte, or -1 at the end or on an error */
 int ZEXPORT gzgetc(gzFile file)
 {
     Byte c;
     return gzread(file, &c, 1) == 1 ? c : -1;
 }
 
+/* Read a line of at most len - 1 characters, with the newline */
 char * ZEXPORT gzgets(gzFile file, char *out, int len)
 {
     ZGzip *s = (ZGzip *)file;
@@ -366,6 +411,7 @@ char * ZEXPORT gzgets(gzFile file, char *out, int len)
     return n ? out : Z_NULL;
 }
 
+/* Move a read stream back to the start of the data */
 int ZEXPORT gzrewind(gzFile file)
 {
     ZGzip *s = (ZGzip *)file;
@@ -380,6 +426,8 @@ int ZEXPORT gzrewind(gzFile file)
     return 0;
 }
 
+/* Move a read stream to target. Plain data uses a file seek; compressed */
+/* data is read from the start or forward. It returns 0 on failure. */
 int zgReadSeek(ZGzip *s, uLong target)
 {
     Byte scratch[256];

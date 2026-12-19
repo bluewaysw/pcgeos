@@ -3,10 +3,9 @@
  * For conditions of distribution and use, see copyright notice in zlib.h
  */
 
-/* WARNING: this file should *not* be used by applications. It is
-   part of the implementation of the compression library and is
-   subject to change. Applications should only use zlib.h.
- */
+/* WARNING: this file should *not* be used by applications. It is part */
+/* of the implementation of the compression library and is subject to */
+/* change. Applications should only use zlib.h. */
 
 /* @(#) $Id$ */
 
@@ -26,6 +25,7 @@
 #   include <errno.h>
 #endif
 
+/* Short type names of the library */
 typedef unsigned char  uch;
 typedef uch FAR uchf;
 typedef unsigned short ush;
@@ -34,9 +34,10 @@ typedef unsigned long  ulg;
 
 #define ERR_MSG(err) zError(err) /* error path only; stable fixed strings */
 
+/* Set the error text and return the error. Use it only when the state */
+/* is known to be valid. */
 #define ERR_RETURN(strm,err) \
   return (strm->msg = (char*)ERR_MSG(err), (err))
-/* To be used only when the state is known to be valid */
 
 #include "zinternalconfig.h"
 
@@ -50,12 +51,13 @@ typedef unsigned long  ulg;
 #endif
 
 #if defined(SMALL_MEDIUM) && !defined(_MSC_VER) && !defined(__SC__)
- /* Preserve the legacy segmented-memory fallback until the target build. */
+ /* Keep the old fallback for segmented memory models of other compilers */
 #  define NO_MEMCPY
 #endif
 #if defined(STDC) && !defined(HAVE_MEMCPY) && !defined(NO_MEMCPY)
 #  define HAVE_MEMCPY
 #endif
+/* Memory functions: ansic routines or the own loops in ZUTIL.c */
 #ifdef HAVE_MEMCPY
 #  ifdef SMALL_MEDIUM /* MSDOS small or medium model */
 #    define zmemcpy _fmemcpy
@@ -72,7 +74,8 @@ typedef unsigned long  ulg;
    extern void zmemzero OF((Bytef* dest, uInt len));
 #endif
 
-/* Diagnostic functions */
+/* Diagnostic functions. On GEOS, Assert is an EC check and the trace */
+/* macros are EC warnings. */
 #ifdef DEBUG
 #  include <ansi/stdio.h>
    extern int z_verbose;
@@ -101,7 +104,7 @@ typedef unsigned long  ulg;
 #  define Tracecv(c,x)
 #endif
 
-
+/* Default allocation callbacks, see ZMEMORY.c */
 voidpf zcalloc(voidpf opaque, uInt items, uInt size);
 void zcfree(voidpf opaque, voidpf ptr);
 

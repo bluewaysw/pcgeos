@@ -1,10 +1,11 @@
-/* Resource-local bit reader. Included only by the two decoder modules. */
+/* Resource-local bit reader. Only the two decoder modules include it: */
+/* each gets its own near copy. */
 #ifndef Z_INF_READ_H
 #define Z_INF_READ_H
 
-/* On success the requested bits are still in hold. Never pull more than
- * needed. In particular a raw stream need not have an extra dummy byte.
- */
+/* Get at least n bits into hold. It returns 0 if the input is empty. */
+/* On success the requested bits are still in hold. Never pull more than */
+/* needed. In particular a raw stream need not have an extra dummy byte. */
 static int ziNeed(z_streamp z, ZInflate FAR *s, word n)
 {
     while (s->bits < n) {
@@ -18,12 +19,13 @@ static int ziNeed(z_streamp z, ZInflate FAR *s, word n)
     return 1;
 }
 
+/* Remove n bits from hold */
 #define ZI_DROP(s,n) do { (s)->hold >>= (n); (s)->bits -= (n); } while (0)
 
-/* A replicated root entry may already be decidable with fewer than root
- * bits. Examine it before pulling input, and only consume a whole code.
- * This also handles a subtable split across streaming calls.
- */
+/* Read one code with a decoding table. It returns 0 if more input is */
+/* necessary. A replicated root entry may already be decidable with fewer */
+/* than root bits. Examine it before pulling input, and only consume a */
+/* whole code. This also handles a subtable split across streaming calls. */
 static int ziReadCode(z_streamp z, ZInflate FAR *s,
                       const ZInfCode FAR *table, Byte root,
                       ZInfCode FAR *result)

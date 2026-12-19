@@ -1,54 +1,43 @@
-/* Altered for PC/GEOS, modernization phase 8, based on zlib 1.4.
- * Public GEOS ABI retained; movable work buffers and resource-local hot paths.
- */
+/* Altered for PC/GEOS, based on zlib 1.4. The public GEOS ABI is the */
+/* same; movable work buffers and resource-local hot paths. */
 /* deflate.c -- compress data using the deflation algorithm
  * Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler
  * For conditions of distribution and use, see copyright notice in zlib.h
  */
 
-/*
- *  ALGORITHM
- *
- *      The "deflation" process depends on being able to identify portions
- *      of the input text which are identical to earlier input (within a
- *      sliding window trailing behind the input currently being processed).
- *
- *      The most straightforward technique turns out to be the fastest for
- *      most input files: try all possible matches and select the longest.
- *      The key feature of this algorithm is that insertions into the string
- *      dictionary are very simple and thus fast, and deletions are avoided
- *      completely. Insertions are performed at each input character, whereas
- *      string matches are performed only when the previous match ends. So it
- *      is preferable to spend more time in matches to allow very fast string
- *      insertions and avoid deletions. The matching algorithm for small
- *      strings is inspired from that of Rabin & Karp. A brute force approach
- *      is used to find longer strings when a small match has been found.
- *      A similar algorithm is used in comic (by Jan-Mark Wams) and freeze
- *      (by Leonid Broukhis).
- *         A previous version of this file used a more sophisticated algorithm
- *      (by Fiala and Greene) which is guaranteed to run in linear amortized
- *      time, but has a larger average cost, uses more memory and is patented.
- *      However the F&G algorithm may be faster for some highly redundant
- *      files if the parameter max_chain_length (described below) is too large.
- *
- *  ACKNOWLEDGEMENTS
- *
- *      The idea of lazy evaluation of matches is due to Jan-Mark Wams, and
- *      I found it in 'freeze' written by Leonid Broukhis.
- *      Thanks to many people for bug reports and testing.
- *
- *  REFERENCES
- *
- *      Deutsch, L.P.,"DEFLATE Compressed Data Format Specification".
- *      Available at https://datatracker.ietf.org/doc/html/rfc1951
- *
- *      A description of the Rabin and Karp algorithm is given in the book
- *         "Algorithms" by R. Sedgewick, Addison-Wesley, p252.
- *
- *      Fiala,E.R., and Greene,D.H.
- *         Data Compression with Finite Windows, Comm.ACM, 32,4 (1989) 490-595
- *
- */
+/* ALGORITHM */
+/* The "deflation" process depends on being able to identify portions of */
+/* the input text which are identical to earlier input (within a sliding */
+/* window trailing behind the input currently being processed). */
+/* The most straightforward technique turns out to be the fastest for most */
+/* input files: try all possible matches and select the longest. The key */
+/* feature of this algorithm is that insertions into the string dictionary */
+/* are very simple and thus fast, and deletions are avoided completely. */
+/* Insertions are performed at each input character, whereas string matches */
+/* are performed only when the previous match ends. So it is preferable to */
+/* spend more time in matches to allow very fast string insertions and */
+/* avoid deletions. The matching algorithm for small strings is inspired */
+/* from that of Rabin & Karp. A brute force approach is used to find longer */
+/* strings when a small match has been found. A similar algorithm is used */
+/* in comic (by Jan-Mark Wams) and freeze (by Leonid Broukhis). */
+/* A previous version of this file used a more sophisticated algorithm (by */
+/* Fiala and Greene) which is guaranteed to run in linear amortized time, */
+/* but has a larger average cost, uses more memory and is patented. However */
+/* the F&G algorithm may be faster for some highly redundant files if the */
+/* parameter max_chain_length (described below) is too large. */
+
+/* ACKNOWLEDGEMENTS */
+/* The idea of lazy evaluation of matches is due to Jan-Mark Wams, and I */
+/* found it in 'freeze' written by Leonid Broukhis. */
+/* Thanks to many people for bug reports and testing. */
+
+/* REFERENCES */
+/* Deutsch, L.P.,"DEFLATE Compressed Data Format Specification". */
+/* Available at https://datatracker.ietf.org/doc/html/rfc1951 */
+/* A description of the Rabin and Karp algorithm is given in the book */
+/* "Algorithms" by R. Sedgewick, Addison-Wesley, p252. */
+/* Fiala,E.R., and Greene,D.H. */
+/* Data Compression with Finite Windows, Comm.ACM, 32,4 (1989) 490-595 */
 
 /* @(#) $Id$ */
 
@@ -64,19 +53,12 @@ const char deflate_copyright[] =
   copyright string in the executable of your product.
  */
 
-/* ===========================================================================
- * Local data
- */
+/* Local data */
 
-/* Tail of hash chains */
-
-/* Matches of length 3 are discarded if their distance exceeds TOO_FAR */
-
-/* Values for max_lazy_match, good_match and max_chain_length, depending on
- * the desired pack level (0..9). The values given below have been tuned to
- * exclude worst case performance for pathological files. Better values may be
- * found for specific files.
- */
+/* Values for max_lazy_match, good_match and max_chain_length, depending on */
+/* the desired pack level (0..9). The values given below have been tuned to */
+/* exclude worst case performance for pathological files. Better values may */
+/* be found for specific files. */
 typedef struct config_s {
    ush good_length; /* reduce lazy search above this match length */
    ush max_lazy;    /* do not perform lazy search above this match length */
@@ -98,15 +80,18 @@ static const config configuration_table[10] = {
 /* 8 */ {32, 128, 258, 1024},
 /* 9 */ {32, 258, 258, 4096}}; /* max compression */
 
-/* Note: the deflate() code requires max_lazy >= MIN_MATCH and max_chain >= 4
- * For deflate_fast() (levels <= 3) good is ignored and lazy has a different
- * meaning.
- */
+/* Note: the deflate() code requires max_lazy >= MIN_MATCH and */
+/* max_chain >= 4. For deflate_fast() (levels <= 3) good is ignored and */
+/* lazy has a different meaning. */
 
 /* rank Z_BLOCK between Z_NO_FLUSH and Z_PARTIAL_FLUSH */
 #define RANK(f) (((f) * 2) - ((f) > 4 ? 9 : 0))
 
-/* Drain pending output; shared by stream management and block encoders. */
+/* Flush as much pending output as possible. All deflate() output, except */
+/* for some deflate_stored() output, goes through this function so some */
+/* applications may wish to modify it to avoid allocating a large */
+/* strm->next_out buffer and copying into it. (See also read_buf()). */
+/* The stream management and the block encoders share it. */
 void zdFlushPending(z_streamp strm) {
     unsigned len;
     deflate_state *s = ZD_STATE(strm);
@@ -127,7 +112,8 @@ void zdFlushPending(z_streamp strm) {
     }
 }
 
-/* Block boundary only. The caller has bound all work buffers. */
+/* Flush the current block and the pending output. Call it only at a */
+/* block boundary, with all work buffers locked. */
 void zdFlushBlock(deflate_state *s, int last) {
     _tr_flush_block(s, (s->block_start >= 0L ?
                    (charf *)&s->window[(unsigned)s->block_start] :
@@ -138,6 +124,7 @@ void zdFlushBlock(deflate_state *s, int last) {
     Tracev((stderr,"[FLUSH]"));
 }
 
+/* Initialize a stream for deflate with the default parameters */
 int ZEXPORT deflateInit_(z_streamp strm, int level, const char *version,
                          int stream_size) {
     return deflateInit2_(strm, level, Z_DEFLATED, MAX_WBITS, DEF_MEM_LEVEL,
@@ -145,7 +132,8 @@ int ZEXPORT deflateInit_(z_streamp strm, int level, const char *version,
     /* To do: ignore strm->next_in if we use it as window */
 }
 
-/* ========================================================================= */
+/* Initialize a stream for deflate. A negative windowBits means a raw */
+/* stream without zlib header and trailer. */
 int ZEXPORT deflateInit2_(z_streamp strm, int level, int method,
                           int windowBits, int memLevel, int strategy,
                           const char *version, int stream_size) {
@@ -175,10 +163,13 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method,
         strategy < 0 || strategy > Z_HUFFMAN_ONLY) {
         return Z_STREAM_ERROR;
     }
-    /* Internal 9-bit window provides lookahead. MAX_DIST is only 250,
-     * hence a requested 8-bit history is still respected, including raw. */
+    /* Internal 9-bit window provides lookahead. MAX_DIST is only 250, hence */
+    /* a requested 8-bit history is still respected, including raw. */
+    /* headerBits keeps the requested value for the zlib header. */
     headerBits = (uInt)windowBits;
     if (windowBits == 8) windowBits = 9;
+
+    /* Allocate the state */
     zMemInit(&owner, strm);
     s = (deflate_state *)zMemAllocState(&owner, sizeof(deflate_state));
     if (s == Z_NULL) return Z_MEM_ERROR;
@@ -201,47 +192,50 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method,
 
     s->high_water = 0;      /* nothing written to s->window yet */
 
-    s->lit_bufsize = 1 << (memLevel + 6); /* 16K elements by default */
+    s->lit_bufsize = 1 << (memLevel + 6); /* 4K elements with memLevel 6 */
 
-    /* We overlay pending_buf and sym_buf. This works since the average size
-     * for length/distance pairs over any compressed block is assured to be 31
-     * bits or less.
-     *
-     * Analysis: The longest fixed codes are a length code of 8 bits plus 5
-     * extra bits, for lengths 131 to 257. The longest fixed distance codes are
-     * 5 bits plus 13 extra bits, for distances 16385 to 32768. The longest
-     * possible fixed-codes length/distance pair is then 31 bits total.
-     *
-     * sym_buf starts one-fourth of the way into pending_buf. So there are
-     * three bytes in sym_buf for every four bytes in pending_buf. Each symbol
-     * in sym_buf is three bytes -- two for the distance and one for the
-     * literal/length. As each symbol is consumed, the pointer to the next
-     * sym_buf value to read moves forward three bytes. From that symbol, up to
-     * 31 bits are written to pending_buf. The closest the written pending_buf
-     * bits gets to the next sym_buf symbol to read is just before the last
-     * code is written. At that time, 31*(n - 2) bits have been written, just
-     * after 24*(n - 2) bits have been consumed from sym_buf. sym_buf starts at
-     * 8*n bits into pending_buf. (Note that the symbol buffer fills when n - 1
-     * symbols are written.) The closest the writing gets to what is unread is
-     * then n + 14 bits. Here n is lit_bufsize, which is 16384 by default, and
-     * can range from 128 to 32768.
-     *
-     * Therefore, at a minimum, there are 142 bits of space between what is
-     * written and what is read in the overlain buffers, so the symbols cannot
-     * be overwritten by the compressed data. That space is actually 139 bits,
-     * due to the three-bit fixed-code block header.
-     *
-     * That covers the case where either Z_FIXED is specified, forcing fixed
-     * codes, or when the use of fixed codes is chosen, because that choice
-     * results in a smaller compressed block than dynamic codes. That latter
-     * condition then assures that the above analysis also covers all dynamic
-     * blocks. A dynamic-code block will only be chosen to be emitted if it has
-     * fewer bits than a fixed-code block would for the same set of symbols.
-     * Therefore its average symbol length is assured to be less than 31. So
-     * the compressed data for a dynamic block also cannot overwrite the
-     * symbols from which it is being constructed.
-     */
+    /* We overlay pending_buf and sym_buf. This works since the average size */
+    /* for length/distance pairs over any compressed block is assured to be */
+    /* 31 bits or less. */
 
+    /* Analysis: The longest fixed codes are a length code of 8 bits plus 5 */
+    /* extra bits, for lengths 131 to 257. The longest fixed distance codes */
+    /* are 5 bits plus 13 extra bits, for distances 16385 to 32768. The */
+    /* longest possible fixed-codes length/distance pair is then 31 bits */
+    /* total. */
+
+    /* sym_buf starts one-fourth of the way into pending_buf. So there are */
+    /* three bytes in sym_buf for every four bytes in pending_buf. Each */
+    /* symbol in sym_buf is three bytes -- two for the distance and one for */
+    /* the literal/length. As each symbol is consumed, the pointer to the */
+    /* next sym_buf value to read moves forward three bytes. From that */
+    /* symbol, up to 31 bits are written to pending_buf. The closest the */
+    /* written pending_buf bits gets to the next sym_buf symbol to read is */
+    /* just before the last code is written. At that time, 31*(n - 2) bits */
+    /* have been written, just after 24*(n - 2) bits have been consumed from */
+    /* sym_buf. sym_buf starts at 8*n bits into pending_buf. (Note that the */
+    /* symbol buffer fills when n - 1 symbols are written.) The closest the */
+    /* writing gets to what is unread is then n + 14 bits. Here n is */
+    /* lit_bufsize, which is 4096 with the default memLevel 6, and can */
+    /* range from 128 to 8192 in PC/GEOS (memLevel 1..7). */
+
+    /* Therefore, at a minimum, there are 142 bits of space between what is */
+    /* written and what is read in the overlain buffers, so the symbols */
+    /* cannot be overwritten by the compressed data. That space is actually */
+    /* 139 bits, due to the three-bit fixed-code block header. */
+
+    /* That covers the case where either Z_FIXED is specified, forcing fixed */
+    /* codes, or when the use of fixed codes is chosen, because that choice */
+    /* results in a smaller compressed block than dynamic codes. That latter */
+    /* condition then assures that the above analysis also covers all */
+    /* dynamic blocks. A dynamic-code block will only be chosen to be */
+    /* emitted if it has fewer bits than a fixed-code block would for the */
+    /* same set of symbols. Therefore its average symbol length is assured */
+    /* to be less than 31. So the compressed data for a dynamic block also */
+    /* cannot overwrite the symbols from which it is being constructed. */
+
+    /* Allocate the work blocks. Level 0 and Huffman-only need no hash */
+    /* arrays. The Huffman trees follow the pending bytes. */
     result = zMemAllocDeflateWork(&s->memory, s->blocks, windowBits, memLevel,
                                   ZD_TREE_BYTES,
                                   level != 0 && strategy != Z_HUFFMAN_ONLY);
@@ -252,10 +246,9 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method,
         return result;
     }
     s->sym_end = (s->lit_bufsize - 1) * 3;
-    /* We avoid equality with lit_bufsize*3 because of wraparound at 64K
-     * on 16 bit machines and because stored blocks are restricted to
-     * 64K-1 bytes.
-     */
+    /* We avoid equality with lit_bufsize*3 because of wraparound at 64K on */
+    /* 16 bit machines and because stored blocks are restricted to 64K-1 */
+    /* bytes. */
 
     s->level = level;
     s->strategy = strategy;
@@ -268,9 +261,7 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method,
     return result;
 }
 
-/* =========================================================================
- * Check for a valid deflate stream state. Return 0 if ok, 1 if not.
- */
+/* Check for a valid deflate stream state. Return 0 if ok, 1 if not. */
 static int deflateStateCheck(z_streamp strm) {
     deflate_state *s;
     if (strm == Z_NULL ||
@@ -284,8 +275,9 @@ static int deflateStateCheck(z_streamp strm) {
     return 0;
 }
 
-/* Bind movable buffers for one API operation. The only interior pointer
- * that survives an operation is pendingOffset. */
+/* Lock the movable work blocks for one API operation and set the pointers */
+/* into them. The only interior pointer that survives an operation is */
+/* pendingOffset. */
 static int lockWork(deflate_state *s) {
     word i;
     for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
@@ -307,6 +299,8 @@ EC( EC_ERROR_IF(s->blocks[ZMEM_PENDING].size != 4 * s->lit_bufsize + ZD_TREE_BYT
     return Z_OK;
 }
 
+/* Save the pending output offset, clear the pointers and unlock the work */
+/* blocks */
 static void unlockWork(deflate_state *s) {
     s->pendingOffset = (word)(s->pending_out - s->pending_buf);
     s->window = Z_NULL;
@@ -315,7 +309,7 @@ static void unlockWork(deflate_state *s) {
     zMemUnlockBlocks(s->blocks, ZMEM_DEFLATE_BLOCKS);
 }
 
-/* ========================================================================= */
+/* Set the preset dictionary. The work blocks are locked. */
 static int setDictionaryLocked(z_streamp strm, const Bytef *dictionary,
                                  uInt  dictLength) {
     deflate_state *s;
@@ -387,7 +381,7 @@ static int setDictionaryLocked(z_streamp strm, const Bytef *dictionary,
     return Z_OK;
 }
 
-/* ========================================================================= */
+/* Set the preset dictionary before the first deflate() call */
 int ZEXPORT deflateSetDictionary(z_streamp strm, const Bytef *dictionary,
                                 uInt dictLength) {
     deflate_state *s;
@@ -401,9 +395,7 @@ int ZEXPORT deflateSetDictionary(z_streamp strm, const Bytef *dictionary,
     return ret;
 }
 
-/* ===========================================================================
- * Initialize the "longest match" routines for a new zlib stream
- */
+/* Initialize the "longest match" routines for a new zlib stream */
 static void setConfiguration(deflate_state *s) {
     const config *c = &configuration_table[s->level];
     s->max_lazy_match   = c->max_lazy;
@@ -412,11 +404,11 @@ static void setConfiguration(deflate_state *s) {
     s->max_chain_length = c->max_chain;
 }
 
+/* Clear the hash table and set the match state to the start of a stream */
 static void lm_init(deflate_state *s) {
     CLEAR_HASH(s);
 
-    /* Set the default configuration parameters:
-     */
+    /* Set the default configuration parameters: */
     setConfiguration(s);
 
     s->strstart = 0;
@@ -428,7 +420,7 @@ static void lm_init(deflate_state *s) {
     s->ins_h = 0;
 }
 
-/* ========================================================================= */
+/* Start a new stream with the same parameters and keep the work blocks */
 int ZEXPORT deflateReset(z_streamp strm) {
     deflate_state *s;
     int ret;
@@ -451,12 +443,13 @@ int ZEXPORT deflateReset(z_streamp strm) {
     return Z_OK;
 }
 
-/* ========================================================================= */
+/* Forward declaration: deflateParams flushes through it */
 static int deflateLocked(z_streamp strm, int flush);
 
-/* A stream in level 0 or Huffman-only needs no LZ77 hash arrays. A mode
- * change that needs them allocates both or neither. History is still in the
- * window; fill_window will rebuild the hash from its most recent bytes. */
+/* Allocate the hash arrays when the stream changes to an LZ77 level. */
+/* A stream in level 0 or Huffman-only needs no LZ77 hash arrays. A mode */
+/* change that needs them allocates both or neither. History is still in the */
+/* window; fill_window will rebuild the hash from its most recent bytes. */
 static int enableHashes(deflate_state *s) {
     int ret;
     ret = zMemAllocBlock(&s->memory, &s->blocks[ZMEM_PREV], s->w_size,
@@ -478,12 +471,15 @@ fail:
     return Z_MEM_ERROR;
 }
 
+/* Free the hash arrays when the stream changes to level 0 or Huffman-only */
 static void disableHashes(deflate_state *s) {
     zMemFreeBlock(&s->memory, &s->blocks[ZMEM_HEAD]);
     zMemFreeBlock(&s->memory, &s->blocks[ZMEM_PREV]);
     s->head = s->prev = Z_NULL;
 }
 
+/* Change level and strategy. The work blocks are locked. A change of the */
+/* strategy family first flushes the current block. */
 static int paramsLocked(z_streamp strm, int level, int strategy) {
     int oldMode, newMode, ret;
     Boolean hashes;
@@ -508,6 +504,8 @@ static int paramsLocked(z_streamp strm, int level, int strategy) {
         if (strm->avail_in || (s->strstart - s->block_start) + s->lookahead)
             return Z_BUF_ERROR;
     }
+
+    /* Allocate or free the hash arrays for the new strategy */
     hashes = (level != 0 && strategy != Z_HUFFMAN_ONLY);
     if (hashes && s->head == Z_NULL) {
         ret = enableHashes(s);
@@ -523,7 +521,7 @@ static int paramsLocked(z_streamp strm, int level, int strategy) {
     return Z_OK;
 }
 
-/* ========================================================================= */
+/* Change the compression level and strategy of a stream */
 int ZEXPORT deflateParams(z_streamp strm, int level, int strategy) {
     deflate_state *s;
     int ret;
@@ -536,17 +534,14 @@ int ZEXPORT deflateParams(z_streamp strm, int level, int strategy) {
     return ret;
 }
 
+/* Put a 16-bit value MSB first into the pending buffer */
 static void putShortMSB(deflate_state *s, uInt b) {
     put_byte(s, (Byte)(b >> 8));
     put_byte(s, (Byte)(b & 0xff));
 }
 
-/* =========================================================================
- * Flush as much pending output as possible. All deflate() output, except for
- * some deflate_stored() output, goes through this function so some
- * applications may wish to modify it to avoid allocating a large
- * strm->next_out buffer and copying into it. (See also read_buf()).
- */
+/* Compress as much data as possible, with the work blocks locked. Write */
+/* the zlib header first and the trailer after Z_FINISH. */
 static int deflateLocked(z_streamp strm, int flush) {
     int old_flush; /* value of flush param for previous deflate call */
     deflate_state *s;
@@ -570,20 +565,18 @@ static int deflateLocked(z_streamp strm, int flush) {
     if (s->pending != 0) {
         zdFlushPending(strm);
         if (strm->avail_out == 0) {
-            /* Since avail_out is 0, deflate will be called again with
-             * more output space, but possibly with both pending and
-             * avail_in equal to zero. There won't be anything to do,
-             * but this is not an error situation so make sure we
-             * return OK instead of BUF_ERROR at next call of deflate:
-             */
+            /* Since avail_out is 0, deflate will be called again with more */
+            /* output space, but possibly with both pending and avail_in */
+            /* equal to zero. There won't be anything to do, but this is not */
+            /* an error situation so make sure we return OK instead of */
+            /* BUF_ERROR at next call of deflate: */
             s->last_flush = -1;
             return Z_OK;
         }
 
-    /* Make sure there is something to do and avoid duplicate consecutive
-     * flushes. For repeated and useless calls with Z_FINISH, we keep
-     * returning Z_STREAM_END instead of Z_BUF_ERROR.
-     */
+    /* Make sure there is something to do and avoid duplicate consecutive */
+    /* flushes. For repeated and useless calls with Z_FINISH, we keep */
+    /* returning Z_STREAM_END instead of Z_BUF_ERROR. */
     } else if (strm->avail_in == 0 && RANK(flush) <= RANK(old_flush) &&
                flush != Z_FINISH) {
         ERR_RETURN(strm, Z_BUF_ERROR);
@@ -632,8 +625,7 @@ static int deflateLocked(z_streamp strm, int flush) {
         }
     }
 
-    /* Start a new block or continue the current one.
-     */
+    /* Start a new block or continue the current one. */
     if (strm->avail_in != 0 || s->lookahead != 0 ||
         (flush != Z_NO_FLUSH && s->status != FINISH_STATE)) {
         block_state bstate;
@@ -649,22 +641,20 @@ static int deflateLocked(z_streamp strm, int flush) {
                 s->last_flush = -1; /* avoid BUF_ERROR next call, see above */
             }
             return Z_OK;
-            /* If flush != Z_NO_FLUSH && avail_out == 0, the next call
-             * of deflate should use the same flush parameter to make sure
-             * that the flush is complete. So we don't have to output an
-             * empty block here, this will be done at next call. This also
-             * ensures that for a very small output buffer, we emit at most
-             * one empty block.
-             */
+            /* If flush != Z_NO_FLUSH && avail_out == 0, the next call of */
+            /* deflate should use the same flush parameter to make sure that */
+            /* the flush is complete. So we don't have to output an empty */
+            /* block here, this will be done at next call. This also ensures */
+            /* that for a very small output buffer, we emit at most one */
+            /* empty block. */
         }
         if (bstate == block_done) {
             if (flush == Z_PARTIAL_FLUSH) {
                 _tr_align(s);
             } else if (flush != Z_BLOCK) { /* FULL_FLUSH or SYNC_FLUSH */
                 _tr_stored_block(s, (char*)0, 0L, 0);
-                /* For a full flush, this empty block will be recognized
-                 * as a special marker by inflate_sync().
-                 */
+                /* For a full flush, this empty block will be recognized as */
+                /* a special marker by inflate_sync(). */
                 if (flush == Z_FULL_FLUSH) {
                     CLEAR_HASH(s);             /* forget history */
                     if (s->lookahead == 0) {
@@ -691,14 +681,13 @@ static int deflateLocked(z_streamp strm, int flush) {
         putShortMSB(s, (uInt)(strm->adler & 0xffff));
     }
     zdFlushPending(strm);
-    /* If avail_out is zero, the application will call deflate again
-     * to flush the rest.
-     */
+    /* If avail_out is zero, the application will call deflate again to */
+    /* flush the rest. */
     if (s->wrap > 0) s->wrap = -s->wrap; /* write the trailer only once! */
     return s->pending != 0 ? Z_OK : Z_STREAM_END;
 }
 
-/* ========================================================================= */
+/* Compress data from next_in to next_out */
 int ZEXPORT deflate(z_streamp strm, int flush) {
     deflate_state *s;
     int ret;
@@ -712,6 +701,8 @@ int ZEXPORT deflate(z_streamp strm, int flush) {
     return ret;
 }
 
+/* Free all memory of the stream. Z_DATA_ERROR means that the stream was */
+/* not finished. */
 int ZEXPORT deflateEnd(z_streamp strm) {
     deflate_state *s;
     int status;
@@ -726,6 +717,7 @@ int ZEXPORT deflateEnd(z_streamp strm) {
     return status == BUSY_STATE ? Z_DATA_ERROR : Z_OK;
 }
 
+/* Copy the complete state of a stream, with new work blocks */
 int ZEXPORT deflateCopy(z_streamp dest, z_streamp source) {
     deflate_state *ds, *ss;
     int ret;

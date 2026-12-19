@@ -1,6 +1,6 @@
 /* Fixed Huffman tables converted from the original inffixed.h.
  * Original Inflate: Copyright (C) 1995-1998 Mark Adler.
- * Modified for PC/GEOS, phase 7. Distribution terms: zlib.h. */
+ * Modified for PC/GEOS. Distribution terms: zlib.h. */
 static const ZInfCode ziFixedLit[] = {
     {32,7,256}, {0,8,80}, {0,8,16}, {20,8,115}, {18,7,31}, {0,8,112},
     {0,8,48}, {0,9,192}, {16,7,10}, {0,8,96}, {0,8,32}, {0,9,160},
