@@ -1,0 +1,89 @@
+/* Native regression tests for the phase-7 Inflate decoder. No main(). */
+#include "ztinternal.h"
+
+/* Independent raw fixed-Huffman stream for "abc" and trailing sentinel. */
+static const byte rawABC[] = {0x4b,0x4c,0x4a,0x06,0x00,0xa7};
+static const byte invalidDistance[] = {0x03,0x02,0x00};
+static const byte syncStream[] = {
+    0x07,0x00,0x00,0xff,0xff,0x01,0x03,0x00,0xfc,0xff,'a','b','c'
+};
+static const byte storedStream[] = {
+    0x00,0x00,0x00,0xff,0xff,0x01,0x03,0x00,0xfc,0xff,'a','b','c'
+};
+/* Zlib wrapper with 32 KiB header and stored "abc". */
+static const byte wrappedABC[] = {
+    0x78,0x01,0x01,0x03,0x00,0xfc,0xff,'a','b','c',0x02,0x4d,0x01,0x27
+};
+
+static Boolean ZTInfOne(byte *out, const byte *input, word size,
+                       int bits, int expected, word consumed)
+{
+    z_stream zs;
+    int ret, endRet;
+    Boolean ok;
+    memset(&zs, 0, sizeof(zs));
+    ret = bits == 0 ? inflateInit(&zs) : inflateInit2(&zs, bits);
+    if (ret != Z_OK) return FALSE;
+    zs.next_in = (Bytef *)input;
+    zs.avail_in = size;
+    zs.next_out = out;
+    zs.avail_out = 3;
+    ret = inflate(&zs, Z_FINISH);
+    ok = ret == expected;
+    if (ok && expected == Z_STREAM_END) {
+        ok = zs.total_in == consumed && zs.avail_in == size - consumed &&
+             zs.total_out == 3 && memcmp(out, "abc", 3) == 0;
+    }
+    endRet = inflateEnd(&zs);
+    return ok && endRet == Z_OK;
+}
+
+static Boolean ZTInfSync(byte *out, Boolean point)
+{
+    z_stream zs;
+    Boolean ok;
+    word i;
+    int ret;
+    memset(&zs, 0, sizeof(zs));
+    if (inflateInit2(&zs, -15) != Z_OK) return FALSE;
+    zs.next_in = (Bytef *)(point ? storedStream : syncStream);
+    zs.avail_in = 1;
+    zs.next_out = out;
+    zs.avail_out = 3;
+    ret = inflate(&zs, Z_NO_FLUSH);
+    if (point) {
+        ok = ret == Z_OK && inflateSyncPoint(&zs) == 1;
+        if (ok) zs.avail_in = sizeof(storedStream) - 1;
+    } else {
+        ok = ret == Z_DATA_ERROR;
+        for (i = 0; ok && i < 4; ++i) {
+            zs.avail_in = 1;
+            ret = inflateSync(&zs);
+            ok = ret == (i == 3 ? Z_OK : Z_DATA_ERROR);
+        }
+        if (ok) zs.avail_in = sizeof(syncStream) - 5;
+    }
+    if (ok) ok = inflate(&zs, Z_FINISH) == Z_STREAM_END &&
+                 zs.total_out == 3 && memcmp(out, "abc", 3) == 0;
+    ret = inflateEnd(&zs);
+    return ok && ret == Z_OK;
+}
+
+void ZTDoInflateTests(byte *bufP)
+{
+    byte *out = bufP + ZT_OUT_OFS;
+    ZTCheck("raw exact end (no dummy byte)",
+            ZTInfOne(out, rawABC, sizeof(rawABC)-1, -15,
+                     Z_STREAM_END, sizeof(rawABC)-1));
+    ZTCheck("raw trailing byte not consumed",
+            ZTInfOne(out, rawABC, sizeof(rawABC), -15,
+                     Z_STREAM_END, sizeof(rawABC)-1));
+    ZTCheck("initial invalid distance rejected",
+            ZTInfOne(out, invalidDistance, sizeof(invalidDistance), -15,
+                     Z_DATA_ERROR, 0));
+    ZTCheck("default Inflate accepts 32 KiB header",
+            ZTInfOne(out, wrappedABC, sizeof(wrappedABC), 0,
+                     Z_STREAM_END, sizeof(wrappedABC)));
+    ZTCheck("stored SyncPoint before LEN", ZTInfSync(out, TRUE));
+    ZTCheck("inflateSync split marker", ZTInfSync(out, FALSE));
+}

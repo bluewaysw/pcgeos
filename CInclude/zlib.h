@@ -421,7 +421,8 @@ ZEXTERN int ZEXPORT deflateInit2 OF((z_streamp strm,
      The memLevel parameter specifies how much memory should be allocated
    for the internal compression state. memLevel=1 uses minimum memory but
    is slow and reduces compression ratio; memLevel=9 uses maximum memory
-   for optimal speed. The default value is 8. See zconf.h for total memory
+   for optimal speed. In PC/GEOS the default value is 6 and the maximum
+   is 7. See zconf.h for total memory
    usage as a function of windowBits and memLevel.
 
      The strategy parameter is used to tune the compression algorithm. Use the

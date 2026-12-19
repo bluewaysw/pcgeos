@@ -1,261 +1,431 @@
-/* infcodes.c -- process literals and length/distance pairs
- * Copyright (C) 1995-1998 Mark Adler
- * For conditions of distribution and use, see copyright notice in zlib.h 
+/* Direct-output Deflate decoder for PC/GEOS, phase 7.
+ * Original Inflate: Copyright (C) 1995-1998 Mark Adler.
+ * Modified source; distribution terms see zlib.h.
  */
-
 #include "zutil.h"
-#include "inftrees.h"
-#include "infblock.h"
-#include "infcodes.h"
-#include "infutil.h"
-#include "inffast.h"
+#include "zinflate.h"
+#include "zinfread.h"
+#include "inffixed.h"
 
-struct inflate_codes_state {int dummy;}; /* for buggy compilers */
+/* Stream message outlives this movable resource. */
+static char ziErrorMessage[] = "invalid Deflate block or distance";
 
-/* simplify the use of the inflate_huft type with some defines */
-#define exop word.what.Exop
-#define bits word.what.Bits
-
-typedef enum {        /* waiting for "i:"=input, "o:"=output, "x:"=nothing */
-      START,    /* x: set up for LEN */
-      LEN,      /* i: get length/literal/eob next */
-      LENEXT,   /* i: getting length extra (have base) */
-      DIST,     /* i: get distance next */
-      DISTEXT,  /* i: getting distance extra */
-      COPY,     /* o: copying bytes in window, waiting for space */
-      LIT,      /* o: got literal, waiting for output space */
-      WASH,     /* o: got eob, possibly still output waiting */
-      END,      /* x: got eob and all data flushed */
-      BADCODE}  /* x: got error */
-inflate_codes_mode;
-
-/* inflate codes private state */
-struct int_inflate_codes_state {
-
-  /* mode */
-  inflate_codes_mode mode;      /* current inflate_codes mode */
-
-  /* mode dependent information */
-  uInt len;
-  union {
-    struct {
-      inflate_huft *tree;       /* pointer into tree */
-      uInt need;                /* bits needed */
-    } code;             /* if LEN or DIST, where in tree */
-    uInt lit;           /* if LIT, literal */
-    struct {
-      uInt get;                 /* bits to get for extra */
-      uInt dist;                /* distance back to copy from */
-    } copy;             /* if EXT or COPY, where and how much */
-  } sub;                /* submode */
-
-  /* mode independent information */
-  Byte lbits;           /* ltree bits decoded per branch */
-  Byte dbits;           /* dtree bits decoder per branch */
-  inflate_huft *ltree;          /* literal/length/eob tree */
-  inflate_huft *dtree;          /* distance tree */
-
-};
-
-#define C ((struct int_inflate_codes_state *)c)
-
-
-inflate_codes_statef *inflate_codes_new(bl, bd, tl, td, z)
-uInt bl, bd;
-inflate_huft *tl;
-inflate_huft *td; /* need separate declaration for Borland C++ */
-z_streamp z;
+/* The history ring holds only output from earlier inflate calls. Within
+ * this call, matches reference the caller's output directly. Copy forward
+ * for overlapping matches; memcpy/memmove do not implement LZ repetition.
+ */
+/* Small spans stay local; only longer spans use the existing bulk copy. */
+static void copySpan(Bytef *out, const Bytef *source, word count)
 {
-  inflate_codes_statef *c;
-
-  if ((c = (inflate_codes_statef *)
-       ZALLOC(z,1,sizeof(struct int_inflate_codes_state))) != Z_NULL)
-  {
-    C->mode = START;
-    C->lbits = (Byte)bl;
-    C->dbits = (Byte)bd;
-    C->ltree = tl;
-    C->dtree = td;
-    Tracev((stderr, "inflate:       codes new\n"));
-  }
-  return c;
+    if (count >= 32) zmemcpy(out, source, count);
+    else while (count--) *out++ = *source++;
 }
 
-
-int inflate_codes(s, z, r)
-inflate_blocks_statef *s;
-z_streamp z;
-int r;
+/* Lock history only when a match actually refers to an earlier call.
+ * The owning descriptor keeps the view valid until the API returns. */
+static int copyBytes(ZInflate FAR *s, Bytef *out, word produced,
+                     word distance, word count)
 {
-  uInt j;               /* temporary storage */
-  inflate_huft *t;      /* temporary pointer */
-  uInt e;               /* extra bits or operation */
-  uLong b;              /* bit buffer */
-  uInt k;               /* bits in bit buffer */
-  Bytef *p;             /* input data pointer */
-  uInt n;               /* bytes available there */
-  Bytef *q;             /* output window write pointer */
-  uInt m;               /* bytes to end of window or read pointer */
-  Bytef *f;             /* pointer to copy strings from */
-  inflate_codes_statef *c = s->sub.decode.codes;  /* codes state */
-
-  /* copy input/output information to locals (UPDATE macro restores) */
-  LOAD
-
-  /* process input and output based on current state */
-  while (1) switch (C->mode)
-  {             /* waiting for "i:"=input, "o:"=output, "x:"=nothing */
-    case START:         /* x: set up for LEN */
-#ifndef SLOW
-      if (m >= 258 && n >= 10)
-      {
-        UPDATE
-        r = inflate_fast(C->lbits, C->dbits, C->ltree, C->dtree, s, z);
-        LOAD
-        if (r != Z_OK)
-        {
-          C->mode = r == Z_STREAM_END ? WASH : BADCODE;
-          break;
+    word back, pos, chunk, first;
+    Bytef *window;
+    const Bytef *source;
+    if (!distance || distance > s->windowSize) return Z_DATA_ERROR;
+    if (distance > produced) {
+        back = distance - produced;
+        if (back > s->history || !s->window.size) return Z_DATA_ERROR;
+        if (!count) return Z_OK;
+        window = s->window.locked ? (Bytef *)s->window.pointer :
+                 (Bytef *)zMemLockBlock(&s->window);
+        if (window == Z_NULL) return Z_MEM_ERROR;
+        pos = (s->writePos - back) & (s->windowSize - 1);
+        chunk = count < back ? count : back;
+        first = s->windowSize - pos;
+        if (first > chunk) first = chunk;
+        copySpan(out, window + pos, first);
+        if (chunk > first)
+            copySpan(out + first, window, chunk - first);
+        out += chunk;
+        count -= chunk;
+    }
+    if (count) {
+        source = out - distance;
+        /* Bulk copies are safe only if the entire source already exists.
+         * For long overlapping matches, first copy one period, then grow
+         * the known output prefix. Each memcpy is strictly nonoverlapping.
+         * Keep short distances on the existing local forward-copy path. */
+        if (count >= 32) {
+            if (distance >= count) {
+                zmemcpy(out, source, count);
+                return Z_OK;
+            }
+            if (distance == 1) {
+                memset(out, *source, count);
+                return Z_OK;
+            }
+            if (distance >= 32 && count >= 64) {
+                zmemcpy(out, source, distance);
+                source = out;
+                out += distance;
+                count -= distance;
+                chunk = distance;
+                while (count >= chunk) {
+                    zmemcpy(out, source, chunk);
+                    out += chunk;
+                    count -= chunk;
+                    chunk += chunk;
+                }
+                if (count) copySpan(out, source, count);
+                return Z_OK;
+            }
         }
-      }
-#endif /* !SLOW */
-      C->sub.code.need = C->lbits;
-      C->sub.code.tree = C->ltree;
-      C->mode = LEN;
-    case LEN:           /* i: get length/literal/eob next */
-      j = C->sub.code.need;
-      NEEDBITS(j)
-      t = C->sub.code.tree + ((uInt)b & inflate_mask[j]);
-      DUMPBITS(t->bits)
-      e = (uInt)(t->exop);
-      if (e == 0)               /* literal */
-      {
-        C->sub.lit = t->base;
-        Tracevv((stderr, t->base >= 0x20 && t->base < 0x7f ?
-                 "inflate:         literal '%c'\n" :
-                 "inflate:         literal 0x%02x\n", t->base));
-        C->mode = LIT;
-        break;
-      }
-      if (e & 16)               /* length */
-      {
-        C->sub.copy.get = e & 15;
-        C->len = t->base;
-        C->mode = LENEXT;
-        break;
-      }
-      if ((e & 64) == 0)        /* next table */
-      {
-        C->sub.code.need = e;
-        C->sub.code.tree = t + t->base;
-        break;
-      }
-      if (e & 32)               /* end of block */
-      {
-        Tracevv((stderr, "inflate:         end of block\n"));
-        C->mode = WASH;
-        break;
-      }
-      C->mode = BADCODE;        /* invalid code */
-      z->msg = (char*)"invalid literal/length code";
-      r = Z_DATA_ERROR;
-      LEAVE
-    case LENEXT:        /* i: getting length extra (have base) */
-      j = C->sub.copy.get;
-      NEEDBITS(j)
-      C->len += (uInt)b & inflate_mask[j];
-      DUMPBITS(j)
-      C->sub.code.need = C->dbits;
-      C->sub.code.tree = C->dtree;
-      Tracevv((stderr, "inflate:         length %u\n", C->len));
-      C->mode = DIST;
-    case DIST:          /* i: get distance next */
-      j = C->sub.code.need;
-      NEEDBITS(j)
-      t = C->sub.code.tree + ((uInt)b & inflate_mask[j]);
-      DUMPBITS(t->bits)
-      e = (uInt)(t->exop);
-      if (e & 16)               /* distance */
-      {
-        C->sub.copy.get = e & 15;
-        C->sub.copy.dist = t->base;
-        C->mode = DISTEXT;
-        break;
-      }
-      if ((e & 64) == 0)        /* next table */
-      {
-        C->sub.code.need = e;
-        C->sub.code.tree = t + t->base;
-        break;
-      }
-      C->mode = BADCODE;        /* invalid code */
-      z->msg = (char*)"invalid distance code";
-      r = Z_DATA_ERROR;
-      LEAVE
-    case DISTEXT:       /* i: getting distance extra */
-      j = C->sub.copy.get;
-      NEEDBITS(j)
-      C->sub.copy.dist += (uInt)b & inflate_mask[j];
-      DUMPBITS(j)
-      Tracevv((stderr, "inflate:         distance %u\n", C->sub.copy.dist));
-      C->mode = COPY;
-    case COPY:          /* o: copying bytes in window, waiting for space */
-#ifndef __TURBOC__ /* Turbo C bug for following expression */
-      f = (uInt)(q - s->window) < C->sub.copy.dist ?
-          s->end - (C->sub.copy.dist - (q - s->window)) :
-          q - C->sub.copy.dist;
-#else
-      f = q - C->sub.copy.dist;
-      if ((uInt)(q - s->window) < C->sub.copy.dist)
-        f = s->end - (C->sub.copy.dist - (uInt)(q - s->window));
-#endif
-      while (C->len)
-      {
-        NEEDOUT
-        OUTBYTE(*f++)
-        if (f == s->end)
-          f = s->window;
-        C->len--;
-      }
-      C->mode = START;
-      break;
-    case LIT:           /* o: got literal, waiting for output space */
-      NEEDOUT
-      OUTBYTE(C->sub.lit)
-      C->mode = START;
-      break;
-    case WASH:          /* o: got eob, possibly more output */
-      if (k > 7)        /* return unused byte, if any */
-      {
-        Assert(k < 16, "inflate_codes grabbed too many bytes")
-        k -= 8;
-        n++;
-        p--;            /* can always return one */
-      }
-      FLUSH
-      if (s->read != s->write)
-        LEAVE
-      C->mode = END;
-    case END:
-      r = Z_STREAM_END;
-      LEAVE
-    case BADCODE:       /* x: got error */
-      r = Z_DATA_ERROR;
-      LEAVE
-    default:
-      r = Z_STREAM_ERROR;
-      LEAVE
-  }
-#ifdef NEED_DUMMY_RETURN
-  return Z_STREAM_ERROR;  /* Some dumb compilers complain without this */
-#endif
+        while (count >= 3) {
+            *out++ = *source++;
+            *out++ = *source++;
+            *out++ = *source++;
+            count -= 3;
+        }
+        while (count--) *out++ = *source++;
+    }
+    return Z_OK;
 }
 
-
-void inflate_codes_free(c, z)
-inflate_codes_statef *c;
-z_streamp z;
+static int copyMatch(z_streamp z, ZInflate FAR *s, uInt initialOut)
 {
-  ZFREE(z, c);
-  Tracev((stderr, "inflate:       codes free\n"));
+    word produced = (word)(initialOut - z->avail_out);
+    word count = s->length;
+    int rc;
+    if (count > z->avail_out) count = (word)z->avail_out;
+    rc = copyBytes(s, z->next_out, produced, s->distance, count);
+    if (rc != Z_OK || !count) return rc;
+    s->length -= count;
+    z->avail_out -= count;
+    z->next_out += count;
+    if (!s->length) s->mode = ZI_SYMBOL;
+    return Z_OK;
+}
+
+/* End a block without prefetching the next block or trailer. */
+static void finishBlock(ZInflate FAR *s)
+{
+    if (!s->last) s->mode = ZI_BLOCK;
+    else {
+        ZI_DROP(s, s->bits & 7);
+        s->mode = s->raw ? ZI_DONE : ZI_TRAILER;
+        s->count = 0;
+        s->expected = 0;
+    }
+}
+
+/* Phase 11B: 16-bit fast bit reader. A complete length/distance pair
+ * consumes at most 48 bits. Root and subtable widths are at most nine
+ * (literal root 9, distance root 6, maximum code length 15). Pull a
+ * byte only if the current lookup needs it, so the reservoir never
+ * exceeds 16 bits. A long distance extra field is handled separately.
+ * Enter with fewer than eight buffered bits, at least six input bytes,
+ * and at least ZI_FAST_MIN_OUT output bytes. A match may span calls.
+ * Return speculative whole bytes before leaving this resource.
+ * One output byte is enough: a literal needs one byte, and a match that
+ * does not fit is continued in ZI_MATCH. */
+#define ZI_FAST_MIN_OUT 1U
+#define FAST_PULL() do { \
+    hold |= (word)((word)*in++ << bits); \
+    bits += 8; \
+    --have; \
+} while (0)
+#define FAST_NEED(n) do { \
+    while (bits < (n)) FAST_PULL(); \
+} while (0)
+#define FAST_DROP(n) do { hold >>= (n); bits -= (n); } while (0)
+/* Copy the table entry once; later fields come from the local copy. */
+#define FAST_CODE(tree,width,mask) do { \
+    FAST_NEED(width); \
+    here = (tree)[hold & (mask)]; \
+    op = here.op; \
+    FAST_DROP(here.bits); \
+    if (op && op < ZI_EXTRA) { \
+        FAST_NEED(op); \
+        here = (tree)[here.value + (hold & ZI_MASK(op))]; \
+        op = here.op; \
+        FAST_DROP(here.bits); \
+    } \
+} while (0)
+/* Extra fields are at most 13 bits. If the reservoir cannot take a
+ * whole byte, consume only the necessary low bits of the next byte. */
+#define FAST_EXTRA(value) do { \
+    if (extra) { \
+        if (bits < extra && bits <= 8) FAST_PULL(); \
+        if (bits < extra) { \
+            word need = extra - bits; \
+            word next = *in++; \
+            --have; \
+            (value) += hold | ((next & ZI_MASK(need)) << bits); \
+            hold = next >> need; \
+            bits = 8 - need; \
+        } else { \
+            (value) += hold & ZI_MASK(extra); \
+            FAST_DROP(extra); \
+        } \
+    } \
+} while (0)
+
+static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfCode FAR *litTable,
+                      const ZInfCode FAR *distTable)
+{
+    const Bytef *in = z->next_in;
+    Bytef *out = z->next_out;
+    word have = (word)z->avail_in, left = (word)z->avail_out;
+    word hold = (word)s->hold;
+    word bits = s->bits;
+    word litWidth = s->litBits, distWidth = s->distBits;
+    word litMask = ZI_MASK(litWidth), distMask = ZI_MASK(distWidth);
+    ZInfCode here;
+    word len, dist, extra, unused, produced, count, op;
+    word windowSize = s->windowSize;
+    word n;
+    Bytef *from;
+    int rc = Z_OK;
+    Boolean end = FALSE;
+
+    while (have >= 6 && left >= ZI_FAST_MIN_OUT) {
+        FAST_CODE(litTable, litWidth, litMask);
+        if (!op) {
+            *out++ = (Byte)here.value;
+            --left;
+            continue;
+        }
+        if (op == ZI_END) { end = TRUE; break; }
+        if (op & ZI_INVALID || !(op & ZI_EXTRA)) {
+            rc = Z_DATA_ERROR;
+            break;
+        }
+        len = here.value;
+        extra = op & 15;
+        FAST_EXTRA(len);
+        FAST_CODE(distTable, distWidth, distMask);
+        if (op & ZI_INVALID || !(op & ZI_EXTRA)) {
+            rc = Z_DATA_ERROR;
+            break;
+        }
+        dist = here.value;
+        extra = op & 15;
+        FAST_EXTRA(dist);
+        produced = (word)(initialOut - left);
+        count = len < left ? len : left;
+        /* Short match inside this call's output: copy forward here.
+         * History, long matches and invalid distances use copyBytes. */
+        if (dist <= produced && dist <= windowSize && count < 32) {
+            from = out - dist;
+            n = count;
+            do {
+                *out = *from;
+                ++out;
+                ++from;
+            } while (--n);
+        } else {
+            rc = copyBytes(s, out, produced, dist, count);
+            if (rc != Z_OK) break;
+            out += count;
+        }
+        left -= count;
+        if (count != len) {
+            s->length = len - count;
+            s->distance = dist;
+            s->mode = ZI_MATCH;
+            break;
+        }
+    }
+    unused = bits >> 3;
+    in -= unused;
+    have += unused;
+    bits &= 7;
+    hold &= ZI_MASK(bits);
+    z->total_in += z->avail_in - have;
+    z->avail_in = have;
+    z->next_in = (Bytef *)in;
+    z->avail_out = left;
+    z->next_out = out;
+    s->hold = hold;
+    s->bits = bits;
+    if (end) finishBlock(s);
+    return rc;
+}
+#undef FAST_PULL
+#undef FAST_NEED
+#undef FAST_DROP
+#undef FAST_CODE
+#undef FAST_EXTRA
+
+int zInfDecode(z_streamp z, ZInflate FAR *s)
+{
+    const ZInfCode FAR *table = Z_NULL;
+    const ZInfCode FAR *litTable;
+    const ZInfCode FAR *distTable;
+    ZInfCode entry;
+    uInt initialOut = z->avail_out;
+    word value, count;
+    int rc = Z_OK;
+
+    for (;;) {
+dispatch:
+        switch (s->mode) {
+        case ZI_BLOCK:
+            if (!ziNeed(z, s, 3)) goto leave;
+            value = (word)s->hold & 7;
+            ZI_DROP(s, 3);
+            s->last = (Byte)(value & 1);
+            switch (value >> 1) {
+            case 0:
+                ZI_DROP(s, s->bits & 7);
+                s->mode = ZI_STORED_LEN;
+                break;
+            case 1:
+                s->fixed = 1;
+                s->litBits = 9;
+                s->distBits = 5;
+                s->mode = ZI_SYMBOL;
+                break;
+            case 2:
+                if (table != Z_NULL) {
+                    zMemUnlockBlock(&s->tables);
+                    table = Z_NULL;
+                }
+                s->mode = ZI_DYN_COUNTS;
+                break;
+            default:
+                goto bad;
+            }
+            break;
+        case ZI_STORED_LEN:
+            if (!ziNeed(z, s, 16)) goto leave;
+            s->stored = (word)s->hold;
+            ZI_DROP(s, 16);
+            s->mode = ZI_STORED_NLEN;
+            break;
+        case ZI_STORED_NLEN:
+            if (!ziNeed(z, s, 16)) goto leave;
+            value = (word)s->hold;
+            ZI_DROP(s, 16);
+            if ((word)(s->stored ^ value) != 0xffffU) goto bad;
+            s->mode = ZI_STORED_COPY;
+            break;
+        case ZI_STORED_COPY:
+            count = s->stored;
+            if (count > z->avail_in) count = (word)z->avail_in;
+            if (count > z->avail_out) count = (word)z->avail_out;
+            if (count) {
+                zmemcpy(z->next_out, z->next_in, count);
+                z->next_in += count;
+                z->avail_in -= count;
+                z->total_in += count;
+                z->next_out += count;
+                z->avail_out -= count;
+                s->stored -= count;
+            }
+            if (s->stored) goto leave;
+            finishBlock(s);
+            break;
+        case ZI_DYN_COUNTS:
+        case ZI_DYN_CLENS:
+        case ZI_DYN_LENS:
+        case ZI_DYN_REPEAT:
+            rc = zInfDynamic(z, s);
+            if (rc != Z_OK || s->mode != ZI_SYMBOL) goto leave;
+            break;
+        case ZI_SYMBOL:
+            if (s->fixed) litTable = ziFixedLit;
+            else {
+                if (table == Z_NULL) {
+                    table = (const ZInfCode FAR *)zMemLockBlock(&s->tables);
+                    if (table == Z_NULL) { rc = Z_MEM_ERROR; goto leave; }
+                }
+                litTable = table;
+            }
+            if (s->bits < 8 && z->avail_in >= 6 &&
+                z->avail_out >= ZI_FAST_MIN_OUT &&
+                s->litBits <= 9 && s->distBits <= 9) {
+                distTable = s->fixed ? ziFixedDist : table + s->distOffset;
+                rc = fastDecode(z, s, initialOut, litTable, distTable);
+                if (rc == Z_DATA_ERROR) goto bad;
+                if (rc != Z_OK) goto leave;
+                if (s->mode != ZI_SYMBOL) break;
+            }
+            /* Hot literal run stays in this resource and avoids repeated
+             * mode dispatch. The same reader handles short input buffers. */
+            for (;;) {
+                if (!ziReadCode(z, s, litTable, s->litBits, &entry)) goto leave;
+                if (entry.op != 0) break;
+                if (!z->avail_out) {
+                    s->literal = (Byte)entry.value;
+                    s->mode = ZI_LITERAL;
+                    goto leave;
+                }
+                *z->next_out++ = (Byte)entry.value;
+                --z->avail_out;
+                /* Return to the fast decoder as soon as it may run. */
+                if (s->bits < 8 && z->avail_in >= 6 &&
+                    z->avail_out >= ZI_FAST_MIN_OUT) goto dispatch;
+            }
+            if (entry.op & ZI_INVALID) goto bad;
+            if (entry.op == ZI_END) {
+                finishBlock(s);
+                break;
+            }
+            if (!(entry.op & ZI_EXTRA)) goto bad;
+            s->length = entry.value;
+            s->extra = entry.op & 15;
+            s->mode = ZI_LEN_EXTRA;
+            break;
+        case ZI_LITERAL:
+            if (!z->avail_out) goto leave;
+            *z->next_out++ = s->literal;
+            --z->avail_out;
+            s->mode = ZI_SYMBOL;
+            break;
+        case ZI_LEN_EXTRA:
+            if (!ziNeed(z, s, s->extra)) goto leave;
+            s->length += (word)s->hold & ZI_MASK(s->extra);
+            ZI_DROP(s, s->extra);
+            s->mode = ZI_DIST;
+            break;
+        case ZI_DIST:
+            if (s->fixed) distTable = ziFixedDist;
+            else {
+                if (table == Z_NULL) {
+                    table = (const ZInfCode FAR *)zMemLockBlock(&s->tables);
+                    if (table == Z_NULL) { rc = Z_MEM_ERROR; goto leave; }
+                }
+                distTable = table + s->distOffset;
+            }
+            if (!ziReadCode(z, s, distTable, s->distBits, &entry)) goto leave;
+            if ((entry.op & ZI_INVALID) || !(entry.op & ZI_EXTRA)) goto bad;
+            s->distance = entry.value;
+            s->extra = entry.op & 15;
+            s->mode = ZI_DIST_EXTRA;
+            break;
+        case ZI_DIST_EXTRA:
+            if (!ziNeed(z, s, s->extra)) goto leave;
+            s->distance += (word)s->hold & ZI_MASK(s->extra);
+            ZI_DROP(s, s->extra);
+            s->mode = ZI_MATCH;
+            break;
+        case ZI_MATCH:
+            rc = copyMatch(z, s, initialOut);
+            if (rc == Z_DATA_ERROR) goto bad;
+            if (rc != Z_OK) goto leave;
+            if (s->length) goto leave;
+            break;
+        case ZI_TRAILER:
+        case ZI_DONE:
+            goto leave;
+        default:
+            rc = Z_STREAM_ERROR;
+            goto leave;
+        }
+    }
+bad:
+    z->msg = ziErrorMessage;
+    rc = Z_DATA_ERROR;
+leave:
+    if (table != Z_NULL) zMemUnlockBlock(&s->tables);
+    return rc;
 }
