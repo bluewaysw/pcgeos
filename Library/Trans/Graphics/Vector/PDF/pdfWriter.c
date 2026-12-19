@@ -30,6 +30,8 @@ DESCRIPTION:
  */
 #include "pdfWriter.h"
 #include "pdfFont.h"
+#include <heap.h>
+#include <zlib.h>
 #ifndef PDF_HOST_TEST
 #include <resource.h>
 #pragma Code ("PdfCode")
@@ -37,18 +39,67 @@ typedef void _pascal PdfPointTransformCall(void *context, PdfFixed *xP,
                                           PdfFixed *yP, PdfPointTransform *callback);
 #endif
 
+typedef struct PdfFlate {
+    MemHandle blockH;
+    z_stream stream;
+    unsigned char buffer[PDF_BUFFER_SIZE];
+} PdfFlate;
+
+static void _pascal ReleaseFlate(PdfDocument *p)
+{
+    PdfFlate *flateP = p->flateP;
+
+    deflateEnd(&flateP->stream);
+    MemFree(flateP->blockH);
+    p->flateP = (void*)0;
+}
+
+static void _pascal WriteFlate(PdfDocument *p, int flush)
+{
+    PdfFlate *flateP = p->flateP;
+    z_stream *streamP = &flateP->stream;
+    PdfWord count;
+    int status;
+
+    streamP->next_in = p->buffer;
+    streamP->avail_in = p->used;
+    do {
+        streamP->next_out = flateP->buffer;
+        streamP->avail_out = sizeof(flateP->buffer);
+        status = deflate(streamP, flush);
+        if (status != Z_OK && status != Z_STREAM_END) {
+            p->error = PDF_STATE_ERROR;
+            break;
+        }
+
+        count = sizeof(flateP->buffer) - streamP->avail_out;
+        if (count > 0xffffffffUL - p->position) {
+            p->error = PDF_LIMIT_ERROR;
+        } else if (count && PdfSink(p, flateP->buffer, count)) {
+            p->error = PDF_IO_ERROR;
+        } else {
+            p->position += count;
+        }
+    } while (!p->error && status != Z_STREAM_END &&
+             (streamP->avail_in || flush == Z_FINISH));
+    p->used = 0;
+}
+
 static void byteOut(PdfDocument *p, unsigned char c)
 {
     if (p->error) {
         return;
     }
-    if (p->position == 0xffffffffUL) {
-        p->error = PDF_LIMIT_ERROR;
-        return;
+    /* The compressed stream counts only the bytes that go to the sink. */
+    if (!p->flateP) {
+        if (p->position == 0xffffffffUL) {
+            p->error = PDF_LIMIT_ERROR;
+            return;
+        }
+        ++p->position;
     }
 
     p->buffer[p->used++] = c;
-    ++p->position;
     if (p->used == PDF_BUFFER_SIZE) {
         PdfFlush(p);
     }
@@ -57,12 +108,18 @@ static void byteOut(PdfDocument *p, unsigned char c)
 /* Commit only complete output chunks; remember stream errors in the job. */
 void PdfFlush(PdfDocument *p)
 {
-    if (!p->error && p->used) {
-        if (PdfSink(p, p->buffer, p->used)) {
-            p->error = PDF_IO_ERROR;
-        }
-        p->used = 0;
+    if (p->error || !p->used) {
+        return;
     }
+    if (p->flateP) {
+        WriteFlate(p, Z_NO_FLUSH);
+        return;
+    }
+
+    if (PdfSink(p, p->buffer, p->used)) {
+        p->error = PDF_IO_ERROR;
+    }
+    p->used = 0;
 }
 
 void PdfRaw(PdfDocument *p, const char *s)
@@ -149,6 +206,83 @@ void PdfReference(PdfDocument *p, PdfWord id)
 {
     PdfUnsigned(p, id);
     PdfRaw(p, " 0 R ");
+}
+
+/* Write the stream dictionary before sending any bytes to the compressor.
+ * A nonzero length1 supplies the uncompressed length of a font program. */
+void _pascal PdfBeginStream(PdfDocument *p, PdfWord id, PdfWord lengthId,
+                            PdfDWord length1)
+{
+    MemHandle blockH;
+    PdfFlate *flateP;
+    int status;
+
+    if (p->error) {
+        return;
+    }
+    if (p->flateP) {
+        p->error = PDF_STATE_ERROR;
+        return;
+    }
+
+    /* zlib keeps the stream address while the job block can move. */
+    blockH = MemAlloc(sizeof(*flateP), HF_DYNAMIC, HAF_ZERO_INIT | HAF_LOCK);
+    if (!blockH) {
+        p->error = PDF_LIMIT_ERROR;
+        return;
+    }
+    flateP = MemDeref(blockH);
+    flateP->blockH = blockH;
+    /* Use a 2 KB window and small tables to bound the required memory. */
+    status = deflateInit2(&flateP->stream, Z_BEST_SPEED, Z_DEFLATED,
+                          11, 3, Z_DEFAULT_STRATEGY);
+    if (status != Z_OK) {
+        MemFree(blockH);
+        p->error = status == Z_MEM_ERROR ? PDF_LIMIT_ERROR : PDF_STATE_ERROR;
+        return;
+    }
+
+    PdfObject(p, id);
+    PdfRaw(p, "<< /Filter /FlateDecode /Length ");
+    PdfReference(p, lengthId);
+    if (length1) {
+        PdfRaw(p, "/Length1 ");
+        PdfUnsigned(p, length1);
+        PdfRaw(p, " ");
+    }
+    PdfRaw(p, ">>\nstream\n");
+    PdfFlush(p);
+    p->contentStart = p->position;
+    p->flateP = flateP;
+    if (p->error) {
+        ReleaseFlate(p);
+    }
+}
+
+/* Keep the separator and the indirect length outside the compressed data. */
+void _pascal PdfEndStream(PdfDocument *p, PdfWord lengthId)
+{
+    PdfDWord length;
+
+    if (!p->flateP) {
+        if (!p->error) {
+            p->error = PDF_STATE_ERROR;
+        }
+        return;
+    }
+    if (!p->error) {
+        WriteFlate(p, Z_FINISH);
+    }
+    ReleaseFlate(p);
+    if (p->error) {
+        return;
+    }
+
+    length = p->position - p->contentStart;
+    PdfRaw(p, "\nendstream\nendobj\n");
+    PdfObject(p, lengthId);
+    PdfUnsigned(p, length);
+    PdfRaw(p, "\nendobj\n");
 }
 
 /* Retained geometry supplies a native point-transform callback. Ordinary
@@ -286,11 +420,10 @@ void PdfBeginPage(PdfDocument *p)
     }
 
     id = (PdfWord)(PDF_FIRST_PAGE_OBJECT + 3 * p->pages);
-    PdfObject(p, id);
-    PdfRaw(p, "<< /Length ");
-    PdfReference(p, (PdfWord)(id + 1));
-    PdfRaw(p, ">>\nstream\n");
-    p->contentStart = p->position;
+    PdfBeginStream(p, id, (PdfWord)(id + 1), 0);
+    if (p->error) {
+        return;
+    }
 
     /* A fresh page starts with a clean transformation state. */
     p->inPage = 1;
@@ -357,7 +490,6 @@ void PdfApplyPageMatrix(PdfDocument *p)
 void PdfEndPage(PdfDocument *p)
 {
     PdfWord id, i;
-    PdfDWord size;
 
     if (p->error) {
         return;
@@ -369,11 +501,10 @@ void PdfEndPage(PdfDocument *p)
 
     id = (PdfWord)(PDF_FIRST_PAGE_OBJECT + 3 * p->pages);
     PdfRaw(p, "Q\n");
-    size = p->position - p->contentStart;
-    PdfRaw(p, "endstream\nendobj\n");
-    PdfObject(p, (PdfWord)(id + 1));
-    PdfUnsigned(p, size);
-    PdfRaw(p, "\nendobj\n");
+    PdfEndStream(p, (PdfWord)(id + 1));
+    if (p->error) {
+        return;
+    }
     PdfObject(p, (PdfWord)(id + 2));
     PdfRaw(p, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ");
     PdfUnsigned(p, p->width);
@@ -421,6 +552,12 @@ void PdfFinish(PdfDocument *p)
     PdfDWord xref, divisor, offset;
     PdfWord nextFree, j;
 
+    if (p->flateP) {
+        ReleaseFlate(p);
+        if (!p->error) {
+            p->error = PDF_STATE_ERROR;
+        }
+    }
     if (p->error) {
         return;
     }
@@ -440,7 +577,7 @@ void PdfFinish(PdfDocument *p)
     /* Xref offsets refer to the serialized stream, not buffer positions. */
     xref = p->position;
     total = (PdfWord)(PDF_FIRST_PAGE_OBJECT + 3 * p->pages);
-    if (p->fontCount) total = PDF_FIRST_FONT_OBJECT + 4 * p->fontCount;
+    if (p->fontCount) total = PDF_FIRST_FONT_OBJECT + PDF_FONT_OBJECT_COUNT * p->fontCount;
     PdfRaw(p, "xref\n0 ");
     PdfUnsigned(p, total);
     PdfRaw(p, "\n");
@@ -468,7 +605,7 @@ void PdfFinish(PdfDocument *p)
     PdfUnsigned(p, xref);
     PdfRaw(p, "\n%%EOF\n");
     PdfFlush(p);
-    p->finished = 1;
+    p->finished = !p->error;
 }
 
 void PdfColor(PdfDocument *p, PdfDWord rgb, int stroke)

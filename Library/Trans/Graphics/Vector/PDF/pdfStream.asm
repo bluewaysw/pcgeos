@@ -48,7 +48,7 @@ global PDFSTREAMWRITE:far
 global PDFTEXTWIDTHFIXED:far
 global PDFGETDASH:far
 global PDFATTACHWINDOW:far
-global PDFFONTISOUTLINE:far
+global PDFOUTLINEFONTMAKER:far
 global PDFGENCHAR:far
 global PDFSCRIPTY:far
 global PDFGETTTFFACE:far
@@ -295,19 +295,19 @@ done:
 PDFATTACHWINDOW endp
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-                PDFFONTISOUTLINE
+                PDFOUTLINEFONTMAKER
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-SYNOPSIS:       Check the selected font's native outline support.
+SYNOPSIS:       Get the maker of the selected outline font.
 PASS:           gstate on stack
-RETURN:         AX = nonzero for an outline font
+RETURN:         AX = font maker, or 0xffff if there is no outline font
 DESTROYED:      See saved registers
 
 REVISION HISTORY:
         Codex/MeyerK    11/28/26    Initial version
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
-PDFFONTISOUTLINE proc far gstate:hptr
+PDFOUTLINEFONTMAKER proc far gstate:hptr
 	uses	bx, cx, di, ds
 	.enter
 		mov	bx, gstate
@@ -323,15 +323,17 @@ PDFFONTISOUTLINE proc far gstate:hptr
 		call	MemUnlock
 		call	FontDrLockInfoBlock
 		call	FontDrFindFontInfo
-		mov	ax, 0
+		mov	ax, 0ffffh
 		jnc	done
-		mov	al, ds:[di].FI_family
-		and	ax, mask FA_OUTLINE
+	;	Return the registered maker only if the font has an outline.
+		test	ds:[di].FI_family, mask FA_OUTLINE
+		jz	done
+		mov	ax, ds:[di].FI_maker
 done:
 		call	FontDrUnlockInfoBlock
 	.leave
 		ret
-PDFFONTISOUTLINE endp
+PDFOUTLINEFONTMAKER endp
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 		PDFGENCHAR
