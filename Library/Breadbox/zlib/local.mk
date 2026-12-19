@@ -13,8 +13,5 @@ XGOCFLAGS = -L zlib
 #XCCOMFLAGS = -d -Z -O -1- -2- -3- -DMAX_MEM_LEVEL=7 -DMAX_WBITS=14  -WDE -w-stu
 XCCOMFLAGS = -DMAX_MEM_LEVEL=7 -DMAX_WBITS=14 # -WDE -w-stu -d
 
-# Create a Copyrigth-notice
-#LINKFLAGS += -N (c)\20G.-L.G.\20M.A.\20M.G.\20R.B.
-
 
 

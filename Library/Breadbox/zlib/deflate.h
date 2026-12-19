@@ -76,6 +76,13 @@ typedef ush Pos;
 typedef Pos FAR Posf;
 typedef unsigned IPos;
 
+/* pending_buf is lit_bufsize * 4 bytes: 32768 or less if MAX_MEM_LEVEL <= 7, thus 16 bits are enough. */
+#if MAX_MEM_LEVEL <= 7
+typedef uInt PbSize;
+#else
+typedef ulg PbSize;
+#endif
+
 /* A Pos is an index in the character window. We use short instead of int to
  * save space in the various tables. IPos is used only for parameter passing.
  */
@@ -84,12 +91,10 @@ typedef struct def_internal_state {
     z_streamp strm;      /* pointer back to this zlib stream */
     int   status;        /* as the name implies */
     Bytef *pending_buf;  /* output still pending */
-    ulg   pending_buf_size; /* size of pending_buf */
+    PbSize pending_buf_size; /* size of pending_buf */
     Bytef *pending_out;  /* next pending byte to output to the stream */
-    int   pending;       /* nb of bytes in the pending buffer */
+    unsigned pending;    /* nb of bytes in the pending buffer, up to 32768: unsigned for 16-bit int */
     int   noheader;      /* suppress zlib header and adler32 */
-    Byte  data_type;     /* UNKNOWN, BINARY or ASCII */
-    Byte  method;        /* STORED (for zip only) or DEFLATED */
     int   last_flush;    /* value of flush param for previous deflate call */
 
                 /* used by deflate.c: */
@@ -123,14 +128,13 @@ typedef struct def_internal_state {
 
     uInt  ins_h;          /* hash index of string to be inserted */
     uInt  hash_size;      /* number of elements in hash table */
-    uInt  hash_bits;      /* log2(hash_size) */
     uInt  hash_mask;      /* hash_size-1 */
 
     uInt  hash_shift;
     /* Number of bits by which ins_h must be shifted at each input
      * step. It must be such that after MIN_MATCH steps, the oldest
      * byte no longer takes part in the hash key, that is:
-     *   hash_shift * MIN_MATCH >= hash_bits
+     *   hash_shift * MIN_MATCH >= log2(hash_size)
      */
 
     long block_start;
@@ -231,7 +235,9 @@ typedef struct def_internal_state {
 
     ulg opt_len;        /* bit length of current block with optimal trees */
     ulg static_len;     /* bit length of current block with static trees */
+#ifdef TRUNCATE_BLOCK
     uInt matches;       /* number of string matches in current block */
+#endif
     int last_eob_len;   /* bit length of EOB code for last block */
 
 #ifdef DEBUG
@@ -250,7 +256,7 @@ typedef struct def_internal_state {
 
 } FAR deflate_state;
 
-// Clean typecasting to avoid two different versions of internal_state struct.
+/* Clean typecasting to avoid two different versions of internal_state struct. */
 #define STRM_STATE ((struct def_internal_state *)(strm->state))
 
 /* Output a byte on the stream.
@@ -269,9 +275,39 @@ typedef struct def_internal_state {
  * distances are limited to MAX_DIST instead of WSIZE.
  */
 
+#define NIL 0
+/* Tail of hash chains */
+
+/* ===========================================================================
+ * Update a hash value with the given input byte
+ * IN  assertion: all calls to to UPDATE_HASH are made with consecutive
+ *    input characters, so that a running hash key can be computed from the
+ *    previous key instead of complete recalculation each time.
+ */
+#define UPDATE_HASH(s,h,c) (h = (((h)<<s->hash_shift) ^ (c)) & s->hash_mask)
+
+/* ===========================================================================
+ * Initialize the hash table (avoiding 64K overflow for 16 bit systems).
+ * prev[] will be initialized on the fly.
+ */
+#if MAX_MEM_LEVEL <= 7
+/* The hash table is 32768 bytes or less: one zmemzero clears it. */
+#define CLEAR_HASH(s) \
+    zmemzero((Bytef *)s->head, (unsigned)s->hash_size*sizeof(*s->head));
+#else
+#define CLEAR_HASH(s) \
+    s->head[s->hash_size-1] = NIL; \
+    zmemzero((Bytef *)s->head, (unsigned)(s->hash_size-1)*sizeof(*s->head));
+#endif
+
+        /* in deflate.c, also used by deflateSetDictionary() in definit.c */
+IPos insert_run      OF((deflate_state *s, uInt str, uInt n, IPos match_head));
+
         /* in trees.c */
 void _tr_init         OF((deflate_state *s));
+#ifdef DEBUG
 int  _tr_tally        OF((deflate_state *s, unsigned dist, unsigned lc));
+#endif
 void _tr_flush_block  OF((deflate_state *s, charf *buf, ulg stored_len,
 			  int eof));
 void _tr_align        OF((deflate_state *s));
@@ -279,11 +315,9 @@ void _tr_stored_block OF((deflate_state *s, charf *buf, ulg stored_len,
                           int eof));
 
 #define d_code(dist) \
-   ((dist) < 256 ? _dist_code[dist] : _dist_code[256+((dist)>>7)])
-/* Mapping from a distance to a distance code. dist is the distance - 1 and
- * must not have side effects. _dist_code[256] and _dist_code[257] are never
- * used.
- */
+   ((dist) < 256 ? _dist_code[dist] : _dist_code[(dist)>>7] + 14)
+/* Mapping from a distance to a distance code. dist is the distance - 1 and must not have side effects. */
+/* For dist >= 256, dist>>7 is 2 .. 255; the code is the code of dist>>7 plus 14 (2 codes per shifted bit). */
 
 #ifndef DEBUG
 /* Inline versions of _tr_tally for speed: */
@@ -308,7 +342,7 @@ void _tr_stored_block OF((deflate_state *s, charf *buf, ulg stored_len,
     ush dist = (distance); \
     s->d_buf[s->last_lit] = dist; \
     s->l_buf[s->last_lit++] = len; \
-    dist--; \
+    --dist; \
     s->dyn_ltree[_length_code[len]+LITERALS+1].Freq++; \
     s->dyn_dtree[d_code(dist)].Freq++; \
     flush = (s->last_lit == s->lit_bufsize-1); \

@@ -6,6 +6,7 @@
 /* @(#) $Id$ */
 
 #include "zlib.h"
+#include "zlibconf.h"
 
 #define local static
 
@@ -133,7 +134,13 @@ const uLongf * ZEXPORT get_crc_table()
 }
 
 /* ========================================================================= */
-#define DO1(buf) crc = crc_table[((int)crc ^ (*buf++)) & 0xff] ^ (crc >> 8);
+/* The CRC is kept in two 16-bit halves: a 32-bit shift by 8 is a slow bit loop on 16-bit code. */
+/* idx is the byte offset of crc_table[i]; CRC_LO/CRC_HI read its low/high word (x86 is little endian). */
+#define CRC_LO(o) (*(const unsigned short *)((const char *)crc_table + (o)))
+#define CRC_HI(o) (*(const unsigned short *)((const char *)crc_table + (o) + 2))
+#define DO1(buf) { idx = ((lo ^ *buf++) & 0xff) * sizeof(crc_table[0]); \
+    lo = (unsigned short)((lo >> 8) | (hi << 8)) ^ CRC_LO(idx); \
+    hi = (unsigned short)(hi >> 8) ^ CRC_HI(idx); }
 #define DO2(buf)  DO1(buf); DO1(buf);
 #define DO4(buf)  DO2(buf); DO2(buf);
 #define DO8(buf)  DO4(buf); DO4(buf);
@@ -144,12 +151,48 @@ uLong ZEXPORT crc32(crc, buf, len)
     const Bytef *buf;
     uInt len;
 {
+    unsigned short lo, hi; /* low and high half of the CRC */
+#ifndef USE_ASSEMBLER_IMPLEMENTATION
+    unsigned idx;          /* byte offset into crc_table */
+#endif
+
     if (buf == Z_NULL) return 0L;
 #ifdef DYNAMIC_CRC_TABLE
     if (crc_table_empty)
       make_crc_table();
 #endif
     crc = crc ^ 0xffffffffL;
+    lo = (unsigned short)crc;
+    hi = (unsigned short)(crc >> 16);
+#ifdef USE_ASSEMBLER_IMPLEMENTATION
+    /* The same steps as DO1: the shift right by 8 of dx:ax moves bytes, no shift instructions. */
+    /* crc_table is in dgroup: the prologue of the exported function loads ds with dgroup. */
+    /* Registers: es:si buf, cx byte counter, dx:ax CRC, bx byte offset into crc_table. */
+    _asm {
+            les     si, buf
+            mov     cx, len
+            mov     ax, lo
+            mov     dx, hi
+            jcxz    cr_done
+        cr_loop:
+            mov     bl, es:[si]         ; index = (CRC ^ next byte) & 0xff
+            inc     si
+            xor     bl, al
+            xor     bh, bh
+            shl     bx, 1               ; byte offset of the 4-byte table entry
+            shl     bx, 1
+            mov     al, ah              ; CRC >>= 8
+            mov     ah, dl
+            mov     dl, dh
+            xor     dh, dh
+            xor     ax, word ptr crc_table[bx]      ; CRC ^= crc_table[index]
+            xor     dx, word ptr crc_table[bx+2]
+            loop    cr_loop
+        cr_done:
+            mov     lo, ax
+            mov     hi, dx
+    }
+#else
     while (len >= 8)
     {
       DO8(buf);
@@ -158,5 +201,7 @@ uLong ZEXPORT crc32(crc, buf, len)
     if (len) do {
       DO1(buf);
     } while (--len);
+#endif /* USE_ASSEMBLER_IMPLEMENTATION */
+    crc = ((uLong)hi << 16) | lo;
     return crc ^ 0xffffffffL;
 }

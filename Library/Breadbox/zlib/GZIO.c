@@ -8,17 +8,24 @@
 /* @(#) $Id$ */
 
 #include <Ansi/stdio.h>
+#include <heap.h>
+#include <ec.h>
 
 #include "zutil.h"
 
 // struct internal_state {int dummy;}; /* for buggy compilers */
 
 #ifndef Z_BUFSIZE
-#  ifdef MAXSEG_64K
+/* GEOS does not define MSDOS, thus also not MAXSEG_64K: select the small size here. */
+#  if defined(MAXSEG_64K) || defined(__GEOS__)
 #    define Z_BUFSIZE 4096 /* minimize memory usage for 16-bit DOS */
 #  else
 #    define Z_BUFSIZE 16384
 #  endif
+#endif
+/* The gzseek helper buffer is the buffer of the other mode, it is never used for file I/O. */
+#ifndef Z_SEEKBUFSIZE
+#  define Z_SEEKBUFSIZE 1024
 #endif
 #ifndef Z_PRINTF_BUFSIZE
 #  define Z_PRINTF_BUFSIZE 4096
@@ -27,7 +34,7 @@
 #define ALLOC(size) malloc(size)
 #define TRYFREE(p) {if (p) free(p);}
 
-static int gz_magic[2] = {0x1f, 0x8b}; /* gzip magic header */
+static const uch gz_magic[2] = {0x1f, 0x8b}; /* gzip magic header */
 
 /* gzip flag byte */
 #define ASCII_FLAG   0x01 /* bit 0 set: file probably ascii text */
@@ -58,7 +65,7 @@ local int do_flush        OF((gzFile file, int flush));
 local int    get_byte     OF((gz_stream *s));
 local void   check_header OF((gz_stream *s));
 local int    destroy      OF((gz_stream *s));
-local void   putLong      OF((FILE *file, uLong x));
+local int    putLong      OF((FILE *file, uLong x));
 local uLong  getLong      OF((gz_stream *s));
 
 /* ===========================================================================
@@ -94,10 +101,14 @@ local gzFile gz_open (path, mode, fd)
     s->stream.next_in = s->inbuf = Z_NULL;
     s->stream.next_out = s->outbuf = Z_NULL;
     s->stream.avail_in = s->stream.avail_out = 0;
+    /* A plain file gets no inflateInit2, thus set the fields that it sets. destroy reads state. */
+    s->stream.state = Z_NULL;
+    s->stream.msg = Z_NULL;
+    s->stream.total_in = s->stream.total_out = 0;
     s->file = NULL;
     s->z_err = Z_OK;
     s->z_eof = 0;
-    s->crc = crc32(0L, Z_NULL, 0);
+    s->crc = 0L;   /* crc32(0L, Z_NULL, 0) */
     s->msg = NULL;
     s->transparent = 0;
 
@@ -117,6 +128,8 @@ local gzFile gz_open (path, mode, fd)
 	  strategy = Z_FILTERED;
 	} else if (*p == 'h') {
 	  strategy = Z_HUFFMAN_ONLY;
+	} else if (*p == 'b') {
+	  /* Binary is the only file mode; ansic fopen does not accept b. */
 	} else {
 	    *m++ = *p; /* copy the mode */
 	}
@@ -127,8 +140,8 @@ local gzFile gz_open (path, mode, fd)
 #ifdef NO_DEFLATE
         err = Z_STREAM_ERROR;
 #else
-        err = deflateInit2(&(s->stream), level,
-                           Z_DEFLATED, -MAX_WBITS, DEF_MEM_LEVEL, strategy);
+        err = deflateInit2_(&(s->stream), level, Z_DEFLATED, -MAX_WBITS,
+                            DEF_MEM_LEVEL, strategy, zlib_version_str, sizeof(z_stream));
         /* windowBits is passed < 0 to suppress zlib header */
 
         s->stream.next_out = s->outbuf = (Byte*)ALLOC(Z_BUFSIZE);
@@ -138,17 +151,10 @@ local gzFile gz_open (path, mode, fd)
         }
     } else {
         s->stream.next_in  = s->inbuf = (Byte*)ALLOC(Z_BUFSIZE);
-
-        err = inflateInit2(&(s->stream), -MAX_WBITS);
-        /* windowBits is passed < 0 to tell that there is no zlib header.
-         * Note that in this case inflate *requires* an extra "dummy" byte
-         * after the compressed stream in order to complete decompression and
-         * return Z_STREAM_END. Here the gzip CRC32 ensures that 4 bytes are
-         * present after the compressed stream.
-         */
-        if (err != Z_OK || s->inbuf == Z_NULL) {
+        if (s->inbuf == Z_NULL) {
             return destroy(s), (gzFile)Z_NULL;
         }
+        /* inflateInit2 follows after check_header: a plain file needs no inflate state. */
     }
     s->stream.avail_out = Z_BUFSIZE;
 
@@ -182,6 +188,20 @@ local gzFile gz_open (path, mode, fd)
     } else {
 	check_header(s); /* skip the .gz header */
 	s->startpos = (ftell(s->file) - s->stream.avail_in);
+
+	/* transparent is never reset, thus inflate and inflateReset are never called without a state. */
+	if (!s->transparent) {
+	    err = inflateInit2_(&(s->stream), -MAX_WBITS, zlib_version_str, sizeof(z_stream));
+	    /* windowBits is passed < 0 to tell that there is no zlib header.
+	     * Note that in this case inflate *requires* an extra "dummy" byte
+	     * after the compressed stream in order to complete decompression and
+	     * return Z_STREAM_END. Here the gzip CRC32 ensures that 4 bytes are
+	     * present after the compressed stream.
+	     */
+	    if (err != Z_OK) {
+		return destroy(s), (gzFile)Z_NULL;
+	    }
+	}
     }
     
     return (gzFile)s;
@@ -432,7 +452,8 @@ int ZEXPORT gzread (file, buf, len)
                  * be different from s->stream.total_out) in case of
 		 * concatenated .gz files. Check for such files:
 		 */
-		check_header(s);
+		/* A cut ISIZE gives Z_DATA_ERROR: do not let check_header overwrite it. */
+		if (s->z_err != Z_DATA_ERROR) check_header(s);
 		if (s->z_err == Z_OK) {
 		    uLong total_in = s->stream.total_in;
 		    uLong total_out = s->stream.total_out;
@@ -440,7 +461,7 @@ int ZEXPORT gzread (file, buf, len)
 		    inflateReset(&(s->stream));
 		    s->stream.total_in = total_in;
 		    s->stream.total_out = total_out;
-		    s->crc = crc32(0L, Z_NULL, 0);
+		    s->crc = 0L;   /* crc32(0L, Z_NULL, 0) */
 		}
 	    }
 	}
@@ -534,21 +555,33 @@ int ZEXPORT gzwrite (file, buf, len)
 
 int ZEXPORTVA gzprintf (gzFile file, const char *format, /* args */ ...)
 {
-    char buf[Z_PRINTF_BUFSIZE];
+    MemHandle bufH;
+    char *buf;
     va_list va;
     int len;
 
+    /* GEOS: the buffer is a heap block, a 4 KB stack array overflows the thread stack. */
+    /* ATTENTION: ansic has no vsnprintf, thus text of Z_PRINTF_BUFSIZE or more chars */
+    /* overflows the buffer (as zlib 1.1.3 without vsnprintf). Callers must keep it shorter. */
+    /* Upgrade path: use vsnprintf when ansic gets it. */
+    bufH = MemAlloc(Z_PRINTF_BUFSIZE, HF_SWAPABLE, HAF_ZERO_INIT);
+    if (bufH == 0) return 0;
+    buf = (char *)MemLock(bufH);
+
     va_start(va, format);
 #ifdef HAS_vsnprintf
-    (void)vsnprintf(buf, sizeof(buf), format, va);
+    (void)vsnprintf(buf, Z_PRINTF_BUFSIZE, format, va);
 #else
     (void)vsprintf(buf, format, va);
 #endif
     va_end(va);
     len = strlen(buf); /* some *sprintf don't return the nb of bytes written */
-    if (len <= 0) return 0;
+    EC_ERROR_IF(len >= Z_PRINTF_BUFSIZE, ERROR_GZPRINTF_BUFFER_OVERFLOW);
+    if (len > 0) len = gzwrite(file, buf, (unsigned)len);
+    else len = 0;
 
-    return gzwrite(file, buf, (unsigned)len);
+    MemFree(bufH);
+    return len;
 }
 #else /* not ANSI C */
 
@@ -690,12 +723,13 @@ z_off_t ZEXPORT gzseek (file, offset, whence)
 
 	/* At this point, offset is the number of zero bytes to write. */
 	if (s->inbuf == Z_NULL) {
-	    s->inbuf = (Byte*)ALLOC(Z_BUFSIZE); /* for seeking */
-	    zmemzero(s->inbuf, Z_BUFSIZE);
+	    s->inbuf = (Byte*)ALLOC(Z_SEEKBUFSIZE); /* for seeking */
+	    if (s->inbuf == Z_NULL) return -1L; /* out of memory */
+	    zmemzero(s->inbuf, Z_SEEKBUFSIZE);
 	}
 	while (offset > 0)  {
-	    uInt size = Z_BUFSIZE;
-	    if (offset < Z_BUFSIZE) size = (uInt)offset;
+	    uInt size = Z_SEEKBUFSIZE;
+	    if (offset < Z_SEEKBUFSIZE) size = (uInt)offset;
 
 	    size = gzwrite(file, s->inbuf, size);
 	    if (size == 0) return -1L;
@@ -719,6 +753,7 @@ z_off_t ZEXPORT gzseek (file, offset, whence)
 	s->stream.next_in = s->inbuf;
         if (fseek(s->file, offset, SEEK_SET) < 0) return -1L;
 
+	s->z_eof = 0; /* the next read sets it again at the end of the file */
 	s->stream.total_in = s->stream.total_out = (uLong)offset;
 	return offset;
     }
@@ -732,11 +767,12 @@ z_off_t ZEXPORT gzseek (file, offset, whence)
     /* offset is now the number of bytes to skip. */
 
     if (offset != 0 && s->outbuf == Z_NULL) {
-	s->outbuf = (Byte*)ALLOC(Z_BUFSIZE);
+	s->outbuf = (Byte*)ALLOC(Z_SEEKBUFSIZE); /* for seeking */
+	if (s->outbuf == Z_NULL) return -1L; /* out of memory */
     }
     while (offset > 0)  {
-	int size = Z_BUFSIZE;
-	if (offset < Z_BUFSIZE) size = (int)offset;
+	int size = Z_SEEKBUFSIZE;
+	if (offset < Z_SEEKBUFSIZE) size = (int)offset;
 
 	size = gzread(file, s->outbuf, (uInt)size);
 	if (size <= 0) return -1L;
@@ -759,9 +795,10 @@ int ZEXPORT gzrewind (file)
     s->z_eof = 0;
     s->stream.avail_in = 0;
     s->stream.next_in = s->inbuf;
-    s->crc = crc32(0L, Z_NULL, 0);
+    s->crc = 0L;   /* crc32(0L, Z_NULL, 0) */
 	
     if (s->startpos == 0) { /* not a compressed file */
+	s->stream.total_in = s->stream.total_out = 0; /* inflateReset does this for a gzip file */
 #ifdef __GEOS__
         fseek(s->file, 0, SEEK_SET);
 #else
@@ -798,20 +835,21 @@ int ZEXPORT gzeof (file)
 }
 
 /* ===========================================================================
-   Outputs a long in LSB order to the given file
+   Outputs a long in LSB order to the given file. Returns 0 on a write error.
 */
-local void putLong (file, x)
+local int putLong (file, x)
     FILE *file;
     uLong x;
 {
 #ifdef __GEOS__
-    fwrite(&x, 4, 1, file);
+    return fwrite(&x, 4, 1, file) == 1;
 #else
     int n;
     for (n = 0; n < 4; n++) {
-        fputc((int)(x & 0xff), file);
+        if (fputc((int)(x & 0xff), file) == EOF) return 0;
         x >>= 8;
     }
+    return 1;
 #endif
 }
 
@@ -852,8 +890,10 @@ int ZEXPORT gzclose (file)
         err = do_flush (file, Z_FINISH);
         if (err != Z_OK) return destroy((gz_stream*)file);
 
-        putLong (s->file, s->crc);
-        putLong (s->file, s->stream.total_in);
+        /* A write error here gives a damaged file: report it through destroy. */
+        if (!putLong (s->file, s->crc) || !putLong (s->file, s->stream.total_in)) {
+            s->z_err = Z_ERRNO;
+        }
 #endif
     }
     return destroy((gz_stream*)file);
@@ -886,6 +926,8 @@ const char*  ZEXPORT gzerror (file, errnum)
 
     TRYFREE(s->msg);
     s->msg = (char*)ALLOC(strlen(s->path) + strlen(m) + 3);
+    /* Out of memory: give the plain text without the path (as zlib 1.2). */
+    if (s->msg == NULL) return (const char*)ERR_MSG(Z_MEM_ERROR);
     strcpy(s->msg, s->path);
     strcat(s->msg, ": ");
     strcat(s->msg, m);

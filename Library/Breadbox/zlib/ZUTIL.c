@@ -13,7 +13,7 @@
 extern void exit OF((int));
 #endif
 
-const char *z_errmsg[10] = {
+const char *z_errmsg[9] = {
 "need dictionary",     /* Z_NEED_DICT       2  */
 "stream end",          /* Z_STREAM_END      1  */
 "",                    /* Z_OK              0  */
@@ -22,13 +22,15 @@ const char *z_errmsg[10] = {
 "data error",          /* Z_DATA_ERROR    (-3) */
 "insufficient memory", /* Z_MEM_ERROR     (-4) */
 "buffer error",        /* Z_BUF_ERROR     (-5) */
-"incompatible version",/* Z_VERSION_ERROR (-6) */
-""};
+"incompatible version"};/* Z_VERSION_ERROR (-6) */
 
+
+/* The only copy of the version string in dgroup: each use of ZLIB_VERSION adds a copy. */
+const char zlib_version_str[] = ZLIB_VERSION;
 
 const char * ZEXPORT zlibVersion()
 {
-    return ZLIB_VERSION;
+    return zlib_version_str;
 }
 
 #ifdef DEBUG
@@ -52,6 +54,8 @@ void z_error (m)
 const char * ZEXPORT zError(err)
     int err;
 {
+    /* An unknown code gives the empty entry of Z_OK, not a read outside z_errmsg. */
+    if (err > Z_NEED_DICT || err < Z_VERSION_ERROR) return ERR_MSG(Z_OK);
     return ERR_MSG(err);
 }
 
@@ -238,6 +242,11 @@ void  zcfree (opaque, ptr)
     free(ptr);
     if (opaque) return; /* make compiler happy */
 }
+
+/* Default zalloc and zfree of deflateInit2_() and inflateInit2_(). */
+/* A static pointer gets the relocation of the movable code; a direct use of zcalloc does not. */
+alloc_func pf_zcalloc = zcalloc;
+free_func pf_zcfree = zcfree;
 
 #endif /* __GEOS__ */
 

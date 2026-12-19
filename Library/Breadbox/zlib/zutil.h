@@ -14,6 +14,7 @@
 #define _Z_UTIL_H
 
 #include "zlib.h"
+#include "zlibconf.h"
 #include <resource.h>
 
 #ifdef STDC
@@ -35,7 +36,28 @@ typedef unsigned short ush;
 typedef ush FAR ushf;
 typedef unsigned long  ulg;
 
-extern const char *z_errmsg[10]; /* indexed by 2-zlib_error */
+#ifdef __GEOS__
+  /* EC fatal error codes of the zlib geode. Add new codes only at the end. */
+  typedef enum {
+    /* Stream access while the window buf is already locked, which is unexpected. */
+    ERROR_SLIDING_WINDOW_ALREAEDY_LOCKED,
+    /* Stream access while the window buf is not locked, which is required. */
+    ERROR_SLIDING_WINDOW_UNLOCKED,
+    /* gzprintf: the formatted text did not fit into Z_PRINTF_BUFSIZE, memory is damaged. */
+    ERROR_GZPRINTF_BUFFER_OVERFLOW,
+    /* inflate_fixed: building the fixed code tables in state->codes failed. */
+    ERROR_INFLATE_FIXED_TABLES,
+    /* compress_block: the buffers are not in one segment, or the output overwrote d_buf. */
+    ERROR_COMPRESS_BLOCK_BUFFERS,
+    /* inflate_fast: lencode and distcode are not in one segment. */
+    ERROR_INFLATE_FAST_TABLES,
+    /* bi_reverse: the bit length is not 1..15. */
+    ERROR_BI_REVERSE_LENGTH
+  } FatalErrors;
+  extern FatalErrors shme;  /* For swat to use. */
+#endif
+
+extern const char *z_errmsg[9]; /* indexed by 2-zlib_error */
 /* (size given to avoid silly warnings with Visual C++) */
 
 #define ERR_MSG(err) z_errmsg[Z_NEED_DICT-(err)]
@@ -224,17 +246,14 @@ typedef void   (*pcfm_free_func)
 
 voidpf zcalloc OF((voidpf opaque, unsigned items, unsigned size));
 void   zcfree  OF((voidpf opaque, voidpf ptr));
+extern const char zlib_version_str[];  /* ZLIB_VERSION, the only copy (ZUTIL.c) */
+extern alloc_func pf_zcalloc;   /* zcalloc, with the relocation of the movable code (ZUTIL.c) */
+extern free_func pf_zcfree;     /* zcfree, with the relocation of the movable code (ZUTIL.c) */
 
 #define ZALLOC(strm, items, size) \
   ((pcfm_alloc_func)ProcCallFixedOrMovable_cdecl)((strm)->zalloc, (strm)->opaque, (items), (size))
 #define ZFREE(strm, addr) \
   ((pcfm_free_func)ProcCallFixedOrMovable_cdecl)((strm)->zfree, (strm)->opaque, (voidpf)(addr))
 #define TRY_FREE(s, p) {if (p) ZFREE(s, p);}
-
-typedef uLong ZEXPORT (*pcfm_check_func)
-  OF((uLong check, const Bytef *buf, uInt len, voidpf));
-
-#define CHECK(_s, _c, _q, _n) \
-  ((pcfm_check_func)ProcCallFixedOrMovable_pascal)(_c, _q, _n, (_s)->checkfn)
 
 #endif /* _Z_UTIL_H */

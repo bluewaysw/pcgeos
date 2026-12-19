@@ -6,13 +6,13 @@
 GEODE           = zlib
 ASM_TO_OBJS     =
 UI_TO_RDFS      =
-SRCS            = ADLER32.c COMPRESS.c CRC32.c DEFLATE.c GZIO.c INFCODES.c\
-                  INFFAST.c INFTREES.c INFUTIL.c TREES.c UNCOMPR.c ZUTIL.c\
-                  INFBLOCK.c INFLATE.c deflate.h infblock.h infcodes.h\
-                  inffast.h inffixed.h inftrees.h trees.h zutil.h infutil.h
-OBJS            = ADLER32.obj COMPRESS.obj CRC32.obj DEFLATE.obj GZIO.obj\
-                  INFCODES.obj INFFAST.obj INFTREES.obj INFUTIL.obj\
-                  TREES.obj UNCOMPR.obj ZUTIL.obj INFBLOCK.obj INFLATE.obj
+SRCS            = INFLATE.c DEFLATE.c DEFINIT.c CRC32.c GZIO.c TREES.c\
+                  INFTREES.c ADLER32.c INFFAST.c COMPRESS.c ZUTIL.c\
+                  UNCOMPR.c deflate.h inftrees.h inffast.h zutil.h trees.h\
+                  inffixed.h inflate.h zlibconf.h
+OBJS            = INFLATE.obj DEFLATE.obj DEFINIT.obj CRC32.obj GZIO.obj\
+                  TREES.obj INFTREES.obj ADLER32.obj INFFAST.obj\
+                  COMPRESS.obj ZUTIL.obj UNCOMPR.obj
 LOBJS           =
 LIBOBJ          = $(DEVEL_DIR)/Include/$(GEODE).ldf
 LIBNAME         = zlib

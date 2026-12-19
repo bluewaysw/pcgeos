@@ -16,6 +16,8 @@ type            library, single
 
 platform        geos20
 
+usernotes       "Copyright (c) Jean-loup Gailly, Mark Adler, Marcus Gr\x9aber, Rainer Bettsteller"
+
 library         geos
 library         ansic
 
