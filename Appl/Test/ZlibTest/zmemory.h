@@ -42,15 +42,8 @@ voidpf zMemLockBlock(ZBlock *block);
 void zMemUnlockBlock(ZBlock *block);
 void zMemFreeBlock(const ZMemory *owner, ZBlock *block);
 
-/* Transactional acquisition of views; on failure no acquired lock remains.
- * The caller may use blocks[i].pointer only after success, until unlock.
- * Each descriptor must be allocated and unlocked before entry.
- */
-int zMemLockBlocks(ZBlock *blocks, word count);
 void zMemUnlockBlocks(ZBlock *blocks, word count);
 void zMemFreeBlocks(const ZMemory *owner, ZBlock *blocks, word count);
-/* Copy between already allocated, distinct, unlocked equal-sized blocks. */
-int zMemCopyBlock(ZBlock *dest, ZBlock *source);
 
 #define ZMEM_WINDOW  0
 #define ZMEM_PREV    1
@@ -58,25 +51,18 @@ int zMemCopyBlock(ZBlock *dest, ZBlock *source);
 #define ZMEM_PENDING 3
 #define ZMEM_DEFLATE_BLOCKS 4
 
-/* Classic deflate overlay, 16-bit Pos and four bytes per symbol slot.
- * Raw/wrapped mode is handled by the codec; pass positive windowBits here.
- * Allocates all four blocks or none; descriptors must initially be empty.
- */
-int zMemDeflateSizes(int windowBits, int memLevel, word *sizes);
-int zMemAllocDeflate(const ZMemory *owner, ZBlock *blocks,
-                     int windowBits, int memLevel);
-/* Clone only the four work blocks. State/pending offsets remain codec-owned.
- * On failure destination descriptors are empty and source is unchanged.
- */
-int zMemCopyDeflate(const ZMemory *owner, ZBlock *dest, ZBlock *source,
-                    int windowBits, int memLevel);
-
-/* Sparse encoder work set: window/pending mandatory, hash pair optional.
- * These helpers leave the phase-6 all-four-block interface unchanged. */
+/* Encoder work set: 16-bit Pos, four bytes per symbol slot. */
+/* The pending block gets pendingExtra more bytes (a multiple of 4) for */
+/* codec data after the pending bytes, e.g. the deflate Huffman trees. */
+/* Window and pending are mandatory, the prev/head hash pair is optional. */
+/* windowBits 9..14 and memLevel 1..7 are validated by deflateInit2_. */
+/* Allocates all requested blocks or none; descriptors must be empty. */
 int zMemAllocDeflateWork(const ZMemory *owner, ZBlock *blocks,
-                         int windowBits, int memLevel, Boolean hashes);
+                         int windowBits, int memLevel, word pendingExtra,
+                         Boolean hashes);
+/* Clone the work blocks; on failure dest is empty and source unchanged. */
 int zMemCopyDeflateWork(const ZMemory *owner, ZBlock *dest, ZBlock *source,
-                        int windowBits, int memLevel);
+                        int windowBits, int memLevel, word pendingExtra);
 
 /* Stable pointer defaults, retained for the public z_stream callbacks. */
 voidpf zcalloc(voidpf opaque, uInt items, uInt size);

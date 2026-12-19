@@ -4,6 +4,7 @@
  */
 #include "zmemory.h"
 #include <resource.h>
+#include <ec.h>
 #include <timer.h>
 #include <Ansi/stdlib.h>
 #include <Ansi/string.h>
@@ -174,24 +175,6 @@ void zMemFreeBlock(const ZMemory *owner, ZBlock *block)
     block->locked = FALSE;
 }
 
-int zMemLockBlocks(ZBlock *blocks, word count)
-{
-    word i;
-
-    /* Invalid input must not release any locks that belong to the caller. */
-    for (i = 0; i < count; ++i) {
-        if (blocks[i].size == 0 || blocks[i].locked)
-            return Z_STREAM_ERROR;
-    }
-    for (i = 0; i < count; ++i) {
-        if (zMemLockBlock(&blocks[i]) == Z_NULL) {
-            zMemUnlockBlocks(blocks, i);
-            return Z_MEM_ERROR;
-        }
-    }
-    return Z_OK;
-}
-
 void zMemUnlockBlocks(ZBlock *blocks, word count)
 {
     while (count != 0)
@@ -204,14 +187,14 @@ void zMemFreeBlocks(const ZMemory *owner, ZBlock *blocks, word count)
         zMemFreeBlock(owner, &blocks[--count]);
 }
 
-int zMemCopyBlock(ZBlock *dest, ZBlock *source)
+/* Copy between allocated, distinct, unlocked blocks of equal size. */
+static int copyBlock(ZBlock *dest, ZBlock *source)
 {
     voidpf from;
     voidpf to;
 
-    if (dest == source || source->size == 0 ||
-        dest->size != source->size || dest->locked || source->locked)
-        return Z_STREAM_ERROR;
+    EC_ERROR_IF(dest == source || source->size == 0 ||
+                dest->size != source->size || dest->locked || source->locked, -1);
     from = zMemLockBlock(source);
     if (from == Z_NULL)
         return Z_MEM_ERROR;
@@ -226,34 +209,30 @@ int zMemCopyBlock(ZBlock *dest, ZBlock *source)
     return Z_OK;
 }
 
-int zMemDeflateSizes(int windowBits, int memLevel, word *sizes)
+/* The deflate codec validates the parameters before the first call. */
+static void deflateSizes(int windowBits, int memLevel, word pendingExtra,
+                         word *sizes)
 {
-    /* These limits describe the existing GEOS encoder and 16-bit overlay.
-     * Do not use them to limit inflate's 32 KiB history window.
-     */
-    if (windowBits < 8 || windowBits > 14 || memLevel < 1 || memLevel > 7)
-        return Z_STREAM_ERROR;
+    EC_ERROR_IF(windowBits < 9 || windowBits > 14 || memLevel < 1 || memLevel > 7, -1);
+    EC_ERROR_IF((pendingExtra & 3) != 0 || pendingExtra > 32767U, -1);
     sizes[ZMEM_WINDOW] = sizes[ZMEM_PREV] = (word)(1UL << (windowBits + 1));
     sizes[ZMEM_HEAD] = sizes[ZMEM_PENDING] = (word)(1UL << (memLevel + 8));
-    return Z_OK;
+    /* The codec keeps more data (the Huffman trees) after the pending bytes. */
+    sizes[ZMEM_PENDING] += pendingExtra;
 }
 
 static int allocDeflateBlocks(const ZMemory *owner, ZBlock *blocks,
-                              int windowBits, int memLevel, Boolean clear, Boolean hashes)
+                              int windowBits, int memLevel, word pendingExtra,
+                              Boolean clear, Boolean hashes)
 {
     word sizes[ZMEM_DEFLATE_BLOCKS];
     word i;
     int result;
     uInt itemSize;
 
-    result = zMemDeflateSizes(windowBits, memLevel, sizes);
-    if (result != Z_OK)
-        return result;
+    deflateSizes(windowBits, memLevel, pendingExtra, sizes);
     for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
-        if (blocks[i].size != 0)
-            return Z_STREAM_ERROR;
-    }
-    for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
+        EC_ERROR_IF(blocks[i].size != 0, -1);
         if (!hashes && (i == ZMEM_PREV || i == ZMEM_HEAD))
             continue;
         /* Preserve the legacy callback count/size pairs. */
@@ -268,57 +247,32 @@ static int allocDeflateBlocks(const ZMemory *owner, ZBlock *blocks,
     return Z_OK;
 }
 
-int zMemAllocDeflate(const ZMemory *owner, ZBlock *blocks,
-                     int windowBits, int memLevel)
-{
-    return allocDeflateBlocks(owner, blocks, windowBits, memLevel, TRUE, TRUE);
-}
-
 int zMemAllocDeflateWork(const ZMemory *owner, ZBlock *blocks,
-                         int windowBits, int memLevel, Boolean hashes)
+                         int windowBits, int memLevel, word pendingExtra,
+                         Boolean hashes)
 {
-    return allocDeflateBlocks(owner, blocks, windowBits, memLevel, TRUE, hashes);
+    return allocDeflateBlocks(owner, blocks, windowBits, memLevel, pendingExtra,
+                              TRUE, hashes);
 }
 
-static int copyDeflateBlocks(const ZMemory *owner, ZBlock *dest, ZBlock *source,
-                            int windowBits, int memLevel, Boolean hashes)
+int zMemCopyDeflateWork(const ZMemory *owner, ZBlock *dest, ZBlock *source,
+                        int windowBits, int memLevel, word pendingExtra)
 {
-    word sizes[ZMEM_DEFLATE_BLOCKS];
     word i;
     int result;
 
-    result = zMemDeflateSizes(windowBits, memLevel, sizes);
-    if (result != Z_OK)
-        return result;
-    for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
-        if (source[i].size != ((!hashes && (i == ZMEM_PREV || i == ZMEM_HEAD)) ? 0 : sizes[i]) ||
-            source[i].locked || dest[i].size != 0)
-            return Z_STREAM_ERROR;
-    }
-    /* Each byte is overwritten by zMemCopyBlock before publication. */
-    result = allocDeflateBlocks(owner, dest, windowBits, memLevel, FALSE, hashes);
+    /* Each byte is overwritten by copyBlock before publication. */
+    result = allocDeflateBlocks(owner, dest, windowBits, memLevel, pendingExtra,
+                                FALSE, source[ZMEM_HEAD].size != 0);
     if (result != Z_OK)
         return result;
     for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
         if (source[i].size == 0) continue;
-        result = zMemCopyBlock(&dest[i], &source[i]);
+        result = copyBlock(&dest[i], &source[i]);
         if (result != Z_OK) {
             zMemFreeBlocks(owner, dest, ZMEM_DEFLATE_BLOCKS);
             return result;
         }
     }
     return Z_OK;
-}
-
-int zMemCopyDeflate(const ZMemory *owner, ZBlock *dest, ZBlock *source,
-                    int windowBits, int memLevel)
-{
-    return copyDeflateBlocks(owner, dest, source, windowBits, memLevel, TRUE);
-}
-
-int zMemCopyDeflateWork(const ZMemory *owner, ZBlock *dest, ZBlock *source,
-                        int windowBits, int memLevel)
-{
-    return copyDeflateBlocks(owner, dest, source, windowBits, memLevel,
-                             source[ZMEM_HEAD].size != 0);
 }

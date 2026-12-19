@@ -4,6 +4,32 @@
 #include "ztinternal.h"
 #include "zmemory.h"
 
+/* Extra pending bytes as deflate passes them (ZD_TREE_BYTES, 4444). */
+#define ZT_PENDING_EXTRA 4444U
+
+/* Lock all allocated blocks of a work set; on failure none stays locked. */
+static Boolean ZTLockWork(ZBlock *blocks)
+{
+    word i;
+    for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
+        if (blocks[i].size != 0 && zMemLockBlock(&blocks[i]) == Z_NULL) {
+            zMemUnlockBlocks(blocks, i);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* Expected block size for windowBits/memLevel, with the pending extra. */
+static word ZTWorkSize(word i, int windowBits, int memLevel)
+{
+    if (i == ZMEM_WINDOW || i == ZMEM_PREV)
+        return (word)(1U << (windowBits + 1));
+    if (i == ZMEM_HEAD)
+        return (word)(1U << (memLevel + 8));
+    return (word)(1U << (memLevel + 8)) + ZT_PENDING_EXTRA;
+}
+
 typedef struct {
     word calls;
     word live;
@@ -92,24 +118,25 @@ static Boolean ZTNativeCopy(void)
     memset(source, 0, sizeof(source));
     memset(dest, 0, sizeof(dest));
     zMemInit(&owner, &stream);
-    if (zMemAllocDeflate(&owner, source, 12, 5) != Z_OK)
+    if (zMemAllocDeflateWork(&owner, source, 12, 5, ZT_PENDING_EXTRA, TRUE) != Z_OK)
         goto done;
-    if (zMemLockBlocks(source, ZMEM_DEFLATE_BLOCKS) != Z_OK)
+    if (!ZTLockWork(source))
         goto done;
     for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
-        if (source[i].size != 8192U)
+        if (source[i].size != ZTWorkSize(i, 12, 5))
             goto done;
         memset(source[i].pointer, i + 1, source[i].size);
     }
     zMemUnlockBlocks(source, ZMEM_DEFLATE_BLOCKS);
-    if (zMemCopyDeflate(&owner, dest, source, 12, 5) != Z_OK)
+    if (zMemCopyDeflateWork(&owner, dest, source, 12, 5, ZT_PENDING_EXTRA) != Z_OK)
         goto done;
-    if (zMemLockBlocks(dest, ZMEM_DEFLATE_BLOCKS) != Z_OK)
+    if (!ZTLockWork(dest))
         goto done;
     for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
         byte *ptr = (byte *)dest[i].pointer;
         if (dest[i].handle == source[i].handle || source[i].locked ||
-            ptr[0] != i + 1 || ptr[8191U] != i + 1)
+            dest[i].size != source[i].size ||
+            ptr[0] != i + 1 || ptr[dest[i].size - 1] != i + 1)
             goto done;
     }
     ok = TRUE;
@@ -173,20 +200,23 @@ static Boolean ZTCustomFailure(Boolean copy)
     ZTInitCustom(&owner, &stream, &counter);
     memset(source, 0, sizeof(source));
     memset(dest, 0, sizeof(dest));
-    if (copy && zMemAllocDeflate(&owner, source, 10, 3) != Z_OK)
+    if (copy && zMemAllocDeflateWork(&owner, source, 10, 3, ZT_PENDING_EXTRA,
+                                     TRUE) != Z_OK)
         return FALSE;
     for (n = 1; n <= ZMEM_DEFLATE_BLOCKS; ++n) {
         counter.calls = 0;
         counter.failAt = n;
         if (copy)
-            result = zMemCopyDeflate(&owner, dest, source, 10, 3);
+            result = zMemCopyDeflateWork(&owner, dest, source, 10, 3,
+                                         ZT_PENDING_EXTRA);
         else
-            result = zMemAllocDeflate(&owner, dest, 10, 3);
+            result = zMemAllocDeflateWork(&owner, dest, 10, 3,
+                                          ZT_PENDING_EXTRA, TRUE);
         if (result != Z_MEM_ERROR || counter.live != (copy ? 4 : 0))
             ok = FALSE;
         for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
             if (dest[i].size != 0 || source[i].locked ||
-                (copy && source[i].size != 2048U))
+                (copy && source[i].size != ZTWorkSize(i, 10, 3)))
                 ok = FALSE;
         }
         zMemFreeBlocks(&owner, dest, ZMEM_DEFLATE_BLOCKS);
@@ -201,18 +231,35 @@ static Boolean ZTInvalidSizes(void)
     ZMemory owner;
     ZBlock block;
     ZTMemCounter counter;
-    word sizes[ZMEM_DEFLATE_BLOCKS];
     Boolean ok;
 
     ZTInitCustom(&owner, &stream, &counter);
     memset(&block, 0, sizeof(block));
     ok = zMemAllocBlock(&owner, &block, 0, 1, FALSE) == Z_MEM_ERROR &&
          zMemAllocBlock(&owner, &block, 32768U, 2, FALSE) == Z_MEM_ERROR &&
-         zMemDeflateSizes(15, 7, sizes) == Z_STREAM_ERROR &&
-         zMemDeflateSizes(12, 8, sizes) == Z_STREAM_ERROR &&
-         zMemDeflateSizes(14, 7, sizes) == Z_OK &&
-         sizes[0] == 32768U && sizes[3] == 32768U && counter.calls == 0;
+         counter.calls == 0;
     zMemFreeBlock(&owner, &block);
+    return ok;
+}
+
+/* Largest profile without hashes: window 32 KiB and pending with extra. */
+static Boolean ZTSparseProfile(void)
+{
+    z_stream stream;
+    ZMemory owner;
+    ZBlock blocks[ZMEM_DEFLATE_BLOCKS];
+    Boolean ok;
+
+    memset(&stream, 0, sizeof(stream));
+    memset(blocks, 0, sizeof(blocks));
+    zMemInit(&owner, &stream);
+    if (zMemAllocDeflateWork(&owner, blocks, 14, 7, ZT_PENDING_EXTRA, FALSE) != Z_OK)
+        return FALSE;
+    ok = blocks[ZMEM_WINDOW].size == 32768U &&
+         blocks[ZMEM_PREV].size == 0 && blocks[ZMEM_HEAD].size == 0 &&
+         blocks[ZMEM_PENDING].size == 32768U + ZT_PENDING_EXTRA &&
+         ZTLockWork(blocks);
+    zMemFreeBlocks(&owner, blocks, ZMEM_DEFLATE_BLOCKS);
     return ok;
 }
 
@@ -224,6 +271,7 @@ void ZTDoMemoryTests(void)
     ZTCheck("Custom allocator / stable state / zero init", ZTCustomBlock());
     ZTCheck("Allocation failure at each of four blocks", ZTCustomFailure(FALSE));
     ZTCheck("Copy failure at each of four blocks", ZTCustomFailure(TRUE));
-    ZTCheck("Zero/overflow sizes and profile limits", ZTInvalidSizes());
+    ZTCheck("Zero/overflow block sizes", ZTInvalidSizes());
+    ZTCheck("Sparse 14/7 profile / pending extra bytes", ZTSparseProfile());
     ZTReport();
 }

@@ -3,7 +3,6 @@
  * Jean-loup Gailly. For distribution terms see zlib.h. Modified for PC/GEOS.
  */
 #include "zmemory.h"
-#include "deflate.h"
 #include <resource.h>
 #include <ec.h>
 #include <timer.h>
@@ -211,24 +210,27 @@ static int copyBlock(ZBlock *dest, ZBlock *source)
 }
 
 /* The deflate codec validates the parameters before the first call. */
-static void deflateSizes(int windowBits, int memLevel, word *sizes)
+static void deflateSizes(int windowBits, int memLevel, word pendingExtra,
+                         word *sizes)
 {
     EC_ERROR_IF(windowBits < 9 || windowBits > 14 || memLevel < 1 || memLevel > 7, -1);
+    EC_ERROR_IF((pendingExtra & 3) != 0 || pendingExtra > 32767U, -1);
     sizes[ZMEM_WINDOW] = sizes[ZMEM_PREV] = (word)(1UL << (windowBits + 1));
     sizes[ZMEM_HEAD] = sizes[ZMEM_PENDING] = (word)(1UL << (memLevel + 8));
-    /* The Huffman trees follow the pending bytes in the same block. */
-    sizes[ZMEM_PENDING] += ZD_TREE_BYTES;
+    /* The codec keeps more data (the Huffman trees) after the pending bytes. */
+    sizes[ZMEM_PENDING] += pendingExtra;
 }
 
 static int allocDeflateBlocks(const ZMemory *owner, ZBlock *blocks,
-                              int windowBits, int memLevel, Boolean clear, Boolean hashes)
+                              int windowBits, int memLevel, word pendingExtra,
+                              Boolean clear, Boolean hashes)
 {
     word sizes[ZMEM_DEFLATE_BLOCKS];
     word i;
     int result;
     uInt itemSize;
 
-    deflateSizes(windowBits, memLevel, sizes);
+    deflateSizes(windowBits, memLevel, pendingExtra, sizes);
     for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
         EC_ERROR_IF(blocks[i].size != 0, -1);
         if (!hashes && (i == ZMEM_PREV || i == ZMEM_HEAD))
@@ -246,20 +248,22 @@ static int allocDeflateBlocks(const ZMemory *owner, ZBlock *blocks,
 }
 
 int zMemAllocDeflateWork(const ZMemory *owner, ZBlock *blocks,
-                         int windowBits, int memLevel, Boolean hashes)
+                         int windowBits, int memLevel, word pendingExtra,
+                         Boolean hashes)
 {
-    return allocDeflateBlocks(owner, blocks, windowBits, memLevel, TRUE, hashes);
+    return allocDeflateBlocks(owner, blocks, windowBits, memLevel, pendingExtra,
+                              TRUE, hashes);
 }
 
 int zMemCopyDeflateWork(const ZMemory *owner, ZBlock *dest, ZBlock *source,
-                        int windowBits, int memLevel)
+                        int windowBits, int memLevel, word pendingExtra)
 {
     word i;
     int result;
 
     /* Each byte is overwritten by copyBlock before publication. */
-    result = allocDeflateBlocks(owner, dest, windowBits, memLevel, FALSE,
-                                source[ZMEM_HEAD].size != 0);
+    result = allocDeflateBlocks(owner, dest, windowBits, memLevel, pendingExtra,
+                                FALSE, source[ZMEM_HEAD].size != 0);
     if (result != Z_OK)
         return result;
     for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {

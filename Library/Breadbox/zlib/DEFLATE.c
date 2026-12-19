@@ -243,6 +243,7 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method,
      */
 
     result = zMemAllocDeflateWork(&s->memory, s->blocks, windowBits, memLevel,
+                                  ZD_TREE_BYTES,
                                   level != 0 && strategy != Z_HUFFMAN_ONLY);
     if (result != Z_OK) {
         strm->state = Z_NULL;
@@ -737,7 +738,7 @@ int ZEXPORT deflateCopy(z_streamp dest, z_streamp source) {
     zmemcpy(ds, ss, sizeof(deflate_state));
     zmemzero(ds->blocks, sizeof(ds->blocks));
     ret = zMemCopyDeflateWork(&ds->memory, ds->blocks, ss->blocks,
-                          ds->w_bits, ds->memLevel);
+                          ds->w_bits, ds->memLevel, ZD_TREE_BYTES);
     if (ret != Z_OK) {
         zMemFreeState(&ss->memory, ds);
         dest->state = Z_NULL;

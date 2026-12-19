@@ -43,8 +43,7 @@ INFCODES.eobj: zutil.h zlib.h zconf.h geos.h file.h ec.h Ansi/string.h \
                 heap.h zinfread.h inffixed.h
 ZMEMORY.obj \
 ZMEMORY.eobj: zmemory.h geos.h heap.h zlib.h zconf.h file.h ec.h \
-                deflate.h zutil.h Ansi/string.h Ansi/stdlib.h \
-                zinternalconfig.h resource.h timer.h
+                resource.h timer.h Ansi/stdlib.h Ansi/string.h
 DEFTREE.obj \
 DEFTREE.eobj: zdtree.h deflate.h zutil.h zlib.h zconf.h geos.h file.h \
                 ec.h Ansi/string.h Ansi/stdlib.h zinternalconfig.h \

@@ -52,15 +52,17 @@ void zMemFreeBlocks(const ZMemory *owner, ZBlock *blocks, word count);
 #define ZMEM_DEFLATE_BLOCKS 4
 
 /* Encoder work set: 16-bit Pos, four bytes per symbol slot. */
-/* The pending block also holds the Huffman trees (ZdTrees). */
+/* The pending block gets pendingExtra more bytes (a multiple of 4) for */
+/* codec data after the pending bytes, e.g. the deflate Huffman trees. */
 /* Window and pending are mandatory, the prev/head hash pair is optional. */
 /* windowBits 9..14 and memLevel 1..7 are validated by deflateInit2_. */
 /* Allocates all requested blocks or none; descriptors must be empty. */
 int zMemAllocDeflateWork(const ZMemory *owner, ZBlock *blocks,
-                         int windowBits, int memLevel, Boolean hashes);
+                         int windowBits, int memLevel, word pendingExtra,
+                         Boolean hashes);
 /* Clone the work blocks; on failure dest is empty and source unchanged. */
 int zMemCopyDeflateWork(const ZMemory *owner, ZBlock *dest, ZBlock *source,
-                        int windowBits, int memLevel);
+                        int windowBits, int memLevel, word pendingExtra);
 
 /* Stable pointer defaults, retained for the public z_stream callbacks. */
 voidpf zcalloc(voidpf opaque, uInt items, uInt size);
