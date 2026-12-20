@@ -43,28 +43,65 @@ ZTPFree(voidpf opaque, voidpf ptr)
     MemFree((MemHandle)p[0]);
 }
 
+/* Inflate n bytes of deflate output at buf + chunk and compare the result */
+/* with the repeated source; *offP is the source offset of the next byte. */
+/* The output goes to the free end of the work block (4 KiB or more). */
+static int
+ZTPInflateCmp(z_stream *infP, byte *buf, word chunk, word n, word *offP)
+{
+    byte *outP = buf + chunk + ZT_COMP_MAX;
+    word room = ZT_BUF_LEN - chunk - ZT_COMP_MAX;
+    word got, j;
+    int ret;
+
+    infP->next_in = buf + chunk;
+    infP->avail_in = n;
+    do {
+        infP->next_out = outP;
+        infP->avail_out = room;
+        ret = inflate(infP, Z_NO_FLUSH);
+        /* No input and no output left is not an error */
+        if (ret == Z_BUF_ERROR && !infP->avail_in) return Z_OK;
+        if (ret != Z_OK && ret != Z_STREAM_END) return ret;
+        got = room - (word)infP->avail_out;
+        for (j = 0; j < got; ++j) {
+            if (outP[j] != buf[*offP]) return Z_DATA_ERROR;
+            if (++*offP == chunk) *offP = 0;
+        }
+    } while (ret == Z_OK && (infP->avail_in || !infP->avail_out));
+    return ret == Z_STREAM_END && infP->avail_in ? Z_DATA_ERROR : ret;
+}
+
 /* Repeated input chunks are supplied without regenerating the source inside
  * the timed loop. The largest source is 12 KiB, followed by 8448 B output;
  * both fit in the application's existing work block. No extra heap buffers.
- * For one 8 KiB chunk, verification uses the existing roundtrip helper.
+ * The counted round also inflates each output part at once and compares it
+ * with the source, so the whole stream is checked without storing it.
  */
 static Boolean
 ZTPRound(byte *buf, word chunk, word repeats, int level, int w, int m,
          Boolean counted, dword *sizeP)
 {
-    z_stream s;
-    word i;
-    int ret, flush, endRet;
+    z_stream s, inf;
+    word i, off = 0;
+    int ret, flush, endRet, infRet = Z_OK;
     dword beforeIn, beforeOut;
     Boolean ok = TRUE;
 
+EC( EC_ERROR_IF(chunk + ZT_COMP_MAX >= ZT_BUF_LEN, -1);)
     memset(&s, 0, sizeof(s));
+    memset(&inf, 0, sizeof(inf));
     if (counted) {
         s.zalloc = ZTPAlloc;
         s.zfree = ZTPFree;
+        /* The inflate check uses the library allocator: not in the peak */
+        if (inflateInit2(&inf, w) != Z_OK) return FALSE;
     }
     ret = deflateInit2(&s, level, Z_DEFLATED, w, m, Z_DEFAULT_STRATEGY);
-    if (ret != Z_OK) return FALSE;
+    if (ret != Z_OK) {
+        if (counted) inflateEnd(&inf);
+        return FALSE;
+    }
     ret = Z_OK;
     for (i = 0; i < repeats && ok; ++i) {
         s.next_in = buf;
@@ -76,6 +113,13 @@ ZTPRound(byte *buf, word chunk, word repeats, int level, int w, int m,
             beforeIn = s.total_in;
             beforeOut = s.total_out;
             ret = deflate(&s, flush);
+            if (counted && s.total_out != beforeOut) {
+                infRet = ZTPInflateCmp(&inf, buf, chunk, (word)(s.total_out - beforeOut), &off);
+                if (infRet != Z_OK && infRet != Z_STREAM_END) {
+                    ok = FALSE;
+                    break;
+                }
+            }
             if (ret == Z_STREAM_END) {
                 ok = (flush == Z_FINISH && s.avail_in == 0);
                 break;
@@ -89,6 +133,10 @@ ZTPRound(byte *buf, word chunk, word repeats, int level, int w, int m,
     *sizeP = s.total_out;
     ok = ok && ret == Z_STREAM_END && s.total_in == (dword)chunk * repeats;
     endRet = deflateEnd(&s);
+    if (counted) {
+        ok = ok && infRet == Z_STREAM_END && inf.total_out == s.total_in;
+        if (inflateEnd(&inf) != Z_OK) ok = FALSE;
+    }
     return ok && endRet == Z_OK;
 }
 
@@ -103,12 +151,7 @@ ZTPMeasure(byte *buf, word chunk, word repeats, int level, int w, int m)
     peak = ztpPeak;
     largest = ztpLargest;
     if (!ok || ztpCurrent != 0) {
-        ZTLogF("FAIL  %d/%d L%d: allocation/encode, left %lu B", w, m, level, ztpCurrent);
-        return;
-    }
-    if (repeats == 1 && (size > ZT_COMP_MAX ||
-        !ZTUncompressCmp(buf, buf + chunk, (word)size, chunk))) {
-        ZTLogF("FAIL  %d/%d L%d: roundtrip", w, m, level);
+        ZTLogF("FAIL  %d/%d L%d: encode/roundtrip, left %lu B", w, m, level, ztpCurrent);
         return;
     }
     /* Native backend, init/end included, no logging or custom callbacks. */

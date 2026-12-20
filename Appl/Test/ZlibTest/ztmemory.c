@@ -2,7 +2,7 @@
  * The test app compiles the identical ZMEMORY.c, not new zlib exports.
  */
 #include "ztinternal.h"
-#include "zmemory.h"
+#include "../../../Library/Breadbox/zlib/zmemory.h"
 
 /* Extra pending bytes as deflate passes them (ZD_TREE_BYTES, 4444). */
 #define ZT_PENDING_EXTRA 4444U

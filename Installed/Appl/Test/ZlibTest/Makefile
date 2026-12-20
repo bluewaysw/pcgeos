@@ -8,7 +8,7 @@ ASM_TO_OBJS     =
 UI_TO_RDFS      =
 SRCS            = ztextend.c ztbasic.c ztbench.c ztref.c ztprofiles.c\
                   ztinflate.c ztdeflate.c ztgzip.c ztmemory.c ztgzextra.c\
-                  ZMEMORY.c zmemory.h ztinternal.h zlibtest.goc
+                  ZMEMORY.c ztinternal.h zlibtest.goc
 OBJS            = ztextend.obj ztbasic.obj ztbench.obj ztref.obj\
                   ztprofiles.obj ztinflate.obj ztdeflate.obj ztgzip.obj\
                   ztmemory.obj ztgzextra.obj ZMEMORY.obj zlibtest.obj

@@ -62,13 +62,16 @@ ztgzip.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
 ztmemory.obj \
 ztmemory.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
                 geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
-                zlib.h zconf.h sysstats.h zmemory.h
+                zlib.h zconf.h sysstats.h \
+                ../../../Library/Breadbox/zlib/zmemory.h
 ztgzextra.obj \
 ztgzextra.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
                 geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
                 zlib.h zconf.h sysstats.h
 ZMEMORY.obj \
-ZMEMORY.eobj: zmemory.h geos.h heap.h zlib.h zconf.h file.h ec.h \
-                resource.h timer.h Ansi/stdlib.h Ansi/string.h
+ZMEMORY.eobj: ../../../Library/Breadbox/zlib/ZMEMORY.c \
+                ../../../Library/Breadbox/zlib/zmemory.h geos.h heap.h \
+                zlib.h zconf.h file.h ec.h resource.h timer.h \
+                Ansi/stdlib.h Ansi/string.h
 
 zlibtestEC.geo zlibtest.geo : geos.ldf ui.ldf ansic.ldf zlib.ldf 
