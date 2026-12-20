@@ -12,6 +12,32 @@
 /* Error text in dgroup: the stream message outlives this movable resource */
 static char ziErrorMessage[] = "invalid zlib header or checksum";
 
+/* Local copies of zMemLockBlock and zMemUnlockBlock with the same logic. */
+/* A call into ZMEMORY is an interresource call; MemLock is a direct call. */
+static voidpf lockBlock(ZBlock *block)
+{
+    if (block->size == 0 || block->locked)
+        return Z_NULL;
+    if (block->handle != NullHandle) {
+        block->pointer = MemLock(block->handle);
+        if (block->pointer == Z_NULL)
+            return Z_NULL;
+    }
+    block->locked = TRUE;
+    return block->pointer;
+}
+
+static void unlockBlock(ZBlock *block)
+{
+    if (!block->locked)
+        return;
+    if (block->handle != NullHandle) {
+        block->pointer = Z_NULL;
+        MemUnlock(block->handle);
+    }
+    block->locked = FALSE;
+}
+
 /* Check the stream and its state. The public ABI requires a stable */
 /* state pointer. */
 static Boolean validState(z_streamp z)
@@ -118,11 +144,11 @@ EC( EC_ERROR_IF(s->window.size >= s->windowSize || s->writePos != s->history, -1
     larger.size = 0;
     if (zMemAllocBlock(&s->owner, &larger, size, 1, FALSE) != Z_OK)
         return Z_MEM_ERROR;
-    /* zMemLockBlock sets locked only on success. */
-    zMemLockBlock(&larger);
+    /* lockBlock sets locked only on success. */
+    lockBlock(&larger);
     if (!larger.locked) goto fail;
     if (s->history) {
-        if (!s->window.locked) zMemLockBlock(&s->window);
+        if (!s->window.locked) lockBlock(&s->window);
         if (!s->window.locked) goto fail;
         zmemcpy(larger.pointer, s->window.pointer, s->history);
     }
@@ -155,7 +181,7 @@ static int saveHistory(ZInflate FAR *s, const Bytef *out, word count)
 
     /* The caller unlocks the block before it returns */
     window = s->window.locked ? (Bytef *)s->window.pointer :
-             (Bytef *)zMemLockBlock(&s->window);
+             (Bytef *)lockBlock(&s->window);
     if (window == Z_NULL) return Z_MEM_ERROR;
     /* Keep the last windowSize bytes, or add the bytes to the ring */
     if (count >= s->windowSize) {
@@ -240,6 +266,9 @@ int ZEXPORT inflate(z_streamp z, int flush)
 
     /* Decode blocks, update the checksum and keep the history */
     if (s->mode < ZI_TRAILER) {
+        /* Lock the tables block of dynamic blocks once for the call: */
+        /* zInfDecode uses it without an interresource lock call. */
+        lockBlock(&s->tables);
         rc = zInfDecode(z, s);
         produced = (word)(initialOut - z->avail_out);
         z->total_out += produced;
@@ -276,7 +305,8 @@ bad:
 leave:
     /* Never keep a block locked across the public call. After an error */
     /* the work blocks are not necessary any more. */
-    if (s->window.locked) zMemUnlockBlock(&s->window);
+    if (s->window.locked) unlockBlock(&s->window);
+    if (s->tables.locked) unlockBlock(&s->tables);
     if (rc == Z_MEM_ERROR) {
         s->mode = ZI_MEM;
         releaseWork(s);
@@ -301,7 +331,7 @@ int ZEXPORT inflateSetDictionary(z_streamp z, const Bytef *dictionary,
     if (adler32(1UL, dictionary, dictLength) != s->expected)
         return Z_DATA_ERROR;
     rc = saveHistory(s, dictionary, (word)dictLength);
-    if (s->window.locked) zMemUnlockBlock(&s->window);
+    if (s->window.locked) unlockBlock(&s->window);
     if (rc != Z_OK) return rc;
     s->check = z->adler = 1;
     s->mode = ZI_BLOCK;

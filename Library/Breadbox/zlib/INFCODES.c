@@ -592,10 +592,6 @@ dispatch:
                 s->mode = ZI_SYMBOL;
                 break;
             case 2:
-                if (table != Z_NULL) {
-                    zMemUnlockBlock(&s->tables);
-                    table = Z_NULL;
-                }
                 s->mode = ZI_DYN_COUNTS;
                 break;
             default:
@@ -636,7 +632,10 @@ dispatch:
         case ZI_DYN_CLENS:
         case ZI_DYN_LENS:
         case ZI_DYN_REPEAT:
-            /* Header of a dynamic block (INFTREES.c) */
+            /* Header of a dynamic block (INFTREES.c). zInfDynamic locks */
+            /* the tables block itself: it must not be locked here. */
+            if (s->tables.locked) zMemUnlockBlock(&s->tables);
+            table = Z_NULL;
             rc = zInfDynamic(z, s);
             if (rc != Z_OK || s->mode != ZI_SYMBOL) goto leave;
             break;
@@ -645,7 +644,9 @@ dispatch:
             if (s->fixed) litTable = ziFixedLit;
             else {
                 if (table == Z_NULL) {
-                    table = (const ZInfCode FAR *)zMemLockBlock(&s->tables);
+                    /* inflate locks the tables block for the call */
+                    table = (const ZInfCode FAR *)(s->tables.locked ?
+                            s->tables.pointer : zMemLockBlock(&s->tables));
                     if (table == Z_NULL) { rc = Z_MEM_ERROR; goto leave; }
                 }
                 litTable = table;
@@ -704,7 +705,9 @@ dispatch:
             if (s->fixed) distTable = ziFixedDist;
             else {
                 if (table == Z_NULL) {
-                    table = (const ZInfCode FAR *)zMemLockBlock(&s->tables);
+                    /* inflate locks the tables block for the call */
+                    table = (const ZInfCode FAR *)(s->tables.locked ?
+                            s->tables.pointer : zMemLockBlock(&s->tables));
                     if (table == Z_NULL) { rc = Z_MEM_ERROR; goto leave; }
                 }
                 distTable = table + s->distOffset;
@@ -739,6 +742,6 @@ bad:
     z->msg = ziErrorMessage;
     rc = Z_DATA_ERROR;
 leave:
-    if (table != Z_NULL) zMemUnlockBlock(&s->tables);
+    /* inflate unlocks the tables block before it returns */
     return rc;
 }
