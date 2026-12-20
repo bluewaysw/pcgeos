@@ -149,7 +149,7 @@ static void finishBlock(ZInflate FAR *s)
 
 /* Bit buffer macros of the fast decoder */
 #define FAST_PULL() do { \
-    hold |= (word)((word)*in++ << bits); \
+    hold |= (word)((word)*inP++ << bits); \
     bits += 8; \
     --have; \
 } while (0)
@@ -179,7 +179,7 @@ static void finishBlock(ZInflate FAR *s)
         if (bits < extra && bits <= 8) FAST_PULL(); \
         if (bits < extra) { \
             word need = extra - bits; \
-            word next = *in++; \
+            word next = *inP++; \
             --have; \
             (value) += hold | ((next & ZI_MASK(need)) << bits); \
             hold = next >> need; \
@@ -197,8 +197,8 @@ static void finishBlock(ZInflate FAR *s)
 static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfCode FAR *litTable,
                       const ZInfCode FAR *distTable)
 {
-    const Bytef *in = z->next_in;
-    Bytef *out = z->next_out;
+    const Bytef *inP = z->next_in;
+    Bytef *outP = z->next_out;
     word have = (word)z->avail_in, left = (word)z->avail_out;
     word hold = (word)s->hold;
     word bits = s->bits;
@@ -207,14 +207,89 @@ static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfC
     ZInfCode here;
     word len, dist, extra, unused, produced, count, op;
     word windowSize = s->windowSize;
+    word inLimit = 0, outEnd = 0;   /* offsets for the asm loop; 0 stops W200 */
     int rc = Z_OK;
     Boolean end = FALSE;
 
     while (have >= 6 && left >= ZI_FAST_MIN_OUT) {
-        /* Literal, end of block or length code */
+        /* 8086 code: decode a run of literals from the root table with */
+        /* the bit buffer in DX and the bit count in CH. It stops before an */
+        /* entry with op != 0, if fewer than 6 input bytes are left or if */
+        /* the output is full. The input, the output (ES) and the table */
+        /* (DS) can be in three segments: a byte pull loads DS for lodsb. */
+        /* Same result as FAST_CODE and the literal case below. */
+        _asm {
+            push    ds
+            les     di, outP            /* ES:DI = output */
+            mov     si, word ptr inP    /* SI = input offset */
+            mov     ax, have            /* inLimit = last offset with 6 input bytes */
+            sub     ax, 6
+            add     ax, si
+            mov     inLimit, ax
+            mov     ax, left            /* outEnd = offset after the output space */
+            add     ax, di
+            mov     outEnd, ax
+            mov     dx, hold            /* DX = bit buffer */
+            mov     ch, byte ptr bits   /* CH = bit count */
+            mov     ds, word ptr litTable+2 /* DS = segment of the literal table */
+            cld                         /* lodsb and stosb use ascending addresses */
+        lit_next:
+            cmp     si, inLimit
+            ja      short lit_done      /* fewer than 6 input bytes */
+            cmp     di, outEnd
+            jae     short lit_done      /* the output is full */
+            cmp     ch, byte ptr litWidth
+            jae     short lit_look
+        lit_pull:
+            push    ds                  /* hold |= next input byte << bits */
+            mov     ds, word ptr inP+2
+            lodsb
+            pop     ds
+            xor     ah, ah
+            mov     cl, ch
+            shl     ax, cl
+            or      dx, ax
+            add     ch, 8
+            cmp     ch, byte ptr litWidth
+            jb      short lit_pull
+        lit_look:
+            mov     bx, dx              /* BX = offset of litTable[hold & litMask] */
+            and     bx, litMask
+            shl     bx, 1
+            shl     bx, 1
+            add     bx, word ptr litTable
+            cmp     byte ptr [bx], 0    /* op != 0: C decodes this entry */
+            jne     short lit_done
+            mov     cl, [bx+1]          /* drop the code bits */
+            shr     dx, cl
+            sub     ch, cl
+            mov     al, [bx+2]          /* write the literal */
+            stosb
+            jmp     short lit_next
+        lit_done:
+            pop     ds
+            mov     word ptr outP, di
+            mov     word ptr inP, si
+            mov     hold, dx
+            mov     cl, ch
+            xor     ch, ch
+            mov     bits, cx
+            mov     ax, inLimit         /* have = inLimit + 6 - SI */
+            add     ax, 6
+            sub     ax, si
+            mov     have, ax
+            mov     ax, outEnd          /* left = outEnd - DI */
+            sub     ax, di
+            mov     left, ax
+        }
+        /* After pulls for a long code fewer than 6 bytes can be left: */
+        /* the slow path continues with the bits in the buffer. */
+        if (have < 6 || left < ZI_FAST_MIN_OUT) break;
+
+        /* End of block, length code, or a literal from a subtable */
         FAST_CODE(litTable, litWidth, litMask);
         if (!op) {
-            *out++ = (Byte)here.value;
+            *outP++ = (Byte)here.value;
             --left;
             continue;
         }
@@ -240,12 +315,12 @@ static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfC
         /* Short match inside this call's output: copy forward here. */
         /* History, long matches and invalid distances use copyBytes. */
         if (dist <= produced && dist <= windowSize && count < 32) {
-            copyForward(out, out - dist, count);
+            copyForward(outP, outP - dist, count);
         } else {
-            rc = copyBytes(s, out, produced, dist, count);
+            rc = copyBytes(s, outP, produced, dist, count);
             if (rc != Z_OK) break;
         }
-        out += count;
+        outP += count;
         left -= count;
 
         /* The rest of the match follows in the slow path */
@@ -259,15 +334,15 @@ static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfC
 
     /* Give back the whole bytes that are still in the bit buffer */
     unused = bits >> 3;
-    in -= unused;
+    inP -= unused;
     have += unused;
     bits &= 7;
     hold &= ZI_MASK(bits);
     z->total_in += z->avail_in - have;
     z->avail_in = have;
-    z->next_in = (Bytef *)in;
+    z->next_in = (Bytef *)inP;
     z->avail_out = left;
-    z->next_out = out;
+    z->next_out = outP;
     s->hold = hold;
     s->bits = bits;
     if (end) finishBlock(s);
