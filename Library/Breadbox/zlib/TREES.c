@@ -200,8 +200,8 @@ static void count_matches(deflate_state *s) {
     if (bv > (int)Buf_size - len_) { \
         if (bv < Buf_size) \
             bb |= (ush)(val_ << bv); \
-        *out++ = (uch)bb; \
-        *out++ = (uch)(bb >> 8); \
+        *dst++ = (uch)bb; \
+        *dst++ = (uch)(bb >> 8); \
         bb = (ush)val_ >> (Buf_size - bv); \
         bv += len_ - Buf_size; \
     } else { \
@@ -217,54 +217,102 @@ static void count_matches(deflate_state *s) {
 static void compress_block(deflate_state *s, const ct_data *ltree,
                           const ct_data *dtree) {
     unsigned dist;      /* distance of matched string */
-    int lc;             /* match length or unmatched char (if dist == 0) */
+    int lc;             /* match length - MIN_MATCH */
     unsigned sx = 0;    /* running index in symbol buffers */
     unsigned code;      /* the code to send */
     int extra;          /* number of extra bits to send */
     uchf *sym = s->sym_buf;
     unsigned end = s->sym_next;
-    uchf *out = s->pending_buf + s->pending;
+    uchf *symEnd = sym + end;
+    uchf *dst = s->pending_buf + s->pending;    /* out is an _asm instruction */
     ush bb = s->bi_buf;
     int bv = s->bi_valid;
 
-    if (end != 0) do {
-        /* Fixed offsets and one add: smaller than three sx++ under -d2. */
+    for (;;) {
+        /* 8086 code: send a run of literals with the bit buffer in DX and */
+        /* the bit count in CL. It stops at a match or at the end of the */
+        /* symbols. sym_buf and the output are in the pending block (ES); */
+        /* ltree is static in the code or dynamic in the pending block (DS). */
+        /* Same result as put_code: bv stays 0..16, a full buffer is written */
+        /* LSB first. A shift by 16 gives 0 on the 8086 and on later CPUs. */
+        _asm {
+            push    ds
+            les     di, dst             /* ES:DI = output */
+            mov     si, word ptr sym    /* ES:SI = sym + sx */
+            add     si, sx
+            mov     ds, word ptr ltree+2    /* DS = segment of ltree */
+            mov     dx, bb              /* DX = bit buffer */
+            mov     cx, bv              /* CL = valid bits, CH = 0 */
+            cld                         /* stosw writes ascending addresses */
+        cb_next:
+            cmp     si, word ptr symEnd
+            jae     short cb_done       /* end of the symbols */
+            cmp     word ptr es:[si], 0
+            jne     short cb_done       /* distance != 0: C sends the match */
+            mov     bl, es:[si+2]       /* BX = offset of ltree[literal] */
+            xor     bh, bh
+            shl     bx, 1
+            shl     bx, 1
+            add     bx, word ptr ltree
+            add     si, 3
+            mov     ax, [bx]            /* bb |= Code << bv */
+            shl     ax, cl
+            or      dx, ax
+            add     cl, [bx+2]          /* bv += Len */
+            cmp     cl, 16
+            jbe     short cb_next       /* the code fits in the bit buffer */
+            mov     ax, dx              /* buffer full: write 16 bits, LSB first */
+            stosw
+            sub     cl, 16              /* CH = bits of the code that did not fit */
+            mov     ch, cl
+            mov     cl, [bx+2]          /* bb = Code >> (Len - CH) */
+            sub     cl, ch
+            mov     dx, [bx]
+            shr     dx, cl
+            mov     cl, ch              /* bv = CH */
+            jmp     short cb_next
+        cb_done:
+            pop     ds
+            xor     ch, ch
+            mov     bv, cx
+            mov     bb, dx
+            mov     word ptr dst, di
+            sub     si, word ptr sym
+            mov     sx, si
+        }
+        if (sx >= end) break;
+
+        /* A match: lc is the match length - MIN_MATCH. Fixed offsets and */
+        /* one add: smaller than three sx++ under -d2. */
         dist = sym[sx];
         dist += (unsigned)sym[sx + 1] << 8;
         lc = sym[sx + 2];
         sx += 3;
-        if (dist == 0) {
-            put_code(lc, ltree); /* send a literal byte */
-            Tracecv(isgraph(lc), (stderr," '%c' ", lc));
-        } else {
-            /* Here, lc is the match length - MIN_MATCH */
-            code = _length_code[lc];
-            put_code(code + LITERALS + 1, ltree);   /* send length code */
-            extra = extra_lbits[code];
-            if (extra != 0) {
-                lc -= base_length[code];
-                put_bits(lc, extra);       /* send the extra length bits */
-            }
-            --dist; /* dist is now the match distance - 1 */
-            code = d_code(dist);
-            Assert (code < D_CODES, "bad d_code");
+        code = _length_code[lc];
+        put_code(code + LITERALS + 1, ltree);   /* send length code */
+        extra = extra_lbits[code];
+        if (extra != 0) {
+            lc -= base_length[code];
+            put_bits(lc, extra);       /* send the extra length bits */
+        }
+        --dist; /* dist is now the match distance - 1 */
+        code = d_code(dist);
+        Assert (code < D_CODES, "bad d_code");
 
-            put_code(code, dtree);       /* send the distance code */
-            extra = extra_dbits[code];
-            if (extra != 0) {
-                dist -= (unsigned)base_dist[code];
-                put_bits(dist, extra); /* send the extra bits */
-            }
-        } /* literal or match pair ? */
+        put_code(code, dtree);       /* send the distance code */
+        extra = extra_dbits[code];
+        if (extra != 0) {
+            dist -= (unsigned)base_dist[code];
+            put_bits(dist, extra); /* send the extra bits */
+        }
 
         /* Check for no overlay of pending_buf on needed symbols */
-        Assert((unsigned)(out - s->pending_buf) < s->lit_bufsize + sx,
+        Assert((unsigned)(dst - s->pending_buf) < s->lit_bufsize + sx,
                "pendingBuf overflow");
-
-    } while (sx < end);
+    }
 
     put_code(END_BLOCK, ltree);
-    s->pending = (word)(out - s->pending_buf);
+    s->pending = (word)(dst - s->pending_buf);
     s->bi_buf = bb;
     s->bi_valid = bv;
 }
