@@ -38,6 +38,9 @@
 #define ZT_TEXT_ADLER       0xE908A086UL
 
 #define ZT_LINE_MAX         100
+/* Start of the log headers: zlibVersion() is the API version (1.1.x), */
+/* but the code of the library follows zlib 1.4. */
+#define ZT_VERSION_FMT      "zlib API %s, code after zlib 1.4: "
 #define ZT_LOG_NAME         "ZLIBTEST.TXT"
 
 /* gz* test files in DOCUMENT; V gives native DOS files that a host gzip can read. */

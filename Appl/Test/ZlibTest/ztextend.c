@@ -244,7 +244,7 @@ ZTDoExtended(byte *bufP)
     word i;
     int level;
 
-    ZTLogF("zlib %s: extended regression tests", zlibVersion());
+    ZTLogF(ZT_VERSION_FMT "extended regression tests", zlibVersion());
     for (level = 0; level <= 9; ++level) {
         sprintf(name, "text L%d explicit 12/5", level);
         ZTCheck(name, ZTExRound(bufP, ZT_PLAIN_LEN, level, 12, 5, Z_DEFAULT_STRATEGY));

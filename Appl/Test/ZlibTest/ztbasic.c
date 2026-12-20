@@ -93,7 +93,7 @@ ZTDoTests(byte *bufP)
     word        i;
     word        n;
 
-    ZTLogF("zlib %s: tests", zlibVersion());
+    ZTLogF(ZT_VERSION_FMT "tests", zlibVersion());
     ZTDiagHeap("start");
 
     ZTLogF("");

@@ -183,7 +183,7 @@ ZTDoBench(byte *bufP)
 {
     uLong   len = ZT_COMP_MAX;
 
-    ZTLogF("zlib %s: benchmark, %u bytes of text, at least %lu s each",
+    ZTLogF(ZT_VERSION_FMT "benchmark, %u bytes of text, at least %lu s each",
            zlibVersion(), ZT_PLAIN_LEN, ZT_BENCH_TICKS / ZT_TICKS_PER_SEC);
     ZTLogF("");
     ZTBench("crc32", ZTB_CRC, 0, bufP);
@@ -313,7 +313,8 @@ ZTDoMeasure(byte *bufP)
     uLong   len = ZT_COMP_MAX;
     int     ret;
 
-    ZTLogF("zlib %s: measurements, %u bytes per round", zlibVersion(), ZT_PLAIN_LEN);
+    ZTLogF(ZT_VERSION_FMT "measurements, %u bytes per round",
+           zlibVersion(), ZT_PLAIN_LEN);
     ZTLogF("");
     /* The inflate rounds use the level 6 output of this zlib. */
     ret = compress2(bufP + ZT_COMP_OFS, &len, bufP, ZT_PLAIN_LEN, 6);
