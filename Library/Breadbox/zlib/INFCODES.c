@@ -212,12 +212,16 @@ static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfC
     Boolean end = FALSE;
 
     while (have >= 6 && left >= ZI_FAST_MIN_OUT) {
-        /* 8086 code: decode a run of literals from the root table with */
-        /* the bit buffer in DX and the bit count in CH. It stops before an */
-        /* entry with op != 0, if fewer than 6 input bytes are left or if */
-        /* the output is full. The input, the output (ES) and the table */
-        /* (DS) can be in three segments: a byte pull loads DS for lodsb. */
-        /* Same result as FAST_CODE and the literal case below. */
+        /* 8086 code: decode literals and matches with the bit buffer in DX */
+        /* and the bit count in CH. Literals and short matches inside this */
+        /* call's output are written here. A decoded match that needs the */
+        /* history, is long or does not fit leaves with len != 0: C copies */
+        /* it below. End of block, invalid codes and length subtables go */
+        /* back to the symbol start (saved on the stack): C decodes them. */
+        /* It stops at a symbol start if fewer than 6 input bytes are left */
+        /* or if the output is full. Input, output (ES) and tables (DS) can */
+        /* be in different segments: a byte pull loads DS for lodsb. */
+        /* Same result as FAST_CODE, FAST_EXTRA and the copy below. */
         _asm {
             push    ds
             les     di, outP            /* ES:DI = output */
@@ -229,10 +233,11 @@ static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfC
             mov     ax, left            /* outEnd = offset after the output space */
             add     ax, di
             mov     outEnd, ax
+            mov     word ptr len, 0     /* no match for C */
             mov     dx, hold            /* DX = bit buffer */
             mov     ch, byte ptr bits   /* CH = bit count */
             mov     ds, word ptr litTable+2 /* DS = segment of the literal table */
-            cld                         /* lodsb and stosb use ascending addresses */
+            cld                         /* lodsb, stosb and movsb use ascending addresses */
         lit_next:
             cmp     si, inLimit
             ja      short lit_done      /* fewer than 6 input bytes */
@@ -258,14 +263,19 @@ static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfC
             shl     bx, 1
             shl     bx, 1
             add     bx, word ptr litTable
-            cmp     byte ptr [bx], 0    /* op != 0: C decodes this entry */
-            jne     short lit_done
-            mov     cl, [bx+1]          /* drop the code bits */
+            mov     al, [bx]            /* AL = op */
+            or      al, al
+            jnz     short lit_code
+            mov     cl, [bx+1]          /* literal: drop the code bits */
             shr     dx, cl
             sub     ch, cl
             mov     al, [bx+2]          /* write the literal */
             stosb
             jmp     short lit_next
+        lit_code:
+            and     al, 0F0h            /* op 16..31: length base with extra bits */
+            cmp     al, 10h
+            je      short m_len
         lit_done:
             pop     ds
             mov     word ptr outP, di
@@ -281,35 +291,230 @@ static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfC
             mov     ax, outEnd          /* left = outEnd - DI */
             sub     ax, di
             mov     left, ax
+            jmp     lit_end
+        m_len:
+            push    dx                  /* save the symbol start */
+            push    cx
+            push    si
+            mov     cl, [bx+1]          /* drop the length code */
+            shr     dx, cl
+            sub     ch, cl
+            mov     ax, [bx+2]          /* len = base */
+            mov     len, ax
+            mov     bl, [bx]            /* BL = extra bits, 0..5 */
+            and     bl, 15
+            jz      short m_dist
+            cmp     ch, bl
+            jae     short m_lenx
+            push    ds                  /* hold |= next input byte << bits */
+            mov     ds, word ptr inP+2
+            lodsb
+            pop     ds
+            xor     ah, ah
+            mov     cl, ch
+            shl     ax, cl
+            or      dx, ax
+            add     ch, 8
+        m_lenx:
+            mov     cl, bl              /* len += hold & mask(extra), drop extra */
+            mov     ax, 1
+            shl     ax, cl
+            dec     ax
+            and     ax, dx
+            add     len, ax
+            shr     dx, cl
+            sub     ch, cl
+        m_dist:
+            mov     ds, word ptr distTable+2    /* DS = segment of the distance table */
+            cmp     ch, byte ptr distWidth
+            jae     short m_dlook
+        m_dpull:
+            push    ds                  /* hold |= next input byte << bits */
+            mov     ds, word ptr inP+2
+            lodsb
+            pop     ds
+            xor     ah, ah
+            mov     cl, ch
+            shl     ax, cl
+            or      dx, ax
+            add     ch, 8
+            cmp     ch, byte ptr distWidth
+            jb      short m_dpull
+        m_dlook:
+            mov     bx, dx              /* BX = offset of distTable[hold & distMask] */
+            and     bx, distMask
+            shl     bx, 1
+            shl     bx, 1
+            add     bx, word ptr distTable
+            mov     al, [bx]            /* AL = op */
+            cmp     al, 16
+            jae     short m_dcode
+            or      al, al
+            jz      short m_back        /* op 0 is not valid for a distance */
+            xor     ah, ah              /* subtable: extra = its bits */
+            mov     extra, ax
+            mov     cl, [bx+1]          /* drop the root bits */
+            shr     dx, cl
+            sub     ch, cl
+            mov     bx, [bx+2]          /* BX = subtable offset */
+            cmp     ch, byte ptr extra
+            jae     short m_sub
+        m_spull:
+            push    ds                  /* hold |= next input byte << bits */
+            mov     ds, word ptr inP+2
+            lodsb
+            pop     ds
+            xor     ah, ah
+            mov     cl, ch
+            shl     ax, cl
+            or      dx, ax
+            add     ch, 8
+            cmp     ch, byte ptr extra
+            jb      short m_spull
+        m_sub:
+            mov     cl, byte ptr extra  /* BX += hold & mask(bits) */
+            mov     ax, 1
+            shl     ax, cl
+            dec     ax
+            and     ax, dx
+            add     bx, ax
+            shl     bx, 1
+            shl     bx, 1
+            add     bx, word ptr distTable
+            mov     al, [bx]
+            jmp     short m_dcode
+        m_back:
+            pop     si                  /* back to the symbol start: C decodes it */
+            pop     cx                  /* (here: short jumps reach it) */
+            pop     dx
+            jmp     lit_done
+        m_dcode:
+            mov     ah, al              /* op 16..31: distance base with extra bits */
+            and     ah, 0F0h
+            cmp     ah, 10h
+            jne     short m_back
+            mov     cl, [bx+1]          /* drop the distance code */
+            shr     dx, cl
+            sub     ch, cl
+            mov     bx, [bx+2]          /* dist = base */
+            mov     dist, bx
+            mov     bl, al              /* BL = extra bits, 0..13 */
+            and     bl, 15
+            jz      short m_copy
+            cmp     ch, bl
+            jae     short m_dsimple
+            cmp     ch, 8
+            ja      short m_dpart
+            push    ds                  /* hold |= next input byte << bits */
+            mov     ds, word ptr inP+2
+            lodsb
+            pop     ds
+            xor     ah, ah
+            mov     cl, ch
+            shl     ax, cl
+            or      dx, ax
+            add     ch, 8
+            cmp     ch, bl
+            jae     short m_dsimple
+        m_dpart:
+            push    ds                  /* 16-bit buffer: take only the low bits of a byte */
+            mov     ds, word ptr inP+2
+            lodsb
+            pop     ds
+            xor     ah, ah
+            mov     cl, bl              /* CL = need = extra - bits */
+            sub     cl, ch
+            mov     bx, ax              /* BX = next byte */
+            mov     ax, 1               /* dist += hold | ((next & mask(need)) << bits) */
+            shl     ax, cl
+            dec     ax
+            and     ax, bx
+            xchg    cl, ch
+            shl     ax, cl
+            or      ax, dx
+            add     dist, ax
+            xchg    cl, ch
+            shr     bx, cl              /* hold = next >> need, bits = 8 - need */
+            mov     dx, bx
+            mov     ch, 8
+            sub     ch, cl
+            jmp     short m_copy
+        m_dsimple:
+            mov     cl, bl              /* dist += hold & mask(extra), drop extra */
+            mov     ax, 1
+            shl     ax, cl
+            dec     ax
+            and     ax, dx
+            add     dist, ax
+            shr     dx, cl
+            sub     ch, cl
+        m_copy:
+            add     sp, 6               /* the match is decoded: drop the symbol start */
+            mov     ds, word ptr litTable+2
+            mov     ax, len             /* a short match that fits: copy it here */
+            mov     bx, outEnd          /* BX = left */
+            sub     bx, di
+            cmp     ax, bx
+            ja      short m_pend
+            cmp     ax, 32
+            jae     short m_pend
+            neg     bx                  /* BX = produced = initialOut - left */
+            add     bx, initialOut
+            mov     ax, dist
+            cmp     ax, bx
+            ja      short m_pend        /* the match needs the history */
+            cmp     ax, windowSize
+            ja      short m_pend
+            mov     bx, si              /* copy len bytes from ES:DI - dist */
+            push    cx
+            push    ds
+            push    es
+            pop     ds
+            mov     si, di
+            sub     si, ax
+            mov     cx, len
+            rep     movsb
+            pop     ds
+            pop     cx
+            mov     si, bx
+            mov     word ptr len, 0
+            jmp     lit_next
+        m_pend:
+            jmp     lit_done            /* len != 0: C copies the match */
+        lit_end:
         }
-        /* After pulls for a long code fewer than 6 bytes can be left: */
-        /* the slow path continues with the bits in the buffer. */
-        if (have < 6 || left < ZI_FAST_MIN_OUT) break;
 
-        /* End of block, length code, or a literal from a subtable */
-        FAST_CODE(litTable, litWidth, litMask);
-        if (!op) {
-            *outP++ = (Byte)here.value;
-            --left;
-            continue;
+        /* C decodes the next symbol if the asm code did not give a match */
+        if (!len) {
+            /* After pulls for a long code fewer than 6 bytes can be left: */
+            /* the slow path continues with the bits in the buffer. */
+            if (have < 6 || left < ZI_FAST_MIN_OUT) break;
+
+            /* End of block, length code, or a literal from a subtable */
+            FAST_CODE(litTable, litWidth, litMask);
+            if (!op) {
+                *outP++ = (Byte)here.value;
+                --left;
+                continue;
+            }
+            if (op == ZI_END) { end = TRUE; break; }
+            if (op & ZI_INVALID || !(op & ZI_EXTRA)) {
+                rc = Z_DATA_ERROR;
+                break;
+            }
+            /* Length with extra bits, then the distance with extra bits */
+            len = here.value;
+            extra = op & 15;
+            FAST_EXTRA(len);
+            FAST_CODE(distTable, distWidth, distMask);
+            if (op & ZI_INVALID || !(op & ZI_EXTRA)) {
+                rc = Z_DATA_ERROR;
+                break;
+            }
+            dist = here.value;
+            extra = op & 15;
+            FAST_EXTRA(dist);
         }
-        if (op == ZI_END) { end = TRUE; break; }
-        if (op & ZI_INVALID || !(op & ZI_EXTRA)) {
-            rc = Z_DATA_ERROR;
-            break;
-        }
-        /* Length with extra bits, then the distance with extra bits */
-        len = here.value;
-        extra = op & 15;
-        FAST_EXTRA(len);
-        FAST_CODE(distTable, distWidth, distMask);
-        if (op & ZI_INVALID || !(op & ZI_EXTRA)) {
-            rc = Z_DATA_ERROR;
-            break;
-        }
-        dist = here.value;
-        extra = op & 15;
-        FAST_EXTRA(dist);
         produced = (word)(initialOut - left);
         count = len < left ? len : left;
         /* Short match inside this call's output: copy forward here. */
