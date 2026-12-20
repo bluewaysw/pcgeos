@@ -72,45 +72,67 @@ const uLongf * ZEXPORT get_crc_table(void)
     return crc_table;
 }
 
-/* The CRC step uses the public table, but keeps the running CRC in two */
-/* 16-bit words: the shift and XOR of each byte then operate on words, */
-/* not on a 32-bit value. x86 is little-endian: byte offset 4*i holds the */
-/* low half of crc_table[i] and offset 4*i+2 the high half. The step reads */
-/* the halves directly, thus no 32-bit value is built and split again. */
-
 /* The word access needs table entries of four bytes */
 typedef char CrcEntrySizeCheck[sizeof(crc_table[0]) == 4 ? 1 : -1];
 
-/* Add one byte to the CRC in lo and hi */
-#define CRC_STEP() do { \
-    idx = (unsigned)((Byte)lo ^ *buf++) << 2; \
-    lo = (unsigned short)((lo >> 8) | (hi << 8)) ^ \
-         *(const unsigned short *)((const Byte *)crc_table + idx); \
-    hi = (hi >> 8) ^ *(const unsigned short *)((const Byte *)crc_table + idx + 2); \
-} while (0)
-#define CRC_STEP2() CRC_STEP(); CRC_STEP()
-#define CRC_STEP4() CRC_STEP2(); CRC_STEP2()
-
 /* Update the CRC-32 with len bytes. A NULL buffer gives the start value 0. */
+/* A length of 0 gives crc unchanged. */
 uLong ZEXPORT crc32(uLong crc, const Bytef *buf, uInt len)
 {
-    unsigned short lo, hi;
-    unsigned idx;
+    word lo = (word)crc ^ 0xffffU;
+    word hi = (word)(crc >> 16) ^ 0xffffU;
+    const uLongf *table = crc_table;
 
     if (buf == Z_NULL)
         return 0UL;
+    if (len == 0)
+        return crc;
 
-    /* Split the inverted CRC into two words */
-    lo = (unsigned short)crc ^ 0xffffU;
-    hi = (unsigned short)(crc >> 16) ^ 0xffffU;
-    /* Groups of 4 bytes, then the remaining bytes */
-    while (len >= 4) {
-        CRC_STEP4();
-        len -= 4;
-    }
-    while (len != 0) {
-        CRC_STEP();
-        --len;
+    /* 8086 code. DX:AX holds the inverted CRC. For each byte: */
+    /* idx = (byte ^ AL) * 4, DX:AX >>= 8, DX:AX ^= crc_table[idx / 4]. */
+    /* x86 is little-endian: [idx] is the low word and [idx + 2] the high */
+    /* word of a table entry. The table is in DS, the data in ES. */
+    _asm {
+        push    ds
+        les     si, buf             /* ES:SI = data */
+        lds     di, table           /* DS:DI = CRC table */
+        mov     ax, lo              /* DX:AX = inverted CRC */
+        mov     dx, hi
+        mov     cx, len             /* len > 0 */
+        shr     cx, 1               /* CX = byte pairs, CF = odd byte */
+        jnc     short crc_first
+        inc     cx                  /* the odd byte runs as the second half of one more pass */
+        jmp     short crc_second
+    crc_first:
+        mov     bl, es:[si]         /* BL = next byte */
+        inc     si
+        xor     bl, al              /* BX = (byte ^ low CRC byte) * 4 */
+        xor     bh, bh
+        shl     bx, 1
+        shl     bx, 1
+        mov     al, ah              /* DX:AX >>= 8 */
+        mov     ah, dl
+        mov     dl, dh
+        xor     dh, dh
+        xor     ax, [bx+di]         /* DX:AX ^= table entry */
+        xor     dx, [bx+di+2]
+    crc_second:
+        mov     bl, es:[si]
+        inc     si
+        xor     bl, al
+        xor     bh, bh
+        shl     bx, 1
+        shl     bx, 1
+        mov     al, ah
+        mov     ah, dl
+        mov     dl, dh
+        xor     dh, dh
+        xor     ax, [bx+di]
+        xor     dx, [bx+di+2]
+        loop    crc_first
+        pop     ds
+        mov     lo, ax
+        mov     hi, dx
     }
     return (((uLong)hi << 16) | lo) ^ 0xffffffffUL;
 }

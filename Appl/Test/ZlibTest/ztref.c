@@ -1,4 +1,4 @@
-/* Reference values of the C code: deflate output and Adler-32 must stay the same. */
+/* Reference values of the C code: deflate output, Adler-32 and CRC-32 must stay the same. */
 /* The values come from a host run of the library C code (pcgeos-tools ZlibTest/hostref). */
 /* A deflate hash changes only if a change gives a different compressed stream on purpose. */
 #include "ztinternal.h"
@@ -33,10 +33,10 @@ typedef struct {
 typedef struct {
     byte    kind;
     word    len;
-    word    step;       /* bytes per adler32 call */
-    dword   start;      /* adler value given to the first call */
+    word    step;       /* bytes per call */
+    dword   start;      /* value given to the first call */
     dword   result;
-} ZTRefAdler;
+} ZTRefSum;
 
 /* Windows of 512 bytes with small output steps make inflate copy from the window history. */
 static const ZTRefDeflate ztRefDeflate[] = {
@@ -63,7 +63,7 @@ static const ZTRefDeflate ztRefDeflate[] = {
 
 /* Lengths around the 16-byte groups and NMAX (5552) of the C code; also start values */
 /* that are not reduced modulo 65521. */
-static const ZTRefAdler ztRefAdler[] = {
+static const ZTRefSum ztRefAdler[] = {
     { ZTR_RANDOM,  0,    0,    0x00000001UL, 0x00000001UL },
     { ZTR_RANDOM,  1,    0,    0x00000001UL, 0x00A300A3UL },
     { ZTR_RANDOM,  2,    0,    0x00000001UL, 0x01EC0149UL },
@@ -80,6 +80,22 @@ static const ZTRefAdler ztRefAdler[] = {
     { ZTR_TEXT,    8192, 7,    0x00000001UL, 0x5778B55BUL },
     { ZTR_RANDOM,  8192, 5553, 0x00000001UL, 0x4BDEE738UL },
     { ZTR_ZERO,    8192, 0,    0x12345678UL, 0xB4555678UL }
+};
+
+/* CRC-32 values from host zlib; the same data kinds as above. */
+static const ZTRefSum ztRefCrc[] = {
+    { ZTR_RANDOM,  0,    0,    0x00000000UL, 0x00000000UL },
+    { ZTR_RANDOM,  1,    0,    0x00000000UL, 0xEADA2D49UL },
+    { ZTR_RANDOM,  2,    0,    0x00000000UL, 0xE25DCA49UL },
+    { ZTR_RANDOM,  3,    0,    0x00000000UL, 0x93E4C827UL },
+    { ZTR_RANDOM,  4,    0,    0x00000000UL, 0xCBFD3D34UL },
+    { ZTR_RANDOM,  5,    0,    0x00000000UL, 0x681924B5UL },
+    { ZTR_RANDOM,  255,  0,    0x00000000UL, 0x105221E5UL },
+    { ZTR_RANDOM,  8192, 0,    0x00000000UL, 0x82A1AAD7UL },
+    { ZTR_ONES,    8192, 0,    0x00000000UL, 0xB4293435UL },
+    { ZTR_TEXT,    8192, 7,    0x00000000UL, 0x2852F5E9UL },
+    { ZTR_RANDOM,  8192, 5553, 0x12345678UL, 0xEBBD6FECUL },
+    { ZTR_ZERO,    8192, 0,    0xA5A5A5A5UL, 0x1F5C5024UL }
 };
 
 /* Output steps of the inflate check; 0 means all output space at once. */
@@ -227,9 +243,9 @@ ZTRefDeflateCase(const ZTRefDeflate *c, byte *bufP)
 }
 
 static Boolean
-ZTRefAdlerCase(const ZTRefAdler *c, byte *bufP)
+ZTRefSumCase(const ZTRefSum *c, byte *bufP, Boolean doCrc)
 {
-    uLong   adler = c->start;
+    uLong   sum = c->start;
     word    done = 0;
     word    n;
 
@@ -239,11 +255,11 @@ ZTRefAdlerCase(const ZTRefAdler *c, byte *bufP)
         if (c->step != 0 && c->step < n) {
             n = c->step;
         }
-        adler = adler32(adler, bufP + done, n);
+        sum = doCrc ? crc32(sum, bufP + done, n) : adler32(sum, bufP + done, n);
         done += n;
     } while (done < c->len);
-    if (adler != c->result) {
-        ZTLogF("      got 0x%08lXUL", (unsigned long)adler);
+    if (sum != c->result) {
+        ZTLogF("      got 0x%08lXUL", (unsigned long)sum);
         return FALSE;
     }
     return TRUE;
@@ -255,7 +271,7 @@ ZTDoRefTests(byte *bufP)
     char    name[ZT_LINE_MAX];
     word    i;
     const ZTRefDeflate *d;
-    const ZTRefAdler *a;
+    const ZTRefSum *a;
 
     EC(ECCheckBounds(bufP));
     ZTLogF("");
@@ -269,7 +285,13 @@ ZTDoRefTests(byte *bufP)
     for (i = 0; i < sizeof(ztRefAdler) / sizeof(ztRefAdler[0]); ++i) {
         a = &ztRefAdler[i];
         sprintf(name, "ref adler32 %u: kind %u len %u step %u", i, a->kind, a->len, a->step);
-        ZTCheck(name, ZTRefAdlerCase(a, bufP));
+        ZTCheck(name, ZTRefSumCase(a, bufP, FALSE));
     }
     ZTCheck("ref adler32 NULL buffer", adler32(0x12345678UL, Z_NULL, 0) == 1UL);
+    for (i = 0; i < sizeof(ztRefCrc) / sizeof(ztRefCrc[0]); ++i) {
+        a = &ztRefCrc[i];
+        sprintf(name, "ref crc32 %u: kind %u len %u step %u", i, a->kind, a->len, a->step);
+        ZTCheck(name, ZTRefSumCase(a, bufP, TRUE));
+    }
+    ZTCheck("ref crc32 NULL buffer", crc32(0x12345678UL, Z_NULL, 0) == 0UL);
 }
