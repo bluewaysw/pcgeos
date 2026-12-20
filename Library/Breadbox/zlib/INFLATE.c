@@ -11,6 +11,7 @@
 
 /* Error text in dgroup: the stream message outlives this movable resource */
 static char ziErrorMessage[] = "invalid zlib header or checksum";
+static char ziDictMessage[] = "need dictionary";
 
 /* Local copies of zMemLockBlock and zMemUnlockBlock with the same logic. */
 /* A call into ZMEMORY is an interresource call; MemLock is a direct call. */
@@ -224,7 +225,13 @@ int ZEXPORT inflate(z_streamp z, int flush)
     if (s->mode == ZI_DONE) return Z_STREAM_END;
     if (s->mode == ZI_BAD || s->mode == ZI_SYNC) return Z_DATA_ERROR;
     if (s->mode == ZI_MEM) return Z_MEM_ERROR;
-    if (s->mode == ZI_NEED_DICT) return Z_NEED_DICT;
+    if (s->mode == ZI_NEED_DICT) {
+        /* As zlib 1.1.x: a call without inflateSetDictionary after */
+        /* Z_NEED_DICT is an error. inflateSync can continue after it. */
+        s->mode = ZI_BAD;
+        z->msg = ziDictMessage;
+        return Z_STREAM_ERROR;
+    }
     initialIn = z->avail_in;
     initialOut = z->avail_out;
     out = z->next_out;

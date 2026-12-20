@@ -178,11 +178,13 @@ z_off_t ZEXPORT gzseek(gzFile file, z_off_t offset, int whence)
     return (z_off_t)s->position;
 }
 
-/* Return 1 if a read stream reached the end of the data */
+/* Return 1 if a read stream reached the end of the data. After a read */
+/* error (for example a truncated file) no more data comes: return 1 as */
+/* zlib 1.1.x did, so that a loop on gzeof ends. */
 int ZEXPORT gzeof(gzFile file)
 {
     ZGzip *s = (ZGzip *)file;
-    return s && s->mode == 'r' && s->readMode == ZG_DONE;
+    return s && s->mode == 'r' && (s->readMode == ZG_DONE || s->error < 0);
 }
 
 /* GZIP member reader, derived from legacy gzio.c and zlib 1.4 gzread.c.

@@ -199,12 +199,14 @@ ZTGzMulti(byte *bufP)
 }
 
 /* A file without the last 2 bytes of ISIZE must give Z_DATA_ERROR (9.5 D). */
+/* gzeof must then give 1, as in zlib 1.1.x, so that a gzeof loop ends. */
 static Boolean
 ZTGzCut(byte *bufP)
 {
     gzFile  f;
     int     n;
     int     err;
+    int     eof;
     word    len;
 
     len = ZTFileRead(ZT_GZ_NAME, bufP + ZT_COMP_OFS, ZT_COMP_MAX);
@@ -219,7 +221,8 @@ ZTGzCut(byte *bufP)
         n = gzread(f, bufP + ZT_OUT_OFS, ZT_GZ_STEP);
     } while (n > 0);
     gzerror(f, &err);
-    return (gzclose(f) == Z_DATA_ERROR && n == -1 && err == Z_DATA_ERROR);
+    eof = gzeof(f);
+    return (gzclose(f) == Z_DATA_ERROR && n == -1 && err == Z_DATA_ERROR && eof);
 }
 
 /* gz* functions with files in DOCUMENT; the test removes the files at the end. */

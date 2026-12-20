@@ -142,6 +142,19 @@ ZTExDictionary(byte *bufP)
         if (ok) ok = zs.total_out == len && memcmp(bufP, bufP + ZT_OUT_OFS, len) == 0;
     }
     endRet = inflateEnd(&zs);
+    if (!ok || endRet != Z_OK) return FALSE;
+
+    /* As zlib 1.1.x: an inflate call without the dictionary after */
+    /* Z_NEED_DICT gives Z_STREAM_ERROR and a message. */
+    memset(&zs, 0, sizeof(zs));
+    if (inflateInit2(&zs, 15) != Z_OK) return FALSE;
+    zs.next_in = bufP + ZT_COMP_OFS;
+    zs.avail_in = compLen;
+    zs.next_out = bufP + ZT_OUT_OFS;
+    zs.avail_out = ZT_PLAIN_LEN;
+    ok = inflate(&zs, Z_NO_FLUSH) == Z_NEED_DICT &&
+         inflate(&zs, Z_NO_FLUSH) == Z_STREAM_ERROR && zs.msg != Z_NULL;
+    endRet = inflateEnd(&zs);
     return ok && endRet == Z_OK;
 }
 
@@ -193,6 +206,34 @@ ZTExResetParams(byte *bufP)
     r1 = deflateEnd(&ds);
     r2 = inflateEnd(&is);
     return ok && r1 == Z_OK && r2 == Z_OK;
+}
+
+/* As zlib 1.1.x: the application can move the z_stream between calls. */
+static Boolean
+ZTExMoved(byte *bufP)
+{
+    z_stream a, b;
+    uLong outLen = ZT_PLAIN_LEN;
+    int ret, endRet;
+
+    memset(&a, 0, sizeof(a));
+    if (deflateInit(&a, 6) != Z_OK) return FALSE;
+    a.next_in = bufP;
+    a.avail_in = ZT_PLAIN_LEN / 2;
+    a.next_out = bufP + ZT_COMP_OFS;
+    a.avail_out = ZT_COMP_MAX;
+    ret = deflate(&a, Z_NO_FLUSH);
+    b = a;
+    memset(&a, 0, sizeof(a));
+    if (ret == Z_OK) {
+        b.avail_in = ZT_PLAIN_LEN - (word)b.total_in;
+        ret = deflate(&b, Z_FINISH);
+    }
+    endRet = deflateEnd(&b);
+    if (ret != Z_STREAM_END || endRet != Z_OK) return FALSE;
+    ret = uncompress(bufP + ZT_OUT_OFS, &outLen, bufP + ZT_COMP_OFS, b.total_out);
+    return ret == Z_OK && outLen == ZT_PLAIN_LEN &&
+           memcmp(bufP, bufP + ZT_OUT_OFS, ZT_PLAIN_LEN) == 0;
 }
 
 static Boolean
@@ -258,9 +299,10 @@ ZTDoExtended(byte *bufP)
     ZTCheck("raw deflate", ZTExRound(bufP, ZT_PLAIN_LEN, 6, -12, 5, Z_DEFAULT_STRATEGY));
     ZTCheck("filtered", ZTExRound(bufP, ZT_PLAIN_LEN, 6, 12, 5, Z_FILTERED));
     ZTCheck("Huffman only", ZTExRound(bufP, ZT_PLAIN_LEN, 6, 12, 5, Z_HUFFMAN_ONLY));
-    ZTCheck("dictionary: wrong then correct", ZTExDictionary(bufP));
+    ZTCheck("dictionary: wrong, correct, missing", ZTExDictionary(bufP));
     ZTCheck("sync flush, params, resets", ZTExResetParams(bufP));
     ZTCheck("copy active deflate stream", ZTExCopy(bufP));
+    ZTCheck("move z_stream between deflate calls", ZTExMoved(bufP));
     ZTCheck("distance 32768, 97/257 chunks", ZTExFarDistance(bufP, 97, 257));
     ZTCheck("distance 32768, 1/1 chunks", ZTExFarDistance(bufP, 1, 1));
     ZTGenRandom(bufP, ZT_PLAIN_LEN);

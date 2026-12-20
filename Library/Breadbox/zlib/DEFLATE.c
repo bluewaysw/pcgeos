@@ -267,17 +267,21 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method,
     return result;
 }
 
-/* Check for a valid deflate stream state. Return 0 if ok, 1 if not. */
+/* Check for a valid deflate stream state and bind it to strm. Return 0 */
+/* if ok, 1 if not. */
 static int deflateStateCheck(z_streamp strm) {
     deflate_state *s;
     if (strm == Z_NULL ||
         strm->zalloc == (alloc_func)0 || strm->zfree == (free_func)0)
         return 1;
     s = ZD_STATE(strm);
-    if (s == Z_NULL || s->strm != strm || (s->status != INIT_STATE &&
-                                           s->status != BUSY_STATE &&
-                                           s->status != FINISH_STATE))
+    if (s == Z_NULL || (s->status != INIT_STATE &&
+                        s->status != BUSY_STATE &&
+                        s->status != FINISH_STATE))
         return 1;
+    /* An application can move the z_stream between calls (for example in */
+    /* an LMem chunk). Use the current address, as zlib 1.1.x did. */
+    s->strm = strm;
     return 0;
 }
 
