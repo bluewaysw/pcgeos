@@ -517,14 +517,10 @@ static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfC
         }
         produced = (word)(initialOut - left);
         count = len < left ? len : left;
-        /* Short match inside this call's output: copy forward here. */
-        /* History, long matches and invalid distances use copyBytes. */
-        if (dist <= produced && dist <= windowSize && count < 32) {
-            copyForward(outP, outP - dist, count);
-        } else {
-            rc = copyBytes(s, outP, produced, dist, count);
-            if (rc != Z_OK) break;
-        }
+        /* The asm code copies short matches inside this call's output. */
+        /* copyBytes copies all other matches and checks the distance. */
+        rc = copyBytes(s, outP, produced, dist, count);
+        if (rc != Z_OK) break;
         outP += count;
         left -= count;
 
