@@ -33,7 +33,7 @@ static void unbind(ZGzip *s)
 
 /* Compress len bytes (at most ZG_MAX_IO) and return the number of bytes */
 /* that were used */
-int ZEXPORT gzwrite(gzFile file, const voidp input, unsigned len)
+static int writePart(gzFile file, const Byte *input, word len)
 {
     ZGzip *s = (ZGzip *)file;
     Byte *buf;
@@ -66,6 +66,24 @@ int ZEXPORT gzwrite(gzFile file, const voidp input, unsigned len)
     return (int)done;
 }
 
+/* Compress len bytes and return the number of bytes that were used. As */
+/* zlib 1.1.x any length is valid: write in parts of at most ZG_MAX_IO. A */
+/* result above 32767 is negative, as in zlib 1.1.x. */
+int ZEXPORT gzwrite(gzFile file, const voidp input, unsigned len)
+{
+    unsigned done = 0;
+    word part;
+    int n;
+    while (done < len) {
+        part = len - done > ZG_MAX_IO ? ZG_MAX_IO : (word)(len - done);
+        n = writePart(file, (const Byte *)input + done, part);
+        if (n <= 0) break;
+        done += (unsigned)n;
+        if ((word)n != part) break;
+    }
+    return (int)done;
+}
+
 /* Write one byte. It returns the byte, or -1 on an error. */
 int ZEXPORT gzputc(gzFile file, int c)
 {
@@ -80,10 +98,7 @@ int ZEXPORT gzputs(gzFile file, const char *text)
     if (!text || !file || ((ZGzip *)file)->mode != 'w' ||
         ((ZGzip *)file)->error < 0 || ((ZGzip *)file)->finished) return -1;
     len = 0;
-    while (text[len]) {
-        if (len == ZG_MAX_IO) return -1;
-        ++len;
-    }
+    while (text[len]) ++len;
     return gzwrite(file, (voidp)text, len) == len ? (int)len : -1;
 }
 
@@ -120,15 +135,13 @@ int zgWriteFlush(ZGzip *s, int flush)
     return s->error;
 }
 
-/* Flush the stream and commit the file. Z_FINISH also writes the trailer. */
+/* Flush the stream. Z_FINISH also writes the trailer. As zlib 1.1.x, it */
+/* does not commit the file. */
 int ZEXPORT gzflush(gzFile file, int flush)
 {
     ZGzip *s = (ZGzip *)file;
-    int rc;
     if (!s || s->mode != 'w') return Z_STREAM_ERROR;
-    rc = flush == Z_FINISH ? zgWriteFinish(s) : zgWriteFlush(s, flush);
-    if (rc == Z_OK && FileCommit(s->file, FALSE) != 0) rc = s->error = Z_ERRNO;
-    return rc;
+    return flush == Z_FINISH ? zgWriteFinish(s) : zgWriteFlush(s, flush);
 }
 
 /* Change level and strategy. Pending output goes to the file first. */
@@ -302,7 +315,10 @@ static int number(FormatBuffer *b, unsigned long value, unsigned base,
     return field(b, p, n, prefix, plen, zeros, width, flags);
 }
 
-/* Format fmt with args into b. It returns 0 for an unsupported or too */
+/* Skip a double argument without a floating point load */
+typedef struct { word w[4]; } ZGDoubleArg;
+
+/* Format fmt with args into b. It returns 0 for an invalid or too */
 /* large conversion. */
 static int formatText(FormatBuffer *b, const char *fmt, va_list args)
 {
@@ -313,6 +329,8 @@ static int formatText(FormatBuffer *b, const char *fmt, va_list args)
     long sv;
     unsigned long uv;
     unsigned base;
+    char wwText[12];
+    word i, frac;
     while (*fmt) {
         start = fmt;
         while (*fmt && *fmt != '%') {
@@ -354,9 +372,9 @@ flagsDone:
         c = *fmt;
         if (!c) return 0;
         ++fmt;
-        if (c == 's' || c == 'c' || c == '%') {
+        if (c == 's' || c == 'S' || c == 'c' || c == '%') {
             if (length) return 0;
-            if (c == 's') {
+            if (c == 's' || c == 'S') {
                 text = va_arg(args, const char *);
                 if (!text) text = "(null)";
                 n = 0;
@@ -382,7 +400,32 @@ flagsDone:
             }
             base = c == 'o' ? 8 : (c == 'x' || c == 'X' ? 16 : 10);
             if (!number(b, uv, base, c == 'X', neg, c == 'd' || c == 'i', flags, precision, (word)width)) return 0;
-        } else return 0;
+        } else if (c == 'w') {
+            /* WWFixed as the ansic printf: integer part, '.' and 0 or 4 */
+            /* rounded decimals of the fraction */
+            sv = va_arg(args, long);
+            neg = sv < 0;
+            uv = neg ? 0UL - (unsigned long)sv : (unsigned long)sv;
+            i = sizeof(wwText);
+            frac = (word)uv;
+            if (!frac) wwText[--i] = '0';
+            else {
+                frac = (word)(((unsigned long)frac * 10000UL + 5000UL) >> 16);
+                for (n = 0; n < 4; ++n) { wwText[--i] = (char)('0' + frac % 10); frac /= 10; }
+            }
+            wwText[--i] = '.';
+            n = (word)(uv >> 16);
+            do { wwText[--i] = (char)('0' + n % 10); n /= 10; } while (n);
+            if (neg) wwText[--i] = '-';
+            else if (flags & F_PLUS) wwText[--i] = '+';
+            else if (flags & F_SPACE) wwText[--i] = ' ';
+            if (!field(b, wwText + i, (word)(sizeof(wwText) - i), "", 0, 0, (word)width, flags & F_LEFT)) return 0;
+        } else {
+            /* As the ansic printf: %f and %F skip their double argument, */
+            /* and each unknown conversion writes 'X' */
+            if (c == 'f' || c == 'F') (void)va_arg(args, ZGDoubleArg);
+            if (!field(b, "X", 1, "", 0, 0, (word)width, flags & F_LEFT)) return 0;
+        }
     }
     return 1;
 }

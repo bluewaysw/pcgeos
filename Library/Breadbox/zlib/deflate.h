@@ -204,6 +204,11 @@ typedef struct {
     int level;    /* compression level (1..9) */
     int strategy; /* favor or force Huffman coding*/
 
+    /* deflateParams for another encoder waits for the end of the block */
+    int pendingLevel;
+    int pendingStrategy;
+    int paramsPending;  /* pendingLevel and pendingStrategy are valid */
+
     /* Use a faster search when the previous match is longer than this */
     uInt good_match;
 

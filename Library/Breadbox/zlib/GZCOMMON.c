@@ -5,9 +5,10 @@
 #include "zgzip.h"
 
 /* Translate legacy zlib mode into GEOS File API flags. Preserve the legacy */
-/* V switch (native rather than GEOS file), ignore binary mode. Append and */
-/* update modes were not supported by the old GEOS stdio. It returns 'r', */
-/* 'w' or 0 for an invalid mode. */
+/* V switch (native rather than GEOS file), ignore binary mode. Append mode */
+/* is not supported. '+' is accepted and ignored, as zlib 1.1.x did: the */
+/* stream only reads or only writes. It returns 'r', 'w' or 0 for an */
+/* invalid mode. */
 static int parseMode(const char *mode, word *flags, int *level, int *strategy)
 {
     char access = 0, c;
@@ -18,7 +19,7 @@ static int parseMode(const char *mode, word *flags, int *level, int *strategy)
         case 'r': case 'w':
             if (access) return 0;
             access = c; break;
-        case 'b': break;
+        case 'b': case '+': break;
         case 'V': native = FCF_NATIVE; break;
         case 'E': case 'N': case 'R': case 'W':
             if (deny) return 0;
@@ -137,6 +138,9 @@ const char * ZEXPORT gzerror(gzFile file, int *errnum)
 {
     ZGzip *s = (ZGzip *)file;
     int rc = s ? s->error : Z_STREAM_ERROR;
+    /* As zlib 1.1.x: the clean end of GZIP data is Z_STREAM_END */
+    if (rc == Z_OK && s->mode == 'r' && s->readMode == ZG_DONE &&
+        s->seenMember) rc = Z_STREAM_END;
     if (errnum) *errnum = rc;
     return zError(rc);
 }
@@ -251,6 +255,9 @@ static int header(ZGzip *s, Byte *buf)
     if (buf[s->first] != 0x1f || buf[s->first + 1] != 0x8b) {
         /* Match upstream: initial plain data is transparent, trailing */
         /* non-GZIP garbage after a complete member is ignored. */
+        /* ATTENTION: zlib 1.1.x gave data after a member as plain data. */
+        /* Here gzread drops it, as zlib 1.2 and later do: garbage at the */
+        /* end of a file is not data. To restore, set ZG_PLAIN here. */
         s->readMode = s->seenMember ? ZG_DONE : ZG_PLAIN;
         return 1;
     }
@@ -372,20 +379,30 @@ static int readLocked(ZGzip *s, Byte *buf, Byte *out, word len)
     return done ? (int)done : (s->error < 0 ? -1 : 0);
 }
 
-/* Read up to len uncompressed bytes (at most ZG_MAX_IO) */
+/* Read up to len uncompressed bytes. As zlib 1.1.x any length is valid: */
+/* read in parts of at most ZG_MAX_IO. A result above 32767 is negative, */
+/* as in zlib 1.1.x. */
 int ZEXPORT gzread(gzFile file, voidp out, unsigned len)
 {
     ZGzip *s = (ZGzip *)file;
     Byte *buf;
-    int rc;
-    if (!s || s->mode != 'r' || len > ZG_MAX_IO || (!out && len)) return -1;
+    unsigned done = 0;
+    word part;
+    int rc = 0;
+    if (!s || s->mode != 'r' || (!out && len)) return -1;
     if (s->error < 0) return -1;
     if (!len || s->readMode == ZG_DONE) return 0;
     buf = (Byte *)zMemLockBlock(&s->buffer);
     if (!buf) { s->error = Z_MEM_ERROR; return -1; }
-    rc = readLocked(s, buf, (Byte *)out, (word)len);
+    while (done < len) {
+        part = len - done > ZG_MAX_IO ? ZG_MAX_IO : (word)(len - done);
+        rc = readLocked(s, buf, (Byte *)out + done, part);
+        if (rc <= 0) break;
+        done += (unsigned)rc;
+        if ((word)rc != part) break;
+    }
     zMemUnlockBlock(&s->buffer);
-    return rc;
+    return done ? (int)done : rc;
 }
 
 /* Read one byte, or -1 at the end or on an error */

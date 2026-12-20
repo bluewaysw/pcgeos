@@ -454,8 +454,15 @@ int ZEXPORT deflateReset(z_streamp strm) {
     s->pending = 0;
     s->pending_out = s->pending_buf;
     if (s->wrap < 0) s->wrap = -s->wrap;
+    /* ATTENTION: zlib 1.1.x started a raw stream in BUSY_STATE. Here it */
+    /* stays in INIT_STATE until the first deflate call. Thus deflateEnd of */
+    /* an unused raw stream gives Z_OK (1.1.x: Z_DATA_ERROR), and */
+    /* deflateSetDictionary works on a raw stream (1.1.x: Z_STREAM_ERROR). */
+    /* Old programs only lose error results. To restore, use BUSY_STATE for */
+    /* wrap == 0 and require INIT_STATE in deflateSetDictionary. */
     s->status = INIT_STATE;
     s->last_flush = -2;
+    s->paramsPending = 0;
     _tr_init(s);
     lm_init(s);
     unlockWork(s);
@@ -498,36 +505,27 @@ static void disableHashes(deflate_state *s) {
     s->head = s->prev = Z_NULL;
 }
 
-/* Change level and strategy. The pending block is locked; the flush locks */
-/* the coder blocks if it needs them. A change of the strategy family first */
-/* flushes the current block. */
-static int paramsLocked(z_streamp strm, int level, int strategy) {
-    int oldMode, newMode, ret;
+/* Encoder of a level and a strategy: stored, fast, slow or Huffman-only */
+static int encoderOf(int level, int strategy) {
+    if (level == 0) return 0;
+    if (strategy == Z_HUFFMAN_ONLY) return 3;
+    return level <= 3 ? 1 : 2;
+}
+
+/* Return TRUE if all input given so far is in complete blocks */
+static Boolean blockDone(z_streamp strm, deflate_state *s) {
+    return !strm->avail_in &&
+           !((s->strstart - s->block_start) + s->lookahead);
+}
+
+/* Set level and strategy, and allocate or free the hash arrays for them. */
+/* The block of the old encoder is complete. On an error a waiting change */
+/* stays: a later deflate call tries it again. */
+static int setParams(deflate_state *s, int level, int strategy) {
     Boolean hashes;
-    deflate_state *s;
- 
-    if (deflateStateCheck(strm)) return Z_STREAM_ERROR;
-    s = ZD_STATE(strm);
+    int ret;
 
-    if (level == Z_DEFAULT_COMPRESSION) level = 6;
-    if (level < 0 || level > 9 || strategy < 0 || strategy > Z_HUFFMAN_ONLY) {
-        return Z_STREAM_ERROR;
-    }
-    oldMode = s->level == 0 ? 0 : (s->level <= 3 ? 1 : 2);
-    newMode = level == 0 ? 0 : (level <= 3 ? 1 : 2);
-
-    if ((strategy != s->strategy || oldMode != newMode) &&
-        s->last_flush != -2) {
-        /* Flush the last buffer: */
-        int err = deflateLocked(strm, Z_BLOCK);
-        if (err != Z_OK && err != Z_BUF_ERROR)
-            return err;
-        if (strm->avail_in || (s->strstart - s->block_start) + s->lookahead)
-            return Z_BUF_ERROR;
-    }
-
-    /* Allocate or free the hash arrays for the new strategy. Test the */
-    /* block size: head is NULL also if the block is not locked. */
+    /* Test the block size: head is NULL also if the block is not locked */
     hashes = (level != 0 && strategy != Z_HUFFMAN_ONLY);
     if (hashes && s->blocks[ZMEM_HEAD].size == 0) {
         ret = enableHashes(s);
@@ -540,7 +538,42 @@ static int paramsLocked(z_streamp strm, int level, int strategy) {
         setConfiguration(s);
     }
     s->strategy = strategy;
+    s->paramsPending = 0;
     return Z_OK;
+}
+
+/* Change level and strategy. The pending block is locked; the flush locks */
+/* the coder blocks if it needs them. Only a change of the encoder first */
+/* flushes the current block, as in zlib 1.1.x. */
+static int paramsLocked(z_streamp strm, int level, int strategy) {
+    int ret;
+    deflate_state *s;
+
+    if (deflateStateCheck(strm)) return Z_STREAM_ERROR;
+    s = ZD_STATE(strm);
+
+    if (level == Z_DEFAULT_COMPRESSION) level = 6;
+    if (level < 0 || level > 9 || strategy < 0 || strategy > Z_HUFFMAN_ONLY) {
+        return Z_STREAM_ERROR;
+    }
+    /* A new call replaces a change that still waits */
+    s->paramsPending = 0;
+    if (encoderOf(s->level, s->strategy) != encoderOf(level, strategy) &&
+        s->last_flush != -2) {
+        /* Flush the last buffer: */
+        ret = deflateLocked(strm, Z_BLOCK);
+        if (ret != Z_OK && ret != Z_BUF_ERROR)
+            return ret;
+        if (!blockDone(strm, s)) {
+            /* The output is full. As zlib 1.1.x, do not fail: the next */
+            /* deflate call completes the block and then makes the change. */
+            s->pendingLevel = level;
+            s->pendingStrategy = strategy;
+            s->paramsPending = 1;
+            return ret;
+        }
+    }
+    return setParams(s, level, strategy);
 }
 
 /* Change the compression level and strategy of a stream */
@@ -727,7 +760,20 @@ int ZEXPORT deflate(z_streamp strm, int flush) {
     /* deflateLocked locks the coder blocks only if it needs them */
     ret = lockWork(s, ZD_LOCK_PENDING);
     if (ret != Z_OK) return ret;
-    ret = deflateLocked(strm, flush);
+    if (s->paramsPending) {
+        /* A deflateParams change waits: complete the block of the old */
+        /* encoder first, then change and do the call of the caller. The */
+        /* block can be complete already if the change failed before. */
+        ret = blockDone(strm, s) ? Z_OK : deflateLocked(strm, Z_BLOCK);
+        if ((ret == Z_OK || ret == Z_BUF_ERROR) && blockDone(strm, s)) {
+            ret = setParams(s, s->pendingLevel, s->pendingStrategy);
+            /* The internal flush is not a flush of the caller */
+            s->last_flush = -1;
+            if (ret == Z_OK) ret = deflateLocked(strm, flush);
+        }
+    } else {
+        ret = deflateLocked(strm, flush);
+    }
     unlockWork(s);
     return ret;
 }

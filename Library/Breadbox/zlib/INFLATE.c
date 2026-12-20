@@ -216,9 +216,9 @@ int ZEXPORT inflate(z_streamp z, int flush)
     Byte value;
     int rc = Z_OK;
 
-    if (!validState(z) || z->next_out == Z_NULL ||
-        (z->next_in == Z_NULL && z->avail_in) ||
-        flush < Z_NO_FLUSH || flush > Z_FINISH) return Z_STREAM_ERROR;
+    /* As zlib 1.1.x: only next_in must be set. next_out and the flush */
+    /* value are not checked. */
+    if (!validState(z) || z->next_in == Z_NULL) return Z_STREAM_ERROR;
 
     /* A finished or failed stream gives the same result again */
     s = ZI_STATE(z);
