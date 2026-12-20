@@ -63,6 +63,7 @@ void zMemFreeBlocks(const ZMemory *owner, ZBlock *blocks, word count);
 /* Window and pending are mandatory, the prev/head hash pair is optional. */
 /* windowBits 9..14 and memLevel 1..7 are validated by deflateInit2_. */
 /* It allocates all requested blocks or none. The descriptors must be empty. */
+/* The blocks are not zero-filled. */
 int zMemAllocDeflateWork(const ZMemory *owner, ZBlock *blocks,
                          int windowBits, int memLevel, word pendingExtra,
                          Boolean hashes);

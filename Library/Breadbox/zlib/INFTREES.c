@@ -33,7 +33,7 @@ static int zInfBuild(Byte type, const Bytef *lens, word codes,
     unsigned root;              /* number of index bits for root table */
     unsigned curr;              /* number of index bits for current table */
     unsigned drop;              /* code bits to drop for sub-table */
-    long left;                  /* number of prefix codes available */
+    word left;                  /* number of prefix codes available */
     unsigned used;              /* code entries in table used */
     unsigned huff;              /* Huffman code */
     unsigned incr;              /* for incrementing code, index */
@@ -43,21 +43,22 @@ static int zInfBuild(Byte type, const Bytef *lens, word codes,
     ZInfCode here;              /* table entry for duplication */
     ZInfCode FAR *next;         /* next available space in table */
     const unsigned short FAR *base = NULL;  /* base value table to use */
-    const unsigned short FAR *extra = NULL; /* extra bits table to use */
+    const Byte FAR *extra = NULL; /* extra bits table to use */
     unsigned match = 0;         /* use base and extra for symbol >= match */
     unsigned short count[15+1];    /* number of codes of each length */
     unsigned short offs[15+1];     /* offsets in table for each length */
     static const unsigned short lbase[31] = { /* Length codes 257..285 base */
         3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
         35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258, 0, 0};
-    static const unsigned short lext[31] = { /* Length codes 257..285 extra */
+    /* The extra tables give the op byte of an entry: Byte is sufficient */
+    static const Byte lext[31] = { /* Length codes 257..285 extra */
         16, 16, 16, 16, 16, 16, 16, 16, 17, 17, 17, 17, 18, 18, 18, 18,
         19, 19, 19, 19, 20, 20, 20, 20, 21, 21, 21, 21, 16, 71, 77};
     static const unsigned short dbase[32] = { /* Distance codes 0..29 base */
         1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
         257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
         8193, 12289, 16385, 24577, 0, 0};
-    static const unsigned short dext[32] = { /* Distance codes 0..29 extra */
+    static const Byte dext[32] = { /* Distance codes 0..29 extra */
         16, 16, 16, 16, 17, 17, 18, 18, 19, 19, 20, 20, 21, 21, 22, 22,
         23, 23, 24, 24, 25, 25, 26, 26, 27, 27,
         28, 28, 29, 29, 64, 64};
@@ -118,11 +119,13 @@ static int zInfBuild(Byte type, const Bytef *lens, word codes,
     if (root < min) root = min;
 
     /* check for an over-subscribed or incomplete set of lengths */
+    /* left is at most 2^15 and fits in an unsigned word. Check the count */
+    /* before the subtraction, because left cannot become negative. */
     left = 1;
     for (len = 1; len <= 15; ++len) {
-        left *= 2;
+        left <<= 1;
+        if (count[len] > left) return Z_DATA_ERROR; /* over-subscribed */
         left -= count[len];
-        if (left < 0) return Z_DATA_ERROR;        /* over-subscribed */
     }
     if (left > 0 && (type == 0 || max != 1))
         return Z_DATA_ERROR;                      /* incomplete set */
@@ -248,13 +251,15 @@ static int zInfBuild(Byte type, const Bytef *lens, word codes,
             next += min;            /* here min is 1 << curr */
 
             /* determine length of next table */
+            /* curr <= 14, thus left <= 2^14. The loop stops where the */
+            /* signed version got left <= 0; left is not used after it. */
             curr = len - drop;
-            left = 1L << curr;
+            left = (word)(1U << curr);
             while (curr + drop < max) {
+                if (count[curr + drop] >= left) break;
                 left -= count[curr + drop];
-                if (left <= 0) break;
                 ++curr;
-                left *= 2;
+                left <<= 1;
             }
 
             /* check for enough space */

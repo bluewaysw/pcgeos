@@ -96,7 +96,9 @@ void zdFlushPending(z_streamp strm) {
     unsigned len;
     deflate_state *s = ZD_STATE(strm);
 
-    _tr_flush_bits(s);
+    /* Fewer than 8 bits give no output byte: skip the call to TREES */
+    if (s->bi_valid >= 8)
+        _tr_flush_bits(s);
     len = s->pending > strm->avail_out ? strm->avail_out :
                                          (unsigned)s->pending;
     if (len == 0) return;
@@ -235,7 +237,8 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method,
     /* cannot overwrite the symbols from which it is being constructed. */
 
     /* Allocate the work blocks. Level 0 and Huffman-only need no hash */
-    /* arrays. The Huffman trees follow the pending bytes. */
+    /* arrays. The Huffman trees follow the pending bytes. The blocks are */
+    /* not zero-filled: deflateReset clears head with lm_init. */
     result = zMemAllocDeflateWork(&s->memory, s->blocks, windowBits, memLevel,
                                   ZD_TREE_BYTES,
                                   level != 0 && strategy != Z_HUFFMAN_ONLY);
@@ -431,7 +434,7 @@ int ZEXPORT deflateReset(z_streamp strm) {
     strm->total_in = strm->total_out = 0;
     strm->msg = Z_NULL;
     strm->data_type = Z_UNKNOWN;
-    strm->adler = adler32(0L, Z_NULL, 0);
+    strm->adler = 1UL; /* adler32(0L, Z_NULL, 0) without a call */
     s->pending = 0;
     s->pending_out = s->pending_buf;
     if (s->wrap < 0) s->wrap = -s->wrap;
@@ -452,8 +455,9 @@ static int deflateLocked(z_streamp strm, int flush);
 /* window; fill_window will rebuild the hash from its most recent bytes. */
 static int enableHashes(deflate_state *s) {
     int ret;
+    /* Only head must be zero: a prev entry is used only after its insert */
     ret = zMemAllocBlock(&s->memory, &s->blocks[ZMEM_PREV], s->w_size,
-                         sizeof(Pos), TRUE);
+                         sizeof(Pos), FALSE);
     if (ret != Z_OK) return ret;
     ret = zMemAllocBlock(&s->memory, &s->blocks[ZMEM_HEAD], s->hash_size,
                          sizeof(Pos), TRUE);
@@ -614,7 +618,7 @@ static int deflateLocked(z_streamp strm, int flush) {
             putShortMSB(s, (uInt)(strm->adler >> 16));
             putShortMSB(s, (uInt)(strm->adler & 0xffff));
         }
-        strm->adler = adler32(0L, Z_NULL, 0);
+        strm->adler = 1UL; /* adler32(0L, Z_NULL, 0) without a call */
         s->status = BUSY_STATE;
 
         /* Compression must start with an empty pending buffer */

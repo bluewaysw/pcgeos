@@ -236,10 +236,11 @@ static void deflateSizes(int windowBits, int memLevel, word pendingExtra,
     sizes[ZMEM_PENDING] += pendingExtra;
 }
 
-/* Allocate the deflate work blocks, all or none */
-static int allocDeflateBlocks(const ZMemory *owner, ZBlock *blocks,
-                              int windowBits, int memLevel, word pendingExtra,
-                              Boolean clear, Boolean hashes)
+/* Allocate the deflate work blocks, all or none. No zero fill: the codec */
+/* clears the hash heads and writes each other byte before it reads it. */
+int zMemAllocDeflateWork(const ZMemory *owner, ZBlock *blocks,
+                         int windowBits, int memLevel, word pendingExtra,
+                         Boolean hashes)
 {
     word sizes[ZMEM_DEFLATE_BLOCKS];
     word i;
@@ -254,22 +255,13 @@ static int allocDeflateBlocks(const ZMemory *owner, ZBlock *blocks,
         /* Preserve the legacy callback count/size pairs. */
         itemSize = i == ZMEM_PENDING ? 4 : 2;
         result = zMemAllocBlock(owner, &blocks[i],
-                                sizes[i] / itemSize, itemSize, clear);
+                                sizes[i] / itemSize, itemSize, FALSE);
         if (result != Z_OK) {
             zMemFreeBlocks(owner, blocks, i);
             return result;
         }
     }
     return Z_OK;
-}
-
-/* Allocate zero-filled deflate work blocks */
-int zMemAllocDeflateWork(const ZMemory *owner, ZBlock *blocks,
-                         int windowBits, int memLevel, word pendingExtra,
-                         Boolean hashes)
-{
-    return allocDeflateBlocks(owner, blocks, windowBits, memLevel, pendingExtra,
-                              TRUE, hashes);
 }
 
 /* Copy the deflate work blocks of source into new blocks in dest */
@@ -279,9 +271,9 @@ int zMemCopyDeflateWork(const ZMemory *owner, ZBlock *dest, ZBlock *source,
     word i;
     int result;
 
-    /* No zero fill: copyBlock overwrites each byte before use */
-    result = allocDeflateBlocks(owner, dest, windowBits, memLevel, pendingExtra,
-                                FALSE, source[ZMEM_HEAD].size != 0);
+    /* copyBlock overwrites each byte before use */
+    result = zMemAllocDeflateWork(owner, dest, windowBits, memLevel,
+                                  pendingExtra, source[ZMEM_HEAD].size != 0);
     if (result != Z_OK)
         return result;
     for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
