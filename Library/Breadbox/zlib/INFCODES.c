@@ -226,9 +226,9 @@ static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfC
             push    ds
             les     di, outP            /* ES:DI = output */
             mov     si, word ptr inP    /* SI = input offset */
-            mov     ax, have            /* inLimit = last offset with 6 input bytes */
-            sub     ax, 6
-            add     ax, si
+            mov     ax, si              /* inLimit = last offset with 6 input bytes */
+            add     ax, have            /* CF = 1: the input ends at offset 10000h */
+            sbb     ax, 6               /* then the limit is one lower: SI cannot wrap */
             mov     inLimit, ax
             mov     ax, left            /* outEnd = offset after the output space */
             add     ax, di
@@ -279,15 +279,14 @@ static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfC
         lit_done:
             pop     ds
             mov     word ptr outP, di
+            mov     ax, si              /* have -= bytes read (SI - start offset) */
+            sub     ax, word ptr inP
+            sub     have, ax
             mov     word ptr inP, si
             mov     hold, dx
             mov     cl, ch
             xor     ch, ch
             mov     bits, cx
-            mov     ax, inLimit         /* have = inLimit + 6 - SI */
-            add     ax, 6
-            sub     ax, si
-            mov     have, ax
             mov     ax, outEnd          /* left = outEnd - DI */
             sub     ax, di
             mov     left, ax
@@ -387,6 +386,7 @@ static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfC
             pop     si                  /* back to the symbol start: C decodes it */
             pop     cx                  /* (here: short jumps reach it) */
             pop     dx
+            mov     word ptr len, 0     /* no match for C: m_len set len already */
             jmp     lit_done
         m_dcode:
             mov     ah, al              /* op 16..31: distance base with extra bits */

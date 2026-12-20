@@ -10,6 +10,11 @@ static const byte syncStream[] = {
 static const byte storedStream[] = {
     0x00,0x00,0x00,0xff,0xff,0x01,0x03,0x00,0xfc,0xff,'a','b','c'
 };
+/* Raw fixed block: 'A', match 3/1, then a length with the invalid distance */
+/* code 30. The 8 zero bytes keep the symbol in the fast (asm) decoder. */
+static const byte fixedBadDistance[] = {
+    0x73,0x04,0x02,0xe0,0x03,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+};
 /* Zlib wrapper with 32 KiB header and stored "abc". */
 static const byte wrappedABC[] = {
     0x78,0x01,0x01,0x03,0x00,0xfc,0xff,'a','b','c',0x02,0x4d,0x01,0x27
@@ -36,6 +41,24 @@ static Boolean ZTInfOne(byte *out, const byte *input, word size,
     }
     endRet = inflateEnd(&zs);
     return ok && endRet == Z_OK;
+}
+
+/* The invalid distance must stop with Z_DATA_ERROR after "AAAA". It must */
+/* not repeat the match before it. */
+static Boolean ZTInfBadDistance(byte *out)
+{
+    z_stream zs;
+    int ret, endRet;
+    memset(&zs, 0, sizeof(zs));
+    if (inflateInit2(&zs, -15) != Z_OK) return FALSE;
+    zs.next_in = (Bytef *)fixedBadDistance;
+    zs.avail_in = sizeof(fixedBadDistance);
+    zs.next_out = out;
+    zs.avail_out = 64;
+    ret = inflate(&zs, Z_FINISH);
+    endRet = inflateEnd(&zs);
+    return ret == Z_DATA_ERROR && zs.total_out == 4 &&
+           memcmp(out, "AAAA", 4) == 0 && endRet == Z_OK;
 }
 
 static Boolean ZTInfSync(byte *out, Boolean point)
@@ -81,6 +104,7 @@ void ZTDoInflateTests(byte *bufP)
     ZTCheck("initial invalid distance rejected",
             ZTInfOne(out, invalidDistance, sizeof(invalidDistance), -15,
                      Z_DATA_ERROR, 0));
+    ZTCheck("fast path invalid distance rejected", ZTInfBadDistance(out));
     ZTCheck("default Inflate accepts 32 KiB header",
             ZTInfOne(out, wrappedABC, sizeof(wrappedABC), 0,
                      Z_STREAM_END, sizeof(wrappedABC)));
