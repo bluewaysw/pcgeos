@@ -208,6 +208,43 @@ ZTExResetParams(byte *bufP)
     return ok && r1 == Z_OK && r2 == Z_OK;
 }
 
+/* As zlib 1.1.x: a strategy change in the same encoder needs no flush and */
+/* gives Z_OK. A change of the encoder with a full output does not fail: */
+/* the next deflate call makes it. data_type stays Z_UNKNOWN. */
+static Boolean
+ZTExParamsWait(byte *bufP)
+{
+    z_stream zs;
+    uLong outLen = ZT_PLAIN_LEN;
+    int ret, p1, p2, endRet;
+    Boolean ok;
+
+    memset(&zs, 0, sizeof(zs));
+    if (deflateInit(&zs, 6) != Z_OK) return FALSE;
+    zs.next_in = bufP;
+    zs.avail_in = ZT_PLAIN_LEN / 2;
+    zs.next_out = bufP + ZT_COMP_OFS;
+    zs.avail_out = 64;
+    ret = deflate(&zs, Z_NO_FLUSH);
+    p1 = deflateParams(&zs, 6, Z_FILTERED);
+    p2 = deflateParams(&zs, 0, Z_DEFAULT_STRATEGY);
+    ok = ret == Z_OK && p1 == Z_OK && p2 == Z_OK && zs.avail_out == 0;
+    zs.avail_in += ZT_PLAIN_LEN / 2;
+    while (ok) {
+        if (zs.total_out + 64 > ZT_COMP_MAX) { ok = FALSE; break; }
+        zs.avail_out = 64;
+        ret = deflate(&zs, Z_FINISH);
+        if (ret == Z_STREAM_END) break;
+        if (ret != Z_OK) ok = FALSE;
+    }
+    ok = ok && zs.data_type == Z_UNKNOWN;
+    endRet = deflateEnd(&zs);
+    if (!ok || endRet != Z_OK) return FALSE;
+    ret = uncompress(bufP + ZT_OUT_OFS, &outLen, bufP + ZT_COMP_OFS, zs.total_out);
+    return ret == Z_OK && outLen == ZT_PLAIN_LEN &&
+           memcmp(bufP, bufP + ZT_OUT_OFS, ZT_PLAIN_LEN) == 0;
+}
+
 /* As zlib 1.1.x: the application can move the z_stream between calls. */
 static Boolean
 ZTExMoved(byte *bufP)
@@ -305,11 +342,13 @@ ZTDoExtended(byte *bufP)
     ZTCheck("move z_stream between deflate calls", ZTExMoved(bufP));
     ZTCheck("distance 32768, 97/257 chunks", ZTExFarDistance(bufP, 97, 257));
     ZTCheck("distance 32768, 1/1 chunks", ZTExFarDistance(bufP, 1, 1));
+    ZTCheck("deflateParams waits for a full output", ZTExParamsWait(bufP));
+    /* The phase 8 tests deflate the text: random data has almost no matches */
+    ZTDoInflateTests(bufP);
+    ZTDoDeflateTests(bufP);
     ZTGenRandom(bufP, ZT_PLAIN_LEN);
     ZTCheck("random data L0", ZTExRound(bufP, ZT_PLAIN_LEN, 0, 12, 5, Z_DEFAULT_STRATEGY));
     ZTCheck("random data L6", ZTExRound(bufP, ZT_PLAIN_LEN, 6, 12, 5, Z_DEFAULT_STRATEGY));
-    ZTDoInflateTests(bufP);
-    ZTDoDeflateTests(bufP);
     ZTReport();
 }
 

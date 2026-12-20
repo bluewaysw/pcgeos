@@ -225,6 +225,49 @@ ZTGzCut(byte *bufP)
     return (gzclose(f) == Z_DATA_ERROR && n == -1 && err == Z_DATA_ERROR && eof);
 }
 
+/* As zlib 1.1.x: '+' in the mode, one gzwrite and gzread above 32767 */
+/* bytes, gzprintf with %w, %S and an unknown conversion, Z_STREAM_END */
+/* from gzerror and gzeof at the end. */
+static Boolean
+ZTGzCompat(byte *bufP)
+{
+    MemHandle   h;
+    byte        *bigP;
+    gzFile      f;
+    word        i;
+    int         n;
+    int         err = Z_OK;
+    Boolean     ok;
+
+    h = MemAlloc(ZT_GZ_BIG, HF_SWAPABLE, HAF_LOCK);
+    if (h == NullHandle) return FALSE;
+    bigP = (byte *)MemDeref(h);
+    for (i = 0; i < ZT_GZ_BIG; i++) bigP[i] = bufP[i % ZT_PLAIN_LEN];
+    /* 'V': ZTGzMulti wrote this file as a native file; FileCreate does not */
+    /* replace a native file with a GEOS file. */
+    f = gzopen(ZT_GZ_MULTI, "wb+V");
+    ok = f != NULL;
+    if (ok) {
+        ok = gzwrite(f, bigP, ZT_GZ_BIG) == (int)ZT_GZ_BIG &&
+             gzprintf(f, "%w|%S|%q", 0x00018000L, (char *)"ab") == 11;
+        ok = gzclose(f) == Z_OK && ok;
+    }
+    f = ok ? gzopen(ZT_GZ_MULTI, "rb+") : NULL;
+    ok = f != NULL;
+    if (ok) {
+        memset(bigP, 0, ZT_GZ_BIG);
+        ok = gzread(f, bigP, ZT_GZ_BIG) == (int)ZT_GZ_BIG;
+        for (i = 0; ok && i < ZT_GZ_BIG; i++) ok = bigP[i] == bufP[i % ZT_PLAIN_LEN];
+        n = ok ? gzread(f, bigP, 20) : 0;
+        ok = ok && n == 11 && memcmp(bigP, "1.5000|ab|X", 11) == 0 &&
+             gzread(f, bigP, 1) == 0 && gzeof(f);
+        gzerror(f, &err);
+        ok = gzclose(f) == Z_OK && ok && err == Z_STREAM_END;
+    }
+    MemFree(h);
+    return ok;
+}
+
 /* gz* functions with files in DOCUMENT; the test removes the files at the end. */
 void
 ZTDoGzTests(byte *bufP)
@@ -240,6 +283,7 @@ ZTDoGzTests(byte *bufP)
     ZTCheck("gz two members in one file", ZTGzMulti(bufP));
     ZTCheck("gz plain file: read, seek, rewind, tell", ZTGzPlain(bufP));
     ZTCheck("gz cut ISIZE gives Z_DATA_ERROR", ZTGzCut(bufP));
+    ZTCheck("gz 1.1.x: mode '+', 40000 bytes, %w %S, stream end", ZTGzCompat(bufP));
     /* Not in this test: a write error at the trailer (9.5 C); it needs a full disk. */
 
     /* ATTENTION: diagnostic output for 9.7; remove after the error is found. */

@@ -21,7 +21,7 @@ ZTPAlloc(voidpf opaque, uInt items, uInt size)
 
     if (opaque != Z_NULL || n == 0 || n > 0xFFF0UL - 4)
         return Z_NULL;
-    h = MemAlloc((word)n + 4, HF_FIXED, HAF_NO_ERR | HAF_ZERO_INIT);
+    h = MemAlloc((word)n + 4, HF_FIXED, HAF_ZERO_INIT);
     if (h == NullHandle)
         return Z_NULL;
     p = (word *)MemDeref(h);
@@ -103,12 +103,12 @@ ZTPMeasure(byte *buf, word chunk, word repeats, int level, int w, int m)
     peak = ztpPeak;
     largest = ztpLargest;
     if (!ok || ztpCurrent != 0) {
-        ZTLogF("FAIL %d/%d L%d: allocation/encode, left %lu B", w, m, level, ztpCurrent);
+        ZTLogF("FAIL  %d/%d L%d: allocation/encode, left %lu B", w, m, level, ztpCurrent);
         return;
     }
     if (repeats == 1 && (size > ZT_COMP_MAX ||
         !ZTUncompressCmp(buf, buf + chunk, (word)size, chunk))) {
-        ZTLogF("FAIL %d/%d L%d: roundtrip", w, m, level);
+        ZTLogF("FAIL  %d/%d L%d: roundtrip", w, m, level);
         return;
     }
     /* Native backend, init/end included, no logging or custom callbacks. */
@@ -118,7 +118,7 @@ ZTPMeasure(byte *buf, word chunk, word repeats, int level, int w, int m)
     rounds = 0;
     do {
         if (!ZTPRound(buf, chunk, repeats, level, w, m, FALSE, &timedSize) || timedSize != size) {
-            ZTLogF("FAIL %d/%d L%d: native encode/size", w, m, level);
+            ZTLogF("FAIL  %d/%d L%d: native encode/size", w, m, level);
             return;
         }
         ++rounds;

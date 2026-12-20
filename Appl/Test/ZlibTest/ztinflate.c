@@ -61,6 +61,22 @@ static Boolean ZTInfBadDistance(byte *out)
            memcmp(out, "AAAA", 4) == 0 && endRet == Z_OK;
 }
 
+/* As zlib 1.1.x: next_in NULL is an error, next_out is not checked */
+static Boolean ZTInfPointers(void)
+{
+    z_stream zs;
+    int r1, r2, endRet;
+    memset(&zs, 0, sizeof(zs));
+    if (inflateInit(&zs) != Z_OK) return FALSE;
+    r1 = inflate(&zs, Z_NO_FLUSH);
+    zs.next_in = (Bytef *)wrappedABC;
+    zs.avail_in = 2;
+    r2 = inflate(&zs, Z_NO_FLUSH);
+    endRet = inflateEnd(&zs);
+    return r1 == Z_STREAM_ERROR && r2 != Z_STREAM_ERROR &&
+           zs.total_in == 2 && endRet == Z_OK;
+}
+
 static Boolean ZTInfSync(byte *out, Boolean point)
 {
     z_stream zs;
@@ -105,6 +121,7 @@ void ZTDoInflateTests(byte *bufP)
             ZTInfOne(out, invalidDistance, sizeof(invalidDistance), -15,
                      Z_DATA_ERROR, 0));
     ZTCheck("fast path invalid distance rejected", ZTInfBadDistance(out));
+    ZTCheck("next_in NULL rejected, next_out not checked", ZTInfPointers());
     ZTCheck("default Inflate accepts 32 KiB header",
             ZTInfOne(out, wrappedABC, sizeof(wrappedABC), 0,
                      Z_STREAM_END, sizeof(wrappedABC)));

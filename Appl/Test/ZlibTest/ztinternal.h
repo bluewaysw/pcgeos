@@ -38,6 +38,8 @@
 #define ZT_TEXT_ADLER       0xE908A086UL
 
 #define ZT_LINE_MAX         100
+/* vsprintf has no limit: the buffer has room above ZT_LINE_MAX */
+#define ZT_LINE_BUF         160
 /* Start of the log headers: zlibVersion() is the API version (1.1.x), */
 /* but the code of the library follows zlib 1.4. */
 #define ZT_VERSION_FMT      "zlib API %s, code after zlib 1.4: "
@@ -55,6 +57,8 @@
 #define ZT_GZ_DATA_LEN      (ZT_PLAIN_LEN + 9U + 1U + 5U + ZT_GZ_ZEROS)
 /* Read step for the CRC of a gz file. */
 #define ZT_GZ_STEP          4096U
+/* One gzwrite and gzread above ZG_MAX_IO (32767) */
+#define ZT_GZ_BIG           40000U
 
 /* Benchmark kinds. */
 #define ZTB_CRC             0

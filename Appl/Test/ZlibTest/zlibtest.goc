@@ -137,7 +137,7 @@ static word ztFail;
 void
 ZTLogF(const char *fmt, ...)
 {
-    char        line[ZT_LINE_MAX];
+    char        line[ZT_LINE_BUF];
     va_list     args;
     FileHandle  fh;
     word        len;
@@ -147,6 +147,9 @@ ZTLogF(const char *fmt, ...)
     va_end(args);
     len = strlen(line);
     EC_ERROR_IF(len >= ZT_LINE_MAX - 2, -1);
+    if (len > ZT_LINE_MAX - 3) len = ZT_LINE_MAX - 3;
+    /* Count each FAIL line, also of the modes without ZTCheck */
+    if (strncmp(line, "FAIL", 4) == 0) ztFail++;
 
     /* Open and close the file for each line, so the lines before a crash stay. */
     FilePushDir();
@@ -170,11 +173,8 @@ ZTLogF(const char *fmt, ...)
 void
 ZTCheck(const char *nameP, Boolean ok)
 {
-    if (ok) {
-        ztPass++;
-    } else {
-        ztFail++;
-    }
+    /* ZTLogF counts the FAIL line */
+    if (ok) ztPass++;
     ZTLogF("%s  %s", ok ? "pass" : "FAIL", nameP);
 }
 
@@ -273,12 +273,15 @@ ZTRun(word mode)
     ztFail = 0;
     if (mode == ZT_MODE_BENCH) {
         ZTDoBench(bufP);
+        ZTLogF("%u failed", ztFail);
     } else if (mode == ZT_MODE_MEASURE) {
         ZTDoMeasure(bufP);
+        ZTLogF("%u failed", ztFail);
     } else if (mode == ZT_MODE_EXTENDED) {
         ZTDoExtended(bufP);
     } else if (mode == ZT_MODE_PROFILES) {
         ZTDoProfiles(bufP);
+        ZTLogF("%u failed", ztFail);
     } else if (mode == ZT_MODE_GZIP) {
         ZTDoGzTests(bufP);
         ZTReport();

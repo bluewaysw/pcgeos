@@ -269,6 +269,8 @@ ZTMeasureHeap(const char *nameP, word kind, int level, byte *bufP)
     ztMemCountOn = TRUE;
     ok = ZTBenchRound(kind, level, bufP);
     ztMemCountOn = FALSE;
+    /* A block that is still allocated after End is a leak */
+    ok = ok && ztMemCur == 0;
     ZTLogF("%s  heap %-10s %lu allocs, peak %lu B, largest %lu B, left %lu B",
            ok ? "    " : "FAIL", nameP, ztMemCount, ztMemPeak, ztMemMax, ztMemCur);
 }
@@ -306,6 +308,23 @@ ZTMeasureLevels(const char *nameP, byte *bufP)
     }
 }
 
+/* The deflate rounds write over the level 6 data: compress it again */
+/* before the inflate rounds */
+static Boolean
+ZTCompL6(byte *bufP)
+{
+    uLong   len = ZT_COMP_MAX;
+    int     ret;
+
+    ret = compress2(bufP + ZT_COMP_OFS, &len, bufP, ZT_PLAIN_LEN, 6);
+    if (ret != Z_OK) {
+        ZTLogF("FAIL  compress2 error %d", ret);
+        return FALSE;
+    }
+    ztCompLen = (word)len;
+    return TRUE;
+}
+
 /* Measurement round for plan points 1.3 and 1.4. */
 void
 ZTDoMeasure(byte *bufP)
@@ -327,6 +346,7 @@ ZTDoMeasure(byte *bufP)
     ztCompLen = (word)len;
     ZTMeasureHeap("deflate L1", ZTB_DEFLATE, 1, bufP);
     ZTMeasureHeap("deflate L9", ZTB_DEFLATE, 9, bufP);
+    if (!ZTCompL6(bufP)) return;
     ZTMeasureHeap("inflate", ZTB_INFLATE, 0, bufP);
     ZTMeasureHeap("inflate256", ZTB_INFLATE256, 0, bufP);
     ZTLogF("      Phase 7: callback backend includes all Inflate work blocks.");
@@ -339,6 +359,7 @@ ZTDoMeasure(byte *bufP)
     ZTMeasureStack("deflate L1", ZTB_DEFLATE, 1, bufP);
     ZTMeasureStack("deflate L6", ZTB_DEFLATE, 6, bufP);
     ZTMeasureStack("deflate L9", ZTB_DEFLATE, 9, bufP);
+    if (!ZTCompL6(bufP)) return;
     ZTMeasureStack("inflate", ZTB_INFLATE, 0, bufP);
 
     ZTLogF("");
