@@ -266,9 +266,11 @@ int ZEXPORT inflate(z_streamp z, int flush)
 
     /* Decode blocks, update the checksum and keep the history */
     if (s->mode < ZI_TRAILER) {
-        /* Lock the tables block of dynamic blocks once for the call: */
-        /* zInfDecode uses it without an interresource lock call. */
+        /* Lock the tables block of dynamic blocks and the history window */
+        /* once for the call: zInfDecode uses them without an interresource */
+        /* lock call. A failed lock is tried again where the block is used. */
         lockBlock(&s->tables);
+        lockBlock(&s->window);
         rc = zInfDecode(z, s);
         produced = (word)(initialOut - z->avail_out);
         z->total_out += produced;
