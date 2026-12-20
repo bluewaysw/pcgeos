@@ -36,7 +36,7 @@ uLong ZEXPORT adler32(uLong adler, const Bytef *buf, uInt len)
         mov     cx, len
         cld                         /* lodsb reads ascending addresses */
         shr     cx, 1               /* CX = byte pairs, CF = odd byte */
-        jnc     short adl_even
+        jnc     short adl_first     /* len > 0: an even len has at least one pair */
         inc     cx                  /* the odd byte runs as the second half of one more pass */
         jmp     short adl_second
     adl_fix1:
@@ -45,8 +45,6 @@ uLong ZEXPORT adler32(uLong adler, const Bytef *buf, uInt len)
     adl_fix2:
         add     bx, 15
         jmp     short adl_back2
-    adl_even:
-        jcxz    adl_done
     adl_first:
         lodsb                       /* AX = next byte */
         add     bx, ax              /* s1 += byte */
@@ -62,7 +60,6 @@ uLong ZEXPORT adler32(uLong adler, const Bytef *buf, uInt len)
         add     di, bx
         adc     dx, 0
         loop    adl_first
-    adl_done:
         pop     ds
         mov     cx, ADLER_BASE
         cmp     bx, cx              /* BX < 2 * BASE: one subtraction reduces s1 */
