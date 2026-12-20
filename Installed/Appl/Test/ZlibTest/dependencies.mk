@@ -39,6 +39,10 @@ ztbench.obj \
 ztbench.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
                 geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
                 zlib.h zconf.h sysstats.h
+ztref.obj \
+ztref.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
+                geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
+                zlib.h zconf.h sysstats.h
 ztprofiles.obj \
 ztprofiles.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
                 geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \

@@ -161,6 +161,8 @@ ZTDoTests(byte *bufP)
     ZTCheck("level 10 gives Z_STREAM_ERROR", compress2(bufP + ZT_COMP_OFS,
             &len, bufP, ZT_PLAIN_LEN, 10) == Z_STREAM_ERROR);
 
+    ZTDoRefTests(bufP);
+
     ZTLogF("");
     ZTLogF("GZIP tests run separately (GZIP Tests).");
     ZTReport();

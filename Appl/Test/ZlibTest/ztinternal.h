@@ -87,6 +87,7 @@ void ZTDiagHeap(const char *whereP);
 Boolean ZTUncompressCmp(byte *bufP, const byte *srcP, word srcLen, word len);
 void ZTGenRandom(byte *bufP, word len);
 void ZTDoTests(byte *bufP);
+void ZTDoRefTests(byte *bufP);
 void ZTDoGzTests(byte *bufP);
 void ZTDoGzExtraTests(byte *work);
 void ZTDoBench(byte *bufP);

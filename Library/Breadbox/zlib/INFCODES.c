@@ -14,12 +14,29 @@ static char ziErrorMessage[] = "invalid Deflate block or distance";
 /* this call, matches reference the caller's output directly. Copy forward */
 /* for overlapping matches; memcpy/memmove do not implement LZ repetition. */
 
+/* Copy count bytes forward, one byte at a time, with 8086 rep movsb. The */
+/* source can overlap the destination (src < dst): rep movsb reads each */
+/* byte after it wrote the byte before, as LZ77 repetition needs. */
+/* The names out and in are instructions in _asm: use dst and src. */
+static void copyForward(Bytef *dst, const Bytef *src, word count)
+{
+    _asm {
+        push    ds
+        lds     si, src             /* DS:SI = source */
+        les     di, dst             /* ES:DI = destination */
+        mov     cx, count           /* CX = byte count; 0 copies nothing */
+        cld                         /* copy to ascending addresses */
+        rep     movsb
+        pop     ds
+    }
+}
+
 /* Copy a span without overlap. Small spans stay local; only longer spans */
 /* use the bulk copy. */
 static void copySpan(Bytef *out, const Bytef *source, word count)
 {
     if (count >= 32) zmemcpy(out, source, count);
-    else while (count--) *out++ = *source++;
+    else copyForward(out, source, count);
 }
 
 /* Copy count bytes of a match with the given distance to out. produced */
@@ -85,13 +102,7 @@ static int copyBytes(ZInflate FAR *s, Bytef *out, word produced,
                 return Z_OK;
             }
         }
-        while (count >= 3) {
-            *out++ = *source++;
-            *out++ = *source++;
-            *out++ = *source++;
-            count -= 3;
-        }
-        while (count--) *out++ = *source++;
+        copyForward(out, source, count);
     }
     return Z_OK;
 }
@@ -196,8 +207,6 @@ static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfC
     ZInfCode here;
     word len, dist, extra, unused, produced, count, op;
     word windowSize = s->windowSize;
-    word n;
-    Bytef *from;
     int rc = Z_OK;
     Boolean end = FALSE;
 
@@ -231,18 +240,12 @@ static int fastDecode(z_streamp z, ZInflate FAR *s, uInt initialOut, const ZInfC
         /* Short match inside this call's output: copy forward here. */
         /* History, long matches and invalid distances use copyBytes. */
         if (dist <= produced && dist <= windowSize && count < 32) {
-            from = out - dist;
-            n = count;
-            do {
-                *out = *from;
-                ++out;
-                ++from;
-            } while (--n);
+            copyForward(out, out - dist, count);
         } else {
             rc = copyBytes(s, out, produced, dist, count);
             if (rc != Z_OK) break;
-            out += count;
         }
+        out += count;
         left -= count;
 
         /* The rest of the match follows in the slow path */
