@@ -44,6 +44,8 @@
 #include "deflate.h"
 #include <ec.h>
 
+/* Under GEOS this text is in the usernotes of zlib.gp, not in the code */
+#ifndef __GEOS__
 const char deflate_copyright[] =
    " deflate 1.4 Copyright 1995-2026 Jean-loup Gailly and Mark Adler ";
 /*
@@ -52,6 +54,7 @@ const char deflate_copyright[] =
   include such an acknowledgment, I would appreciate that you keep this
   copyright string in the executable of your product.
  */
+#endif
 
 /* Local data */
 

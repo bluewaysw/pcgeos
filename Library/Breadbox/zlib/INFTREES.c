@@ -6,6 +6,18 @@
 #include "zinflate.h"
 #include "zinfread.h"
 
+/* Under GEOS this text is in the usernotes of zlib.gp, not in the code */
+#ifndef __GEOS__
+const char inflate_copyright[] =
+   " inflate 1.4 Copyright 1995-2026 Mark Adler ";
+/*
+  If you use the zlib library in a product, an acknowledgment is welcome
+  in the documentation of your product. If for some reason you cannot
+  include such an acknowledgment, I would appreciate that you keep this
+  copyright string in the executable of your product.
+ */
+#endif
+
 /* Error text in dgroup: the stream message outlives this movable resource */
 static char ziErrorMessage[] = "invalid dynamic Huffman tree";
 
