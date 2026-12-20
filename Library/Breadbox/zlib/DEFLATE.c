@@ -278,33 +278,49 @@ static int deflateStateCheck(z_streamp strm) {
     return 0;
 }
 
-/* Lock the movable work blocks for one API operation and set the pointers */
-/* into them. The only interior pointer that survives an operation is */
-/* pendingOffset. */
-static int lockWork(deflate_state *s) {
-    word i;
-    for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
-        if (s->blocks[i].size != 0 && zMemLockBlock(&s->blocks[i]) == Z_NULL) {
-            zMemUnlockBlocks(s->blocks, i);
-            return Z_MEM_ERROR;
-        }
+/* Lock masks of the work blocks. Each API operation locks the pending */
+/* block first. The LZ77 coder blocks are locked only if the operation */
+/* reads or writes them: a call that only outputs pending bytes leaves */
+/* up to 80 KB unlocked, movable and swapped out. */
+#define ZD_LOCK_PENDING ZMEM_MASK(ZMEM_PENDING)
+#define ZD_LOCK_CODER (ZMEM_MASK(ZMEM_WINDOW) | ZMEM_MASK(ZMEM_PREV) | \
+                       ZMEM_MASK(ZMEM_HEAD))
+
+/* Lock the blocks in mask that are not locked yet, with one call, and set */
+/* the pointers. An unlocked native block has a NULL pointer; a callback */
+/* block has a stable pointer. Thus test the block size, not head != NULL, */
+/* to find out if the hash arrays exist. Give the pending block only at the */
+/* start of an API operation: it sets pending_out from pendingOffset, the */
+/* only interior pointer that survives an operation. */
+static int lockWork(deflate_state *s, word mask) {
+    if (zMemLockBlocks(s->blocks, mask) != Z_OK) {
+        /* Nothing was locked before the first lock of an operation. A */
+        /* later lock leaves the blocks to unlockWork of the operation. */
+        if (mask & ZD_LOCK_PENDING)
+            zMemUnlockBlocks(s->blocks, ZMEM_DEFLATE_BLOCKS);
+        return Z_MEM_ERROR;
     }
     s->window = (Bytef *)s->blocks[ZMEM_WINDOW].pointer;
     s->prev = (Posf *)s->blocks[ZMEM_PREV].pointer;
     s->head = (Posf *)s->blocks[ZMEM_HEAD].pointer;
-    s->pending_buf = (Bytef *)s->blocks[ZMEM_PENDING].pointer;
-    s->pending_out = s->pending_buf + s->pendingOffset;
-    s->sym_buf = s->pending_buf + s->lit_bufsize;
-    /* ZdTrees follows the 4 * lit_bufsize pending bytes. Only the literal */
-    /* tree is set here; _tr_init and _tr_flush_block set the others. */
+    if (mask & ZD_LOCK_PENDING) {
+        s->pending_buf = (Bytef *)s->blocks[ZMEM_PENDING].pointer;
+        s->pending_out = s->pending_buf + s->pendingOffset;
+        s->sym_buf = s->pending_buf + s->lit_bufsize;
+        /* ZdTrees follows the 4 * lit_bufsize pending bytes. Only the */
+        /* literal tree is set here; _tr_init and _tr_flush_block set the */
+        /* others. */
 EC( EC_ERROR_IF(s->blocks[ZMEM_PENDING].size != 4 * s->lit_bufsize + ZD_TREE_BYTES, -1);)
-    s->dyn_ltree = ((ZdTrees *)(s->pending_buf + 4 * s->lit_bufsize))->dyn_ltree;
+        s->dyn_ltree = ((ZdTrees *)(s->pending_buf + 4 * s->lit_bufsize))->dyn_ltree;
+    }
+EC( EC_ERROR_IF(!s->blocks[ZMEM_PENDING].locked, -1);)
     return Z_OK;
 }
 
 /* Save the pending output offset, clear the pointers and unlock the work */
 /* blocks */
 static void unlockWork(deflate_state *s) {
+EC( EC_ERROR_IF(!s->blocks[ZMEM_PENDING].locked, -1);)
     s->pendingOffset = (word)(s->pending_out - s->pending_buf);
     s->window = Z_NULL;
     s->prev = s->head = Z_NULL;
@@ -391,7 +407,8 @@ int ZEXPORT deflateSetDictionary(z_streamp strm, const Bytef *dictionary,
     int ret;
     if (deflateStateCheck(strm) || dictionary == Z_NULL) return Z_STREAM_ERROR;
     s = ZD_STATE(strm);
-    ret = lockWork(s);
+    /* The dictionary goes into the window and the hash chains */
+    ret = lockWork(s, ZD_LOCK_PENDING | ZD_LOCK_CODER);
     if (ret != Z_OK) return ret;
     ret = setDictionaryLocked(strm, dictionary, dictLength);
     unlockWork(s);
@@ -429,7 +446,8 @@ int ZEXPORT deflateReset(z_streamp strm) {
     int ret;
     if (deflateStateCheck(strm)) return Z_STREAM_ERROR;
     s = ZD_STATE(strm);
-    ret = lockWork(s);
+    /* _tr_init needs the trees in the pending block, lm_init clears head */
+    ret = lockWork(s, ZD_LOCK_PENDING | ZMEM_MASK(ZMEM_HEAD));
     if (ret != Z_OK) return ret;
     strm->total_in = strm->total_out = 0;
     strm->msg = Z_NULL;
@@ -482,8 +500,9 @@ static void disableHashes(deflate_state *s) {
     s->head = s->prev = Z_NULL;
 }
 
-/* Change level and strategy. The work blocks are locked. A change of the */
-/* strategy family first flushes the current block. */
+/* Change level and strategy. The pending block is locked; the flush locks */
+/* the coder blocks if it needs them. A change of the strategy family first */
+/* flushes the current block. */
 static int paramsLocked(z_streamp strm, int level, int strategy) {
     int oldMode, newMode, ret;
     Boolean hashes;
@@ -509,12 +528,13 @@ static int paramsLocked(z_streamp strm, int level, int strategy) {
             return Z_BUF_ERROR;
     }
 
-    /* Allocate or free the hash arrays for the new strategy */
+    /* Allocate or free the hash arrays for the new strategy. Test the */
+    /* block size: head is NULL also if the block is not locked. */
     hashes = (level != 0 && strategy != Z_HUFFMAN_ONLY);
-    if (hashes && s->head == Z_NULL) {
+    if (hashes && s->blocks[ZMEM_HEAD].size == 0) {
         ret = enableHashes(s);
         if (ret != Z_OK) return ret;
-    } else if (!hashes && s->head != Z_NULL) {
+    } else if (!hashes && s->blocks[ZMEM_HEAD].size != 0) {
         disableHashes(s);
     }
     if (s->level != level) {
@@ -531,7 +551,7 @@ int ZEXPORT deflateParams(z_streamp strm, int level, int strategy) {
     int ret;
     if (deflateStateCheck(strm)) return Z_STREAM_ERROR;
     s = ZD_STATE(strm);
-    ret = lockWork(s);
+    ret = lockWork(s, ZD_LOCK_PENDING);
     if (ret != Z_OK) return ret;
     ret = paramsLocked(strm, level, strategy);
     unlockWork(s);
@@ -634,6 +654,14 @@ static int deflateLocked(z_streamp strm, int flush) {
         (flush != Z_NO_FLUSH && s->status != FINISH_STATE)) {
         block_state bstate;
 
+        /* Only the coder needs the window and the hash arrays. Until here */
+        /* the call can output pending bytes with only the pending block */
+        /* locked. On an error the pending output can already be gone: do */
+        /* not return Z_BUF_ERROR for the same flush in the next call. */
+        if (lockWork(s, ZD_LOCK_CODER) != Z_OK) {
+            s->last_flush = -1;
+            return Z_MEM_ERROR;
+        }
         bstate = (s->level == 0 || s->strategy == Z_HUFFMAN_ONLY) ?
                  zdEncodeSimple(s, flush) : zdEncodeLz(s, flush);
 
@@ -698,7 +726,8 @@ int ZEXPORT deflate(z_streamp strm, int flush) {
     if (deflateStateCheck(strm) || flush < 0 || flush > Z_FINISH)
         return Z_STREAM_ERROR;
     s = ZD_STATE(strm);
-    ret = lockWork(s);
+    /* deflateLocked locks the coder blocks only if it needs them */
+    ret = lockWork(s, ZD_LOCK_PENDING);
     if (ret != Z_OK) return ret;
     ret = deflateLocked(strm, flush);
     unlockWork(s);

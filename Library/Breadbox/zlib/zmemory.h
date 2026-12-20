@@ -45,6 +45,15 @@ voidpf zMemLockBlock(ZBlock *block);
 void zMemUnlockBlock(ZBlock *block);
 void zMemFreeBlock(const ZMemory *owner, ZBlock *block);
 
+/* Bit of block i in the mask of zMemLockBlocks */
+#define ZMEM_MASK(i) ((word)(1U << (i)))
+
+/* Lock the blocks i of an array with bit i set in mask. Empty and */
+/* already locked blocks are skipped. It returns Z_OK or Z_MEM_ERROR; after */
+/* an error some blocks can be locked: unlock them with zMemUnlockBlocks. */
+/* One call replaces one call per block. */
+int zMemLockBlocks(ZBlock *blocks, word mask);
+
 /* Unlock or free count blocks of an array, from the end to the start */
 void zMemUnlockBlocks(ZBlock *blocks, word count);
 void zMemFreeBlocks(const ZMemory *owner, ZBlock *blocks, word count);

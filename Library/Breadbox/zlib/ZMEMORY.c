@@ -187,6 +187,20 @@ void zMemFreeBlock(const ZMemory *owner, ZBlock *block)
     block->locked = FALSE;
 }
 
+/* Lock the blocks of an array that are in mask, allocated and not yet */
+/* locked. On failure the caller unlocks the blocks (zMemUnlockBlocks). */
+int zMemLockBlocks(ZBlock *blocks, word mask)
+{
+    EC_ERROR_IF(blocks == Z_NULL, -1);
+    /* Pointer and mask walk: smaller than indexed access under -d2 */
+    for (; mask != 0; ++blocks, mask >>= 1) {
+        if ((mask & 1) && blocks->size != 0 && !blocks->locked &&
+            zMemLockBlock(blocks) == Z_NULL)
+            return Z_MEM_ERROR;
+    }
+    return Z_OK;
+}
+
 /* Unlock count blocks of an array */
 void zMemUnlockBlocks(ZBlock *blocks, word count)
 {

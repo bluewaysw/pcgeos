@@ -263,6 +263,55 @@ static Boolean ZTSparseProfile(void)
     return ok;
 }
 
+/* zMemLockBlocks: only masked blocks, skip locked and empty blocks. */
+static Boolean ZTMaskLock(void)
+{
+    z_stream stream;
+    ZMemory owner;
+    ZBlock blocks[ZMEM_DEFLATE_BLOCKS];
+    word i;
+    Boolean ok = FALSE;
+
+    memset(&stream, 0, sizeof(stream));
+    memset(blocks, 0, sizeof(blocks));
+    zMemInit(&owner, &stream);
+    if (zMemAllocDeflateWork(&owner, blocks, 10, 3, ZT_PENDING_EXTRA, TRUE) != Z_OK)
+        return FALSE;
+    if (zMemLockBlocks(blocks,
+                       ZMEM_MASK(ZMEM_PENDING) | ZMEM_MASK(ZMEM_HEAD)) != Z_OK)
+        goto done;
+    if (!blocks[ZMEM_PENDING].locked || !blocks[ZMEM_HEAD].locked ||
+        blocks[ZMEM_WINDOW].locked || blocks[ZMEM_PREV].locked ||
+        blocks[ZMEM_WINDOW].pointer != Z_NULL)
+        goto done;
+    /* A second call adds the other blocks; locked ones keep one lock */
+    if (zMemLockBlocks(blocks, 0x000f) != Z_OK)
+        goto done;
+    for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
+        if (!blocks[i].locked || blocks[i].pointer == Z_NULL ||
+            MGI_LOCK_COUNT(MemGetInfo(blocks[i].handle,
+                                      MGIT_FLAGS_AND_LOCK_COUNT)) != 1)
+            goto done;
+    }
+    zMemUnlockBlocks(blocks, ZMEM_DEFLATE_BLOCKS);
+    for (i = 0; i < ZMEM_DEFLATE_BLOCKS; ++i) {
+        if (blocks[i].locked ||
+            MGI_LOCK_COUNT(MemGetInfo(blocks[i].handle,
+                                      MGIT_FLAGS_AND_LOCK_COUNT)) != 0)
+            goto done;
+    }
+    /* Empty blocks (no hash arrays) are skipped */
+    zMemFreeBlocks(&owner, blocks, ZMEM_DEFLATE_BLOCKS);
+    if (zMemAllocDeflateWork(&owner, blocks, 10, 3, ZT_PENDING_EXTRA, FALSE) != Z_OK)
+        return FALSE;
+    ok = zMemLockBlocks(blocks, 0x000f) == Z_OK &&
+         blocks[ZMEM_WINDOW].locked && blocks[ZMEM_PENDING].locked &&
+         !blocks[ZMEM_PREV].locked && !blocks[ZMEM_HEAD].locked;
+done:
+    zMemFreeBlocks(&owner, blocks, ZMEM_DEFLATE_BLOCKS);
+    return ok;
+}
+
 void ZTDoMemoryTests(void)
 {
     ZTLogF("Phase 6: private memory backend (native GEOS test)");
@@ -273,5 +322,6 @@ void ZTDoMemoryTests(void)
     ZTCheck("Copy failure at each of four blocks", ZTCustomFailure(TRUE));
     ZTCheck("Zero/overflow block sizes", ZTInvalidSizes());
     ZTCheck("Sparse 14/7 profile / pending extra bytes", ZTSparseProfile());
+    ZTCheck("Mask lock / skip locked and empty blocks", ZTMaskLock());
     ZTReport();
 }
