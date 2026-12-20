@@ -172,7 +172,7 @@ static uInt longest_match(deflate_state *s, IPos cur_match) {
     Bytef *window = s->window;
     const Bytef *scan = window + s->strstart;   /* fixed base */
     const Bytef *match;                          /* candidate base */
-    uInt len;                                   /* 16-bit relative offset */
+    uInt len = 0;                               /* match length; asm sets it, 0 stops W200 */
     int best_len = (int)s->prev_length;         /* best match length so far */
     int nice_match = s->nice_match;             /* stop if match long enough */
     IPos limit = s->strstart > (IPos)MAX_DIST(s) ?
@@ -181,6 +181,7 @@ static uInt longest_match(deflate_state *s, IPos cur_match) {
     /* prevent matches with the string of window index 0. */
     Posf *prev = s->prev;
     uInt wmask = s->w_mask;
+    word endOfs = 0;                            /* window offset + best_len - 1; asm sets it, 0 stops W200 */
 
     /* x86 permits unaligned word access: compare two bytes at a time. */
     ush scan_start = *(const ushf *)scan;
@@ -201,41 +202,83 @@ static uInt longest_match(deflate_state *s, IPos cur_match) {
     Assert(s->strstart <= 2 * s->w_size - MIN_LOOKAHEAD,
            "need lookahead");
 
-    do {
+    for (;;) {
+        /* 8086 code: walk the hash chain over the candidates that cannot */
+        /* increase the match length. A candidate continues only if the two */
+        /* bytes at best_len - 1 and the first two bytes are equal. On exit */
+        /* cur_match is the next candidate, or NIL at the end of the chain. */
+        /* The window and prev are separate blocks: window in ES, prev in DS. */
+        _asm {
+            push    ds
+            les     si, window          /* ES:SI = window */
+            lds     ax, prev            /* DS:AX = prev */
+            mov     di, best_len        /* endOfs = window offset + best_len - 1 */
+            dec     di
+            add     di, si
+            mov     endOfs, di
+            mov     bx, cur_match       /* BX = cur_match */
+            mov     cx, chain_length    /* CX = chain_length */
+            mov     dx, scan_end        /* DX = scan_end */
+        lm_check:
+            mov     di, bx              /* compare the two bytes at best_len - 1 */
+            add     di, endOfs
+            cmp     dx, es:[di]
+            jne     short lm_next
+            mov     di, es:[bx+si]      /* compare the first two bytes */
+            cmp     di, scan_start
+            je      short lm_found
+        lm_next:
+            mov     di, bx              /* cur_match = prev[cur_match & wmask] */
+            and     di, wmask
+            shl     di, 1
+            add     di, ax
+            mov     bx, [di]
+            cmp     bx, limit           /* stop at limit or after chain_length steps */
+            jbe     short lm_end
+            loop    lm_check
+        lm_end:
+            xor     bx, bx              /* NIL: no more candidates */
+        lm_found:
+            pop     ds
+            mov     cur_match, bx
+            mov     chain_length, cx
+        }
+        if (cur_match == NIL) break;
         Assert(cur_match < s->strstart, "no future");
         match = window + cur_match;
 
-        /* Skip to next match if the match length cannot increase or if the */
-        /* match length is less than 2. Note that the checks below for */
-        /* insufficient lookahead only occur occasionally for performance */
-        /* reasons. Therefore uninitialized memory will be accessed, and */
-        /* conditional jumps will be made that depend on those values. */
-        /* However the length of the match is limited to the lookahead, so */
-        /* the output of deflate is not affected by the uninitialized */
-        /* values. */
-
-        if (*(const ushf *)(match + best_len - 1) != scan_end ||
-            *(const ushf *)match != scan_start) continue;
-
-        /* The hash and the first two bytes imply byte 2 is equal. Compare */
-        /* word pairs at offsets 3..258 with a small index, four pairs per */
-        /* group. After 32 groups len is 259; clamp it. On a mismatch, the */
-        /* first byte of the pair decides the length. The result is the same */
+        /* The hash and the first two bytes imply byte 2 is equal. 8086 code: */
+        /* compare bytes 3..258 as 128 words with repe cmpsw. On a mismatch, */
+        /* the first byte of the word decides the length. If all words are */
+        /* equal, len is 259; clamp it to MAX_MATCH. The result is the same */
         /* as the upstream byte loop. */
         Assert(scan[2] == match[2], "match[2]?");
-        len = 3;
-        do {
-            if (*(const ushf *)(scan + len) != *(const ushf *)(match + len)) break;
-            len += 2;
-            if (*(const ushf *)(scan + len) != *(const ushf *)(match + len)) break;
-            len += 2;
-            if (*(const ushf *)(scan + len) != *(const ushf *)(match + len)) break;
-            len += 2;
-            if (*(const ushf *)(scan + len) != *(const ushf *)(match + len)) break;
-            len += 2;
-        } while (len < MAX_MATCH);
-        if (len >= MAX_MATCH) len = MAX_MATCH;
-        else if (scan[len] == match[len]) ++len;
+        _asm {
+            push    ds
+            lds     si, scan            /* DS:SI = scan */
+            les     di, match           /* ES:DI = match */
+            mov     dx, si              /* DX = scan offset */
+            add     si, 3
+            add     di, 3
+            mov     cx, 128
+            cld                         /* compare ascending addresses */
+            repe    cmpsw
+            je      short lm_all        /* all 128 words are equal */
+            mov     al, [si-2]          /* first byte of the different word */
+            cmp     al, es:[di-2]
+            mov     ax, si              /* AX = offset after the different word */
+            jne     short lm_first
+            inc     ax                  /* first byte is equal: one byte more */
+        lm_first:
+            sub     ax, dx              /* len = offset of the first different byte */
+            sub     ax, 2
+            jmp     short lm_len
+        lm_all:
+            mov     ax, MAX_MATCH
+        lm_len:
+            pop     ds
+            mov     len, ax
+        }
 
         if (len > (uInt)best_len) {
             s->match_start = cur_match;
@@ -243,8 +286,9 @@ static uInt longest_match(deflate_state *s, IPos cur_match) {
             if (len >= (uInt)nice_match) break;
             scan_end   = *(const ushf *)(scan + best_len - 1);
         }
-    } while ((cur_match = prev[cur_match & wmask]) > limit
-             && --chain_length != 0);
+        cur_match = prev[cur_match & wmask];
+        if (cur_match <= limit || --chain_length == 0) break;
+    }
 
     if ((uInt)best_len <= s->lookahead) return (uInt)best_len;
     return s->lookahead;
