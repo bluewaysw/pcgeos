@@ -11,7 +11,7 @@ CRC32.eobj: zlib.h zconf.h geos.h file.h ec.h
 DEFMATCH.obj \
 DEFMATCH.eobj: deflate.h zutil.h zlib.h zconf.h geos.h file.h ec.h \
                 Ansi/string.h Ansi/stdlib.h zinternalconfig.h zmemory.h \
-                heap.h zdread.h zdflush.h
+                heap.h zdflush.h
 TREES.obj \
 TREES.eobj: zdtree.h deflate.h zutil.h zlib.h zconf.h geos.h file.h \
                 ec.h Ansi/string.h Ansi/stdlib.h zinternalconfig.h \
@@ -29,7 +29,7 @@ GZWRITE.eobj: zgzip.h zutil.h zlib.h zconf.h geos.h file.h ec.h \
 DEFSTORE.obj \
 DEFSTORE.eobj: deflate.h zutil.h zlib.h zconf.h geos.h file.h ec.h \
                 Ansi/string.h Ansi/stdlib.h zinternalconfig.h zmemory.h \
-                heap.h zdread.h zdflush.h
+                heap.h zdflush.h
 GZCOMMON.obj \
 GZCOMMON.eobj: zgzip.h zutil.h zlib.h zconf.h geos.h file.h ec.h \
                 Ansi/string.h Ansi/stdlib.h zinternalconfig.h zmemory.h \

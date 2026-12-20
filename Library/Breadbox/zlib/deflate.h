@@ -347,6 +347,8 @@ typedef enum { need_more, block_done, finish_started, finish_done } block_state;
 /* Window and hash maintenance (DEFMATCH.c) */
 void zdSlideHash(deflate_state *s);
 void zdFillWindow(deflate_state *s);
+unsigned zdReadBuf(z_streamp strm, Bytef *buf, unsigned size);
+void zdInsertRun(deflate_state *s, uInt str, uInt count);
 
 /* Output of pending bytes and blocks (DEFLATE.c) */
 void zdFlushPending(z_streamp strm);

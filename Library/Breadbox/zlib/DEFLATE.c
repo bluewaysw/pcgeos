@@ -93,7 +93,7 @@ static const config configuration_table[10] = {
 /* Flush as much pending output as possible. All deflate() output, except */
 /* for some deflate_stored() output, goes through this function so some */
 /* applications may wish to modify it to avoid allocating a large */
-/* strm->next_out buffer and copying into it. (See also read_buf()). */
+/* strm->next_out buffer and copying into it. (See also zdReadBuf()). */
 /* The stream management and the block encoders share it. */
 void zdFlushPending(z_streamp strm) {
     unsigned len;
@@ -352,7 +352,7 @@ static int setDictionaryLocked(z_streamp strm, const Bytef *dictionary,
     /* when using zlib wrappers, compute Adler-32 for provided dictionary */
     if (wrap == 1)
         strm->adler = adler32(strm->adler, dictionary, dictLength);
-    s->wrap = 0;                    /* avoid computing Adler-32 in read_buf */
+    s->wrap = 0;                    /* avoid computing Adler-32 in zdReadBuf */
 
     /* if dictionary would fill window, just replace the history */
     if (dictLength >= s->w_size) {
@@ -376,17 +376,8 @@ static int setDictionaryLocked(z_streamp strm, const Bytef *dictionary,
     while (s->lookahead >= MIN_MATCH) {
         str = s->strstart;
         n = s->lookahead - (MIN_MATCH-1);
-        if (s->head != Z_NULL) {
-            do {
-                UPDATE_HASH(s, s->ins_h, s->window[str + MIN_MATCH-1]);
-                s->prev[str & s->w_mask] = s->head[s->ins_h];
-                s->head[s->ins_h] = (Pos)str;
-                ++str;
-            } while (--n);
-        } else {
-            str += n;
-        }
-        s->strstart = str;
+        if (s->head != Z_NULL) zdInsertRun(s, str, n);
+        s->strstart = str + n;
         s->lookahead = MIN_MATCH-1;
         zdFillWindow(s);
     }

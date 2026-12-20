@@ -10,8 +10,7 @@ SRCS            = INFLATE.c DEFLATE.c CRC32.c DEFMATCH.c TREES.c INFTREES.c\
                   ADLER32.c GZWRITE.c DEFSTORE.c GZCOMMON.c ZUTIL.c\
                   INFCODES.c ZMEMORY.c DEFTREE.c zinternalconfig.h\
                   zmemory.h deflate.h zdflush.h zinfread.h zutil.h\
-                  zinflate.h zdread.h zdtree.h trees.h inffixed.h zgzip.h\
-                  zdbits.h
+                  zinflate.h zdtree.h trees.h inffixed.h zgzip.h zdbits.h
 OBJS            = INFLATE.obj DEFLATE.obj CRC32.obj DEFMATCH.obj TREES.obj\
                   INFTREES.obj ADLER32.obj GZWRITE.obj DEFSTORE.obj\
                   GZCOMMON.obj ZUTIL.obj INFCODES.obj ZMEMORY.obj\

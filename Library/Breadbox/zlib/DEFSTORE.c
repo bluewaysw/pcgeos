@@ -4,7 +4,6 @@
  * Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler.
  * See zlib.h for distribution terms. */
 #include "deflate.h"
-#include "zdread.h"
 #include "zdflush.h"
 
 /* Maximum stored block length in deflate format (not including header). */
@@ -94,7 +93,7 @@ static block_state deflate_stored(deflate_state *s, int flush) {
         /* Copy uncompressed bytes directly from next_in to next_out, */
         /* updating the check value. */
         if (len) {
-            read_buf(strm, strm->next_out, len);
+            zdReadBuf(strm, strm->next_out, len);
             strm->next_out += len;
             strm->avail_out -= len;
             strm->total_out += len;
@@ -156,7 +155,7 @@ static block_state deflate_stored(deflate_state *s, int flush) {
     if (have > strm->avail_in)
         have = strm->avail_in;
     if (have) {
-        read_buf(strm, s->window + s->strstart, have);
+        zdReadBuf(strm, s->window + s->strstart, have);
         s->strstart += have;
         s->insert += MIN(have, (unsigned)(s->w_size - s->insert));
     }

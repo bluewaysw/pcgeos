@@ -4,7 +4,6 @@
  * Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler.
  * See zlib.h for distribution terms. */
 #include "deflate.h"
-#include "zdread.h"
 #include "zdflush.h"
 
 /* Insert string str in the dictionary and set match_head to the previous */
@@ -16,10 +15,33 @@
     match_head = prev[(str) & wmask] = head[s->ins_h], \
     head[s->ins_h] = (Pos)(str))
 
+/* Read a new buffer from the current input stream, update the adler32 */
+/* and total number of bytes read. All deflate() input goes through this */
+/* function so some applications may wish to modify it to avoid allocating */
+/* a large strm->next_in buffer and copying from it. */
+/* (See also zdFlushPending()). DEFSTORE.c calls it, too. */
+unsigned zdReadBuf(z_streamp strm, Bytef *buf, unsigned size) {
+    unsigned len = strm->avail_in;
+
+    if (len > size) len = size;
+    if (len == 0) return 0;
+
+    strm->avail_in  -= len;
+
+    zmemcpy(buf, strm->next_in, len);
+    if (ZD_STATE(strm)->wrap == 1) {
+        strm->adler = adler32(strm->adler, buf, len);
+    }
+    strm->next_in  += len;
+    strm->total_in += len;
+
+    return len;
+}
+
 /* Insert a consecutive run with cached buffer pointers and hash state. The */
-/* buffers stay locked throughout the encoder call. Keep the final hash and */
-/* the order of the chain insertions identical to INSERT_STRING. */
-static void insert_run(deflate_state *s, uInt str, uInt count) {
+/* buffers stay locked throughout the call. Keep the final hash and the */
+/* order of the chain insertions identical to INSERT_STRING. */
+void zdInsertRun(deflate_state *s, uInt str, uInt count) {
     Bytef *window = s->window;
     Posf *prev = s->prev;
     Posf *head = s->head;
@@ -73,6 +95,7 @@ void zdFillWindow(deflate_state *s) {
     unsigned n;
     unsigned more;    /* Amount of free space at the end of the window. */
     uInt wsize = s->w_size;
+    uInt count;
 
     Assert(s->lookahead < MIN_LOOKAHEAD, "already enough lookahead");
 
@@ -108,7 +131,7 @@ void zdFillWindow(deflate_state *s) {
         /* If there was sliding, more >= WSIZE. So in all cases, more >= 2. */
         Assert(more >= 2, "more < 2");
 
-        n = read_buf(s->strm, s->window + s->strstart + s->lookahead, more);
+        n = zdReadBuf(s->strm, s->window + s->strstart + s->lookahead, more);
         s->lookahead += n;
 
         /* Initialize the hash value now that we have some input: */
@@ -116,15 +139,13 @@ void zdFillWindow(deflate_state *s) {
             uInt str = s->strstart - s->insert;
             s->ins_h = s->window[str];
             UPDATE_HASH(s, s->ins_h, s->window[str + 1]);
-            while (s->insert) {
-                UPDATE_HASH(s, s->ins_h, s->window[str + MIN_MATCH-1]);
-                s->prev[str & s->w_mask] = s->head[s->ins_h];
-                s->head[s->ins_h] = (Pos)str;
-                ++str;
-                s->insert--;
-                if (s->lookahead + s->insert < MIN_MATCH)
-                    break;
-            }
+            /* Insert the pending strings, but keep MIN_MATCH-1 bytes after */
+            /* the last one: count = min(insert, lookahead + insert - 2) */
+            count = s->insert;
+            if (s->lookahead < MIN_MATCH-1)
+                count -= MIN_MATCH-1 - s->lookahead;
+            zdInsertRun(s, str, count);
+            s->insert -= count;
         }
         /* If the whole input has less than MIN_MATCH bytes, ins_h is */
         /* garbage, but this is not important since only literal bytes will */
@@ -353,7 +374,7 @@ static block_state deflate_fast(deflate_state *s, int flush) {
             if (s->match_length <= s->max_insert_length &&
                 s->lookahead >= MIN_MATCH) {
                 uInt count = s->match_length - 1;
-                insert_run(s, s->strstart + 1, count);
+                zdInsertRun(s, s->strstart + 1, count);
                 s->strstart += s->match_length;
                 s->match_length = 0;
             } else
@@ -464,7 +485,7 @@ static block_state deflate_slow(deflate_state *s, int flush) {
                 if (first <= max_insert) {
                     uInt valid = max_insert - first + 1;
                     if (valid > count) valid = count;
-                    insert_run(s, first, valid);
+                    zdInsertRun(s, first, valid);
                 }
                 s->strstart += count;
                 s->prev_length = 0;
