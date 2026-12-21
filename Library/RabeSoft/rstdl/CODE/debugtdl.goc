@@ -1,0 +1,405 @@
+/**************************************************************************
+ *
+ * PROJECT:      Tools and Debugging Routines
+ *
+ * PROJECT:      Tools und Debugging Routinen
+ *
+ * FILE:         DEBUGTDL.GOC
+ *               Code for debugging the library itself
+ *
+ *
+ *               Code für Debugging der Library selber
+
+ *               Copyright (c) by RABE-Soft 02/2011
+ *
+ * AUTHOR:       Rainer Bettsteller
+ *
+ **************************************************************************/
+
+
+/*  Standard include files */
+@include <stdapp.goh>
+@include "stdlib.h"
+@include "stdio.h"
+@include "string.h"
+@include "sem.h"
+
+@include "rstdl.goh"
+@include "code/intern.goh"
+
+@include "code/lmacros.goh"
+
+
+
+
+#ifndef DEBUG_TDL
+#error debugtdl: DEBUG_TDL nicht definiert
+#endif
+
+
+#ifndef DEBUG_LOG
+#error debugtdl: DEBUG_LOG nicht definiert
+#endif
+
+/*
+ * All library-global variables are kept in a single structure.
+ *
+ * Alle library-globalen Varibalen sind in einer einzigen Struktur
+ */
+LibGlobalStruct 	global;
+
+
+/*--------------------- TDLSetDebugText ---------------------
+ *	Task:
+ *
+ *	Aufgabe:
+ ---------------------------------------------------------------------------*/
+extern void RS_EXPORT TDLSetDebugText(optr text)
+{
+text = text;    /* avoid compiler warnings */
+
+	#if DEBUG_TDL
+	global.debugText = text;
+	DebugInfo("TDL Debugging active\r");
+	#endif
+}
+
+
+
+/**************************************************************************
+ *
+ * DebugInfo routines
+ *
+ * DebugInfo-Routinen
+ *
+ **************************************************************************/
+
+#if DEBUG_TDL
+
+void DebugInfo (char *i )
+{
+	if (!global.debugText) return;
+	@call global.debugText::MSG_VIS_TEXT_APPEND_PTR(i,0);
+	}
+void DebugInfo1 (char *i, int arg)
+{
+char p[150];
+	if (!global.debugText) return;
+	sprintf(p,i,arg);
+	@call global.debugText::MSG_VIS_TEXT_APPEND_PTR(p,0);
+	}
+void DebugInfo2 (char *i, int arg1, int arg2)
+{
+char p[150];
+	if (!global.debugText) return;
+	sprintf(p,i,arg1, arg2);
+	@call global.debugText::MSG_VIS_TEXT_APPEND_PTR(p,0);
+	}
+void DebugInfo1DW (char *i, sdword arg)
+{
+char p[150];
+	if (!global.debugText) return;
+	sprintf(p,i,arg);
+	@call global.debugText::MSG_VIS_TEXT_APPEND_PTR(p,0);
+	}
+void DebugInfo2DW (char *i, sdword arg1, sdword arg2)
+{
+char p[150];
+	if (!global.debugText) return;
+	sprintf(p,i,arg1, arg2);
+	@call global.debugText::MSG_VIS_TEXT_APPEND_PTR(p,0);
+	}
+
+void DebugClearText (void)
+{
+	if (!global.debugText) return;
+	@call global.debugText::MSG_VIS_TEXT_DELETE_ALL();
+	}
+
+
+#endif
+
+/**************************************************************************
+ *
+ * Debugging log file (routines are exported)
+ *
+ * Debugging Log File (Routinen werden exportiert)
+ *
+ **************************************************************************/
+
+/*--------------------- Debug_clearLog ---------------------
+ *	Task:		Delete the error-tracking log file
+ *
+ *	Aufgabe:	Fehlertracking-LogFile löschen
+ ---------------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_clearLog(ErrorLogFileData *logData, char *nameOfOldFile)
+{
+FileHandle fh;
+
+	if ( !logData ) return;		/* No log file specified
+								 * keine Logfile vereinbart
+								 */
+	if ( strlen(logData->fileName)==0) return;	/* No log file specified
+												 * keine Logfile vereinbart
+												 */
+	if ( strlen(logData->fileName) > 12 ) {
+		MessageBox("Error! LogFileName is too long! It must use the 8.3 format!");
+		MessageBox(logData->fileName);
+		return;
+		}
+
+	FilePushDir();
+	FileSetStandardPath(SP_TOP);
+
+	ThreadPSem(global.logSem);
+	FileCreateDir("ErrLogs");	/* No problem if it already exists
+								 * kein Problem, falls er schon existiert
+								 */
+    	FileSetCurrentPath(0,"ErrLogs");
+
+	if ( nameOfOldFile ) {
+		if ( strlen(nameOfOldFile) ) {
+			FileCopy(logData->fileName, nameOfOldFile, 0, 0);
+			}
+		}
+	/* Create a new file
+	 * Datei neu anlegen
+	 */
+	fh = FileCreate(logData->fileName, FILE_CREATE_TRUNCATE | FCF_NATIVE
+			| FILE_ACCESS_RW | FILE_DENY_RW, 0);
+	if ( fh ) {
+		FileClose(fh, FALSE);
+		/* Do not set fh to null here!
+		 * fh hier nicht Null setzen!
+		 */
+		}
+	ThreadVSem(global.logSem);
+
+	if ( fh ) {
+		Debug_writeToLog(logData, "Log cleared", 0);
+		}
+
+	/* Unfortunately, no else branch, since DebugInfo() and MessageBox()
+	 * can cause a deadlock during the
+	 * Install-Token process ;-(
+	 *
+	 * kein else-Zweig, leider, da DebugInfo() und MessageBox()
+	 * einen  Deadlock verursachen können, passiert während des
+	 * Instal-Token-Prozesses ;-(
+	 */
+	FilePopDir();
+
+}
+
+/*--------------------- Debug_writeToLog ---------------------
+ *	Task:		Append text to the error-tracking log file
+ *	Context:
+ *	Strategy:
+ *	Parameter:	deltaEinrueck: logData->einrueck contains the number of
+ *				placeholders (.) to write before the text
+ *				delatEinrueck changes the value
+ *				--> structured output is possible
+ *
+ *	Aufgabe:	Text an Fehlertracking-Logfile anhängen
+ *	Zusammenhang:
+ *	Strategie:
+ *	Parameter:	deltaEinrück: logData->einrueck enthält die Anzhal der
+ *				vor dem Text zu schreibenden Platzhalter (.)
+ *				delatEinrück ändert den Wert
+ *				--> strukturierte Ausgabe möglich
+ *	Return:
+ ---------------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_writeToLog(ErrorLogFileData *logData, char *logText, int deltaEinrueck)
+{
+FileHandle fh;
+char time[30];
+TimerDateAndTime dateTime;
+int n;
+
+	if ( !logData ) return;		/* No log file specified
+								 * keine Logfile vereinbart
+								 */
+	if ( strlen(logData->fileName)==0) return;	/* No log file specified
+												 * keine Logfile vereinbart
+												 */
+	if ( strlen(logData->fileName) > 12 ) {
+		MessageBox("Error! LogFileName is too long! It must use the 8.3 format!");
+		MessageBox(logData->fileName);
+		return;
+		}
+
+	FilePushDir();
+	FileSetStandardPath(SP_TOP);
+	FileCreateDir("ErrLogs");	/* No problem if it already exists
+								 * kein Problem, falls er schon existiert
+								 */
+    	FileSetCurrentPath(0,"ErrLogs");
+
+	ThreadPSem(global.logSem);
+
+	fh = FileOpen(logData->fileName, FILE_ACCESS_RW | FILE_DENY_RW);
+
+	/* If it didn't work: perhaps creating it already failed earlier
+	 * wen nicht geklappt: evt ist ja schon das anlgene (früher) fehlgeschlagen
+	 */
+	/* FILE_CREATE_NO_TRUNCATE: but if it already exists, don't empty it
+	 * FILE_CREATE_NO_TRUNCATE: aber falls doch existiert: nicht leeren
+	 */
+	if ( !fh) fh = FileCreate(logData->fileName,
+			FILE_CREATE_NO_TRUNCATE | FCF_NATIVE
+			| FILE_ACCESS_RW | FILE_DENY_RW, 0);
+
+
+	if ( fh ) {
+		FilePos(fh, 0, FILE_POS_END);
+
+		/* Write TimerTics. This makes different logs easier to compare
+		 * TimerTics schreiben. Macht verschieden Logs besser vergleichbar
+		 */
+		sprintf(time, "[%lu]",(dword)TimerGetCount());
+		FileWrite(fh, time, strlen(time), FALSE);
+
+		/* Write the time in plain text
+		 * Uhrzeit im Klartext schreiben
+		 */
+		TimerGetDateAndTime(&dateTime);
+		LocalFormatDateTime(time, DTF_HMS_24HOUR, &dateTime);
+		strcat(time, ":  ");
+		FileWrite(fh, time, strlen(time), FALSE);
+
+		/* Write LogText
+		 * LogText schreiben
+		 */
+		for ( n = 0; n < logData->einrueck; n++) FileWrite(fh, ". ", 2, FALSE);
+		logData->einrueck += deltaEinrueck;
+
+		FileWrite(fh, logText, strlen(logText), FALSE);
+
+		/* Reuse time (do NOT use logText - far pointer!)
+		 * time zweckentfremden (NICHT logText verwenden - far pointer!)
+		 */
+		time[0] = 13;
+		time[1] = 10;
+		time[2] = 0;
+		FileWrite(fh, time, strlen(time), FALSE);
+		FileClose(fh, FALSE);
+		}
+
+	ThreadVSem(global.logSem);
+
+	/* Unfortunately, no else branch, since DebugInfo() and MessageBox()
+	 * can cause a deadlock during the
+	 * Install-Token process ;-(
+	 *
+	 * kein else-Zweig, leider, da DebugInfo() und MessageBox()
+	 * einen  Deadlock verursachen können, passiert während des
+	 * Instal-Token-Prozesses ;-(
+	 */
+
+	FilePopDir();
+}
+
+
+/*------------- Debug_writeToLog1 --------------------------------------
+ * Task:	Write text + 2 words to the error-tracking log
+ *
+ * Aufgabe:	Text + 2 words in Fehlertracking-Log schreiben
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_writeToLog1(ErrorLogFileData *logData, char *logText, word p1, int deltaEinrueck)
+{
+char * text;
+	if ( !logData ) return;		/* No log file specified
+								 * keine Logfile vereinbart
+								 */
+
+	text = malloc(strlen(logText) + 50);	/* Sufficient for 5 dwords
+											 * ausreichen für 5 dwords
+											 */
+	if (!text) return;
+	sprintf(text, logText, p1);
+	Debug_writeToLog(logData, text, deltaEinrueck);
+	free(text);
+}
+
+
+/*------------- Debug_writeToLog1DW --------------------------------------
+ * Task:	Write text + dwords to the error-tracking log
+ *
+ * Aufgabe:	Text +  dwords in Fehlertracking-Log schreiben
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_writeToLog1DW(ErrorLogFileData *logData, char *logText, dword p1, int deltaEinrueck)
+{
+char * text;
+	if ( !logData ) return;		/* No log file specified
+								 * keine Logfile vereinbart
+								 */
+
+	text = malloc(strlen(logText) + 50);	/* Sufficient for 5 dwords
+											 * ausreichen für 5 dwords
+											 */
+	if (!text) return;
+	sprintf(text, logText, p1);
+	Debug_writeToLog(logData, text, deltaEinrueck);
+	free(text);
+}
+
+/*------------- Debug_writeToLog2 --------------------------------------
+ * Task:	Write text + 2 words to the error-tracking log
+ *
+ * Aufgabe:	Text + 2 words in Fehlertracking-Log schreiben
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_writeToLog2(ErrorLogFileData *logData, char *logText, word p1, word p2, int deltaEinrueck)
+{
+char * text;
+	if ( !logData ) return;		/* No log file specified
+								 * keine Logfile vereinbart
+								 */
+
+	text = malloc(strlen(logText) + 50);	/* Sufficient for 5 dwords
+											 * ausreichen für 5 dwords
+											 */
+	if (!text) return;
+	sprintf(text, logText, p1, p2);
+	Debug_writeToLog(logData, text, deltaEinrueck);
+	free(text);
+}
+
+
+/*------------- Debug_writeToLog2DW --------------------------------------
+ * Task:	Write text + 2 dwords to the error-tracking log
+ *
+ * Aufgabe:	Text + 2 dwords in Fehlertracking-Log schreiben
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_writeToLog2DW(ErrorLogFileData *logData, char *logText, dword p1, dword p2, int deltaEinrueck)
+{
+char * text;
+	if ( !logData ) return;		/* No log file specified
+								 * keine Logfile vereinbart
+								 */
+
+	text = malloc(strlen(logText) + 50);	/* Sufficient for 5 dwords
+											 * ausreichen für 5 dwords
+											 */
+	if (!text) return;
+	sprintf(text, logText, p1, p2);
+	Debug_writeToLog(logData, text, deltaEinrueck);
+	free(text);
+}
+
+
+/*---------------------  ---------------------
+ *	Task:
+ *	Context:
+ *	Strategy:
+ *	Parameter:
+ *
+ *	Aufgabe:
+ *	Zusammenhang:
+ *	Strategie:
+ *	Parameter:
+ *	Return:
+ ---------------------------------------------------------------------------*/
+
+/* *********** End of file DEBUGTDL.GOC ********************/
+
+
