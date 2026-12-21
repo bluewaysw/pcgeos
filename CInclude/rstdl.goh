@@ -1,0 +1,469 @@
+/**************************************************************************
+ *
+ * PROJECT:      Tools and Debugging Routines
+ *
+ * PROJECT:      Tools und Debugging Routinen
+ *
+ * FILE:         RSTDL.GOH  -  GOC header file
+ *
+ * FILE:         RSTDL.GOH  -  GOC-Header-Datei
+ *               Copyright (c) by RABE-Soft 02/2011
+ *
+ * AUTHOR:       Rainer Bettsteller
+ *
+ **************************************************************************/
+
+
+@deflib rstdl
+
+
+/**************************************************************************
+ *
+ * 	What is this library for?
+ *
+ * The idea is to debug critical program structures intensively without
+ * having to write extensive debugging code each time. This covers:
+ * - memory allocations with malloc & Co
+ * - memory allocations with MemAlloc and their use (Lock, Unlock ..)
+ * - locking / unlocking HugeArrays
+ * - locking / unlocking VMBlocks
+ * - outputting debugging messages to a file.
+ *
+ *
+ *	Concept:
+ *
+ * At its core, some memory is allocated before and after the actual memory
+ * block whenever memory is requested. This is invisible to the calling program,
+ * but the library can detect whether the program has written beyond the
+ * requested area and immediately report an error.
+ * For HugeArrays and VMBocks, an extra memory block is allocated internally;
+ * the data is copied into it before access to check for overflows.
+ * HugeArrays are also checked for arrays locked multiple times and
+ * indices that are too large.
+ *
+ *
+ *	Usage
+ *
+ * 1. Copy debugcfg.g_oh as debugcfg.goh into your project folder.
+ * 2. Define a global variable of type DebugData and initialize
+ *    this variable in the code: memset(&myDebugData, 0, sizeof(DebugData));
+ *    For logging to a file, define an analogous variable of type
+ *    ErrorLogFileData.
+ * 3. Adapt debugcfg.goh to your local setup, especially
+ *    the DEBUGDATAPTR and DEBUGDATAPTR macros.
+ *    More details are described in debugcfg.goh (there are only a few).
+ * 4. Enable the debugging code (#define DEBUG_MEM_BLOCKS etc.) as needed.
+ * 5. Use the debugging macros instead of the original routines in the code, e.g.
+ *	EMalloc() 	etc. instead of malloc()
+ *	HALock() 	etc. instead of HugeArrayLock()
+ *	XmemLock() 	etc. instead of MemLock(mh)
+ *	X_vmLock() / X_vmUnlock() instead of VMLock, VMUnlock
+ *    Use the DebugLog~ routines as needed.
+ *
+ *
+ *	Known problems
+ *
+ * - The copying mechanism described in the concept means that, for the
+ *   debugging MemLock / VMLock routines, the returned pointer to the data
+ *   does not point into the memory block of the returned MemHandle.
+ *   This can cause problems if the code relies on that, but it is
+ *   necessary, for example, to use VMDirty().
+ *
+ *
+ *	Important:
+ *	-------
+ *	Set all DebugFlags to zero for a final release (performance!)
+ *
+ *
+ * 	Was soll diese Library?
+ *
+ * Die Idee ist, kritische Programmstrukturen intensiv zu debuggen, ohne
+ * jedes Mal extensiv Debugging-Code schreiben zu müssen. Das betrifft:
+ * - Speicheranforderungen mit malloc & Co
+ * - Speicheranforderungen mit MemAlloc und deren Nutzung (Lock, Unlock ..)
+ * - Locken / Unlocken von HugeArrays
+ * - Locken / Unlocken von VMBlocks
+ * - Ausgabe von Debugging-Meldungen in eine Datei.
+ *
+ *
+ *	Konzept:
+ *
+ * Im Kern wird beim Anforden von Speicher immer etwas Speicher vor unter hinter
+ * dem eigentlichen Speicherblock angefordert. Das ist für das aufrufendee Programm
+ * nicht sichbar, die Library kann aber erkennen, ob das programm über den angeforderten
+ * Bereich hinaus geschrieben hat und dann sofort eine Fehlermeldung ausgeben.
+ * Bei HugeArrays und VMBocks wird intern ein extra Speicherblock angefordert, in den
+ * die Daten vor dem ZUgriff kopiert werden, um den Überlaufcheck zu machen.
+ * Bei HugeArrays erfolgt außerdem ein Test auf mehrfach gelockte Array und
+ * zu große Indizes.
+ *
+ *
+ *	Benutzung
+ *
+ * 1. Kopieren der debugcfg.g_oh als debugcfg.goh in ihren Projektordner
+ * 2. Definieren einer globalen Variablen vom Typ DebugData und Initialisieren
+ *    dieser Variablen im Code: memset(&myDebugData, 0, sizeof(DebugData));
+ *    Für das Logging in ene Datei braucht man analog eine Variable vom
+ *    Typ ErrorLogFileData
+ * 3. Anpassen der debugcfg.goh an ihre lokalen Gegebenheiten, insbesondere
+ *    der Macros DEBUGDATAPTR und DEBUGDATAPTR
+ *    Weitere Dinge sind in der debugcfg.goh beschrieben (es sind nur wenige)
+ * 4. Aktivieren des Debuggingcodes (#define DEBUG_MEM_BLOCKS usw) nach Bedarf
+ * 5. Im Code die Debugging-Macros statt der originalen Routinen verwenden, z.B.
+ *	EMalloc() 	usw. statt malloc()
+ *	HALock() 	usw. statt HugeArrayLock()
+ *	XmemLock() 	usw. statt MemLock(mh)
+ *	X_vmLock() / X_vmUnlock() statt VMLock, VMUnlock
+ *    Verwenden der DebugLog~ Routinen, bei Bedarf
+ *
+ *
+ *	Bekannte Probleme
+ *
+ * - Der im Konzept beschriebene Kopiermechanismus führt dazu, dass bei
+ *   den Debugging-MemLock / VMLock Routinen der zurückgegeben Pointer
+ *   auf die Daten nicht in den Speicherblock des zurückgegebene MemHandles
+ *   zeigt. Dass kann Probleme machen, wenn der Code sich darauf verlässt, ist
+ *   aber notwendig, damit man z.B. VMDirty() benutzen kann.
+ *
+ *
+ *	Wichtig:
+ *	-------
+ *	Setzen Sie für eine finale Release alle Debugflags auf Null (Performance!)
+ *
+ **************************************************************************/
+
+
+#ifndef RS_EXPORT
+#define RS_EXPORT _export _pascal
+#endif
+
+#define EXPORT RS_EXPORT
+
+
+
+/**************************************************************************
+ *
+ * 	Debugging the TDL library
+ *
+ * 	Debugging der TDL-Library
+ *
+ **************************************************************************/
+
+
+/*--------------------- TDLSetDebugText ---------------------
+ *	Task: Set a text object to which the TDL library itself
+ *		can output debugging messages.
+ *		Used for debugging the TDL code.
+ *
+ *	Aufgabe: Sezt ein Textobjekt, in das die TDL Library selbst
+ *		Debugging-Meldungen ausgeben kann
+ *		Dient dem Debuggen des TDL-Codes
+ ---------------------------------------------------------------------------*/
+extern void RS_EXPORT TDLSetDebugText(optr text);
+
+
+
+
+/**************************************************************************
+ *
+ * 	All debugging routines in the library expect a (global)
+ *	pointer to a DebugData structure containing
+ *	the information needed to manage the debugging data.
+ *	Error-tracking log file data has its own structure.
+ *
+ * 	Alle Debugging-Routinen der Libary erwarten einen (globalen)
+ *	Pointer auf eine DebugData-Struktur, in der
+ *	die zur Verwaltung der Debugging-Daten nötigen Infos stehen.
+ *	Fehlertracking-Logfile-daten haben eine eigene Struktur.
+ *
+ **************************************************************************/
+typedef struct {
+	/* DebugMalloc & Co need a pointer to a linked list
+	 * and a counter for the number of list elements.
+	 *
+	 * von DebugMalloc & Co wird ein Zeiger auf eine verkettete Liste
+	 * und eine Counter für die Anzahl dr Listenelemente benötigt */
+	byte	*memChain;
+	word	blockCount;
+
+	/* In addition to memChain above, the MemBlock and Huge-Array debugging
+	 * routines each use an optr to register the handles.
+	 *
+	 * Die MemBlock und Huge-Array Debugging Routinen verwenden neben der
+	 * memChain oben je einen optr für das Registrieren der Handles */
+	optr	haRegisterList;
+	optr	mhRegisterList;
+
+
+	/* ! When implementing new routines that use additional fields,
+	 * they can be added here, but the routines must be listed in the GP
+	 * after another incminor.
+	 *
+	 * ! Wenn neue Routinen implementiert werden, die weitere Felder
+	 * verwenden, können diese hier angefügt werden, die Routinen müssen
+	 * aber in der GP hinter einem weiteren incminor stehen. */
+
+	} DebugData;
+
+
+/**************************************************************************
+ *
+ * 	Error tracking uses a separate structure for the log file.
+ *	Logs are stored in SP_TOP\ErrLogs.
+ *
+ * 	Eine Log-Datei zum Fehlertracking verwendet eine eigene Struktur
+ *	Logs werden in SP_TOP\ErrLogs gespeichert
+ *
+ **************************************************************************/
+typedef struct {
+	/* Log file, usable for error tracking
+	 * LogFile, für Fehlertracking verwendbar */
+	char fileName[15];	/* DOS convention: 8+1+3 + 0x00 + reserve
+						 * DOS-Konventionen: 8+1+3 + 0x00 + Reserve */
+	int  einrueck;		/* For structured output: placeholders before
+						 * für strukturiete Augabe: Platzhalter vor */
+				/* the actual text
+				 * eigentlichem Text */
+
+	} ErrorLogFileData;
+
+
+/*###########################################################################
+ #      Brief description of routines and classes
+ #      Kurzbeschreibung der Routinen und Klassen
+ ###########################################################################
+#extern void RS_EXPORT SomeRoutine(char * line);
+
+/****************************************************************************
+ *      malloc - with zeroing and debugging
+ *      malloc - mit ZeroSetzen und Debugging
+ ***************************************************************************
+
+/*---------------------	DebugMalloc -------------------------------*
+ * 	Task:           Allocate a memory block
+ *
+ * 	Aufgabe:        Anfordern eines Speicherblocks
+ *----------------------------------------------------------------------*/
+extern void* RS_EXPORT DebugMalloc(DebugData *debugData, word size);
+
+/*---------------------	DebugFree -------------------------------*
+ * 	Task:           Free a memory block
+ *			With various error checks
+ *
+ * 	Aufgabe:        Freigeben eines Speicherblocks
+ *			Mit diversen Fehlerkontrollen
+ *----------------------------------------------------------------------*/
+extern void RS_EXPORT DebugFree(DebugData *debugData, void *memPtr, char *errorText);
+
+/*---------------------	DebugFreeAll -------------------------------*
+ * 	Task:           Free all memory blocks that are still allocated
+ *			With various error checks; calls DebugFree for this
+ *
+ * 	Aufgabe:        Alle noch belegten Speicherblöcke freigeben
+ *			Mit diversen Fehlerkontrollen, ruft dazu DebugFree
+ *----------------------------------------------------------------------*/
+extern void RS_EXPORT DebugFreeAll(DebugData *debugData, char *errorText);
+
+/****************************************************************************
+ *      HugeArray debugging routines
+ *      HugeArray-Debugging Routinen
+ ***************************************************************************
+
+/*------------- Debug_HA-Routinen --------------------------------------
+ * Task:        Debugging routines for HugeArray routines
+ *
+ * Aufgabe:     Debugging-Routinen der HugeArray-Routinen
+ *---------------------------------------------------------------------*/
+extern dword RS_EXPORT Debug_HALock(DebugData *debugData, VMFileHandle vmFile, VMBlockHandle vmBlock,
+		dword elemNum, void **elemPtr, word *size);
+extern void RS_EXPORT Debug_HADirty(void *memPtr, char *info);
+extern void RS_EXPORT Debug_HAUnlock(DebugData *debugData, void *memPtr, char *info);
+extern void RS_EXPORT Debug_HAResize(VMFileHandle vmFile, VMBlockHandle vmBlock, dword index, word newSize);
+
+/*------------- Debug_HAFreeArrayList --------------------------------------
+ * Task:        Free the array register list. The list must not contain any
+ *		elements, otherwise I still have a HugeArray locked.
+ *
+ * Aufgabe:     Array-RegisterList freigeben. Die Liste darf keine Elemente mehr
+ *		enthalten, sonst habe ich noch ein HugeArry glockt
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_HAFreeArrayList(DebugData *debugData, char *wo);
+
+
+/****************************************************************************
+ *      MemBlock debugging routines
+ *      MemBlock Debugging Routinen
+ ***************************************************************************
+
+
+/*------------- Debug_memAlloc --------------------------------------
+ * Task:        MemAlloc with memory debugging
+ *
+ * Aufgabe:     MemAlloc mit Speicher-Debugging
+ *---------------------------------------------------------------------*/
+extern MemHandle RS_EXPORT Debug_memAlloc(DebugData *debugData, word byteSize, HeapFlags hfFlags, HeapAllocFlags haFlags);
+
+/*------------- Debug_memReAlloc --------------------------------------
+ * Task:        MemReAlloc with memory debugging
+ *
+ * Aufgabe:     MemReAlloc mit Speicher-Debugging
+ *---------------------------------------------------------------------*/
+extern MemHandle RS_EXPORT Debug_memReAlloc(DebugData *debugData,
+		MemHandle mh, word byteSize, HeapAllocFlags haFlags);
+
+
+/*------------- Debug_memLock --------------------------------------
+ * Task:        MemLock with memory debugging
+ *		The block is "registered" when it is locked for the first time.
+ *		A pointer to the copy is returned instead of a pointer
+ *		to the locked block.
+ *
+ * Aufgabe:     MemLock mit Speicher-Debugging
+ *		Der Block wird "registstriert", wenn er erstmalig gelockt wird
+ *		Statt des Zeigers auf den gelokten Block wird ein Zeiger
+ *		auf die Kopie zurückgegeben
+ *---------------------------------------------------------------------*/
+extern void* RS_EXPORT Debug_memLock(DebugData *debugData, MemHandle mh);
+
+/*------------- Debug_memDeref --------------------------------------
+ * Task:        MemDeref with memory debugging
+ * Other:		A pointer to the copy is returned instead of a
+ *		pointer to the locked block.
+ *
+ * Aufgabe:     MemDeref mit Speicher-Debugging
+ * Sonstiges:	Statt des Zeigers auf den gelockten Block wird ein
+ *		Zeiger auf die Kopie zurückgegeben
+ *---------------------------------------------------------------------*/
+extern void* RS_EXPORT Debug_memDeref(DebugData *debugData, MemHandle mh);
+
+/*------------- Debug_memUnlock --------------------------------------
+ * Task:	MemUnlock with memory debugging
+ *
+ * Aufgabe:	MemUnlock mit Speicher-Debugging
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_memUnlock(DebugData *debugData, MemHandle mh, char *info);
+
+/*------------- Debug_memFree --------------------------------------
+ * Task:        MemFree with memory debugging
+ *
+ * Aufgabe:     MemFree mit Speicher-Debugging
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_memFree(DebugData *debugData, MemHandle mh, char *info);
+
+/*------------- Debug_memFreeRegisterList --------------------------------------
+ * Task:        Free the register list. The list must not contain any
+ *		elements, otherwise I have not freed a memory block somewhere.
+ *
+ * Aufgabe:     Registerlist freigeben. Die Liste darf keine Elemente mehr
+ *		enthalten, sonst habe ich irgendwo einen Speicherblock nicht
+ *		freigegeben.
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_memFreeRegisterList(DebugData *debugData, char *wo);
+
+
+/*------------- Debug_LMemDeref --------------------------------------
+ * Task:        LMemDeref with chunk check
+ *
+ * Aufgabe:     LMemDeref mit Check des Chunks
+ *---------------------------------------------------------------------*/
+extern void* RS_EXPORT Debug_LMemDeref(optr op);
+
+/*------------- Debug_LMemDerefHandles --------------------------------------
+ * Task:        Debug_LMemDerefHandles with chunk check
+ *
+ * Aufgabe:     Debug_LMemDerefHandles mit Check des Chunks
+ *---------------------------------------------------------------------*/
+extern void* RS_EXPORT Debug_LMemDerefHandles(MemHandle mh, ChunkHandle ch);
+
+
+
+/****************************************************************************
+ *      VM block debugging routines
+ *      VM-Block Debugging Routinen
+ ***************************************************************************/
+
+
+/*------------- Debug_vmLock --------------------------------------
+ * Task:        VMLock with memory debugging
+ *		The block is "registered" when it is locked for the first time.
+ *		A pointer to the copy is returned instead of a pointer
+ *		to the locked block.
+ *
+ * Aufgabe:     VMLock mit Speicher-Debugging
+ *		Der Block wird "registstriert", wenn er erstmalig gelockt wird
+ *		Statt des Zeigers auf den gelockten Block wird ein Zeiger
+ *		auf die Kopie zurückgegeben
+ *---------------------------------------------------------------------*/
+extern void* RS_EXPORT Debug_vmLock(DebugData *debugData, VMFileHandle file, VMBlockHandle block, MemHandle *mhPtr);
+
+/*------------- Debug_vmUnlock --------------------------------------
+ * Task:	VMUnlock with memory debugging
+ *
+ * Aufgabe:	VMUnlock mit Speicher-Debugging
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_vmUnlock(DebugData *debugData, MemHandle mh);
+
+
+/****************************************************************************
+ *      Debugging log file routines
+ *	a log file in which debugging information can be written
+ *
+ *      Debugging Log-File Routinen
+ *	eine log-datei, in der debugging-Infos geschrieben werden können
+ ***************************************************************************/
+
+/*------------- Debug_clearLog --------------------------------------
+ * Task:	Delete the error-tracking log and save the old one (nameOfOldFile)
+ *
+ * Aufgabe:	Fehlertracking-Log löschen und altes sichern (nameOfOldFile)
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_clearLog(ErrorLogFileData *logData, char *nameOfOldFile);
+
+/*------------- Debug_writeToLog --------------------------------------
+ * Task:	Write text to the error-tracking log
+ *
+ * Aufgabe:	Text in Fehlertracking-Log schreiben
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_writeToLog(ErrorLogFileData *logData, char *logText, int deltaEinrueck);
+
+/*------------- Debug_writeToLog1 --------------------------------------
+ * Task:	Write text + 2 words to the error-tracking log
+ *
+ * Aufgabe:	Text + 2 words in Fehlertracking-Log schreiben
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_writeToLog1(ErrorLogFileData *logData, char *logText, word p1, int deltaEinrueck);
+
+
+/*------------- Debug_writeToLog1DW --------------------------------------
+ * Task:	Write text + dwords to the error-tracking log
+ *
+ * Aufgabe:	Text +  dwords in Fehlertracking-Log schreiben
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_writeToLog1DW(ErrorLogFileData *logData, char *logText, dword p1, int deltaEinrueck);
+
+/*------------- Debug_writeToLog2 --------------------------------------
+ * Task:	Write text + 2 words to the error-tracking log
+ *
+ * Aufgabe:	Text + 2 words in Fehlertracking-Log schreiben
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_writeToLog2(ErrorLogFileData *logData, char *logText, word p1, word p2, int deltaEinrueck);
+
+
+/*------------- Debug_writeToLog2DW --------------------------------------
+ * Task:	Write text + 2 dwords to the error-tracking log
+ *
+ * Aufgabe:	Text + 2 dwords in Fehlertracking-Log schreiben
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_writeToLog2DW(ErrorLogFileData *logData, char *logText, dword p1, dword p2, int deltaEinrueck);
+
+
+
+
+/*###########################################################################
+ #      End of the library
+ #      Ende der Library
+ ###########################################################################*/
+
+
+@endlib
+
