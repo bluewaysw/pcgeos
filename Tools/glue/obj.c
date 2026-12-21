@@ -367,7 +367,7 @@ ObjIntTypeEqual(word	    t1,
  *
  ***********************************************************************/
 int
-ObjTypedefEqual (void *base, ObjType *tdef, VMHandle f2, void *t2Base,
+ObjTypedefEqual (VMHandle f1, ObjType *tdef, VMHandle f2, void *t2Base,
 		 word t2, int *result)
 {
     ID	    	    id = OTYPE_STRUCT_ID(tdef);
@@ -375,19 +375,35 @@ ObjTypedefEqual (void *base, ObjType *tdef, VMHandle f2, void *t2Base,
     word    	    off;
     int	    	    i, retval = 1;
 
+    /*
+     * The ID is only valid in the file that holds the descriptor. Map it to
+     * the output file before looking there, else it names an arbitrary string.
+     */
+    if (f1 != symbols) {
+	id = ST_Dup(f1, id, symbols, strings);
+    }
+
     *result = 1;  /* assume things will go to plan */
     for (i = 0; i < seg_NumSegs; i++) {
 	if (Sym_Find(symbols, seg_Segments[i]->syms, id, &block, &off,
 		     FALSE))
 	{
+	    ObjSymHeader	*osh;
 	    ObjSym  	*sym;
 
-	    sym = (ObjSym *)((genptr)VMLock(symbols, block,
-					    (MemHandle *)NULL)+off);
+	    osh = (ObjSymHeader *)VMLock(symbols, block, (MemHandle *)NULL);
+	    sym = (ObjSym *)((genptr)osh+off);
 	    if (sym->type == OSYM_TYPEDEF)
 	    {
+		/*
+		 * The typedef's type lies in the type block that goes with
+		 * the typedef's own symbol block.
+		 */
+		void	*base = VMLock(symbols, osh->types, (MemHandle *)NULL);
+
 		*result = Obj_TypeEqual(symbols, base, sym->u.typeDef.type,
 				       f2, t2Base, t2);
+		VMUnlock(symbols, osh->types);
 		retval = 1;
 	    }
 	    else
@@ -524,13 +540,13 @@ Obj_TypeEqual(VMHandle	f1, 	    /* VM file containing any IDs for type1 */
 	if (OTYPE_IS_STRUCT(type1->words[0]) &&
 	    !OTYPE_IS_STRUCT(type2->words[0]))
 	{
-	    if (ObjTypedefEqual(t1Base, type1, f2, t2Base, t2, &retval))
+	    if (ObjTypedefEqual(f1, type1, f2, t2Base, t2, &retval))
 		return retval;
 	}
 	else if (!OTYPE_IS_STRUCT(type1->words[0]) &&
 	     OTYPE_IS_STRUCT(type2->words[0]))
 	{
-	    if (ObjTypedefEqual(t2Base, type2, f1, t1Base, t1, &retval))
+	    if (ObjTypedefEqual(f2, type2, f1, t1Base, t1, &retval))
 		return retval;
 	}
 
