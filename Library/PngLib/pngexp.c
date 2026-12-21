@@ -476,10 +476,6 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
             byte bit = 0x80;        /* bit of the current pixel in mask and MONO bytes */
             RGBValue *color;
 
-            /* Without PackBits the filters read the row in the HugeArray */
-            /* element: it must hold the full GEOS row */
-            EC_ERROR_IF(!isPackBits && (scanlineSize < unpackedRowBytes), -1);
-
             if (isPackBits)
             {
                 if (!unpackPackBits(rowPtr, scanlineSize, unpackedScanlinePtr, (word)unpackedRowBytes))
@@ -490,6 +486,15 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
                 }
 
                 rowPtr = unpackedScanlinePtr;
+            }
+            else if (scanlineSize < unpackedRowBytes)
+            {
+                /* Without PackBits the filters read the row in the HugeArray */
+                /* element: it must hold the full GEOS row. Else they read */
+                /* after the element (in PM possibly after the segment limit). */
+                HugeArrayUnlock(scanlinePtr);
+                stat = PE_INVALID_BITMAP;
+                break;
             }
 
             /* A GEOS row with mask is [mask][pixels]. Mask and MONO pixels */

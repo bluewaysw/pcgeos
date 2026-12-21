@@ -126,6 +126,9 @@ EC( ECCheckFileHandle(file);)
     /* The caller gets a table only on success. tableH == NullHandle means "no IHDR seen yet". */
     *idatChunksHan = NullHandle;
 
+    /* A file without IDAT chunk gives 0, not a count that is not set */
+    *idatNumChunks = 0;
+
     /* Length 0 means "no PLTE chunk" for pngImportHandlePalette */
     plteChunk->length = 0;
     plteChunk->chunkPos = 0;
@@ -444,6 +447,11 @@ EC( ECCheckBounds(state);)
         if (offset == rowSize)
         {
             state->rowBufferOffset = 0;
+
+            /* PNG defines the filter types 0..4 only: other values are a decode error */
+            if (state->currentRow[-1] > PNG_FILTER_PAETH)
+                return -1;
+
             unfilterRow(state->currentRow[-1], state->currentRow, state->previousRow, (word)state->bytesPerPixel, rowSize - 1);
             memcpy(state->previousRow, state->currentRow, rowSize - 1);
             ++state->lineNo;  /* NOT zero-based */
@@ -1355,8 +1363,8 @@ static void _pascal unfilterRow(byte filter, unsigned char *data, unsigned char 
             break;
 
         default:
-            /* PNG_FILTER_NONE: data is already in place. Invalid filter type: */
-            /* the data stays as it is, as before. */
+            /* PNG_FILTER_NONE: data is already in place. The caller rejects */
+            /* invalid filter types (pngImportGetNextIDATScanline). */
             break;
     }
 }
