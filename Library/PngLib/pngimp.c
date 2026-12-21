@@ -117,7 +117,10 @@ int _pascal _export pngImportProcessChunks(FileHandle file, pngIHDRData* ihdrDat
     unsigned long lineSize;
     MemHandle tableH = NullHandle;  /* IDAT chunk table, given to the caller at IEND */
 
-    EC_ERROR_IF((ihdrData == NULL) || (idatChunksHan == NULL) || (idatNumChunks == NULL) || (plteChunk == NULL), -1);
+EC( ECCheckBounds(ihdrData);)
+EC( ECCheckBounds(idatChunksHan);)
+EC( ECCheckBounds(idatNumChunks);)
+EC( ECCheckBounds(plteChunk);)
 EC( ECCheckFileHandle(file);)
 
     /* The caller gets a table only on success. tableH == NullHandle means "no IHDR seen yet". */
@@ -249,7 +252,7 @@ void _pascal _export pngImportInitIDATProcessingState(pngIDATState* state, FileH
     unsigned long allocSize;
     pngIDATChunkEntry* idatChunks;
 
-    EC_ERROR_IF(state == NULL, -1);
+EC( ECCheckBounds(state);)
 EC( ECCheckFileHandle(file);)
     /* NullHandle is a permitted failure case (see below), thus check only other values */
 EC( if (idatChunksHan != NullHandle) ECCheckMemHandle(idatChunksHan);)
@@ -356,7 +359,7 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
     word want;           /* bytes that the inflate call can give */
     int ret;             /* return value of inflate */
 
-    EC_ERROR_IF(state == NULL, -1);
+EC( ECCheckBounds(state);)
 
     /* The init failed (no memory or no zlib stream) */
     if (state->previousRow == NULL)
@@ -477,7 +480,7 @@ static int _pascal nextIDATChunk(pngIDATState* state)
 
 void _pascal _export pngImportCleanupIDATProcessingState(pngIDATState* state)
 {
-    EC_ERROR_IF(state == NULL, -1);
+EC( ECCheckBounds(state);)
 
     /* After a failed init some handles are NullHandle. inflateEnd is safe */
     /* also when inflateInit2 failed. */
@@ -586,9 +589,14 @@ BMFormat _pascal _export pngImportWhatOutputFormat(unsigned char colorType, unsi
 {
     BMFormat output = 0;
 
+    Boolean threshold;
+
+    /* pngAlphaTransform is optional: NULL means the defaults */
+EC( if (pngAlphaTransform != (void*) 0) ECCheckBounds(pngAlphaTransform);)
+
     /* Only the threshold method adds a mask. Without transform data the */
     /* default is PNG_AT_BLEND (see pngImportApplyGEOSFormatTransformations). */
-    Boolean threshold = (pngAlphaTransform != (void*) 0) && (pngAlphaTransform->method == PNG_AT_TRESHOLD);
+    threshold = (pngAlphaTransform != (void*) 0) && (pngAlphaTransform->method == PNG_AT_TRESHOLD);
 
     switch (colorType)
     {
@@ -704,11 +712,17 @@ EC( ECVMCheckVMFile(vmFile);)
 /* transform the original bitmap data for the target GEOS format */
 void _pascal _export pngImportApplyGEOSFormatTransformations(pngIDATState* state, pngAlphaTransformData* pngAlphaTransform)
 {
-    unsigned char colorType = state->ihdr.colorType;
-    unsigned char bitDepth = state->ihdr.bitDepth;
+    unsigned char colorType;
+    unsigned char bitDepth;
     RGBValue blendColor;
 
-    EC_ERROR_IF(state == NULL, -1);
+    /* Check the pointers before the first access. pngAlphaTransform is */
+    /* optional: NULL means the defaults. */
+EC( ECCheckBounds(state);)
+EC( if (pngAlphaTransform != (void*) 0) ECCheckBounds(pngAlphaTransform);)
+
+    colorType = state->ihdr.colorType;
+    bitDepth = state->ihdr.bitDepth;
 
     /* Convert any 16-bit channel data to 8-bit, we don't support more than 8-bit per Channel */
     if (bitDepth == 16)
@@ -764,6 +778,7 @@ void _pascal _export pngImportWriteScanlineToBitmap(VMFileHandle vmFile, VMBlock
 
 EC( ECVMCheckVMFile(vmFile);)
 EC( ECVMCheckVMBlockHandle(vmFile, vmBlock);)
+EC( ECCheckBounds(rowData);)
 
     HugeArrayLock(
         vmFile,
@@ -843,7 +858,7 @@ void _pascal _export pngConvert16BitLineTo8Bit(unsigned char *line, unsigned lon
     word samples;
     Boolean scale257;
 
-    EC_ERROR_IF(line == NULL, -1);
+EC( ECCheckBounds(line);)
 
     /* Check if the bitDepth is 16 bits. If not, return as this function only handles 16-bit channels. */
     if (bitDepth != 16)
@@ -937,7 +952,7 @@ void _pascal _export pngAlphaChannelBlend(unsigned char *data, unsigned long wid
     word n = (word)width;      /* the row is in one segment, thus width fits in 16 bits */
     word a, na, t;
 
-    EC_ERROR_IF(data == NULL, -1);
+EC( ECCheckBounds(data);)
 
     /* RGBA (Truecolor with alpha). dst moves 3 bytes, src 4 bytes per pixel: */
     /* each byte is read before it is written. */
@@ -1021,7 +1036,7 @@ void _pascal _export pngAlphaChannelToMask(
     MemHandle       maskHan;
     unsigned char  *mask;
 
-    EC_ERROR_IF(data == NULL, -1);
+EC( ECCheckBounds(data);)
 
     /* Only RGBA and GREY+ALPHA have alpha to convert. */
     if (!((colorType == PNG_COLOR_TYPE_RGBA) ||
@@ -1128,7 +1143,7 @@ void _pascal _export pngPad1BitTo4Bit(unsigned char *input, unsigned int width, 
     word j = (width >> 1) + (width & 1);
     unsigned char in;
 
-    EC_ERROR_IF(input == NULL, -1);
+EC( ECCheckBounds(input);)
 
     /* Apply only to paletted colorTypes and only if bitDepth is 1. */
     /* we don't need to convert PNG_COLOR_TYPE_GREY at 1-bit, as this is MONO */
@@ -1164,7 +1179,7 @@ void _pascal _export pngPad2BitTo4Bit(unsigned char *input, unsigned int width, 
     word j = (width >> 1) + (width & 1);
     unsigned char in;
 
-    EC_ERROR_IF(input == NULL, -1);
+EC( ECCheckBounds(input);)
 
     /* Apply only to paletted or grayscale colorTypes and only if bitDepth is 2 */
     if (((colorType != PNG_COLOR_TYPE_PALETTE) && (colorType != PNG_COLOR_TYPE_GREY)) || (bitDepth != 2))

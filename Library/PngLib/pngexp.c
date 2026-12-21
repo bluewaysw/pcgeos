@@ -879,7 +879,9 @@ static void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr,
     dword bestSum = 0xFFFFFFFFUL;
     dword sum;
 
-    EC_ERROR_IF((scanlinePtr == NULL) || (filteredScanlinePtr == NULL) || (prevScanlinePtr == NULL), -1);
+EC( ECCheckBounds(scanlinePtr);)
+EC( ECCheckBounds(filteredScanlinePtr);)
+EC( ECCheckBounds(prevScanlinePtr);)
     EC_ERROR_IF((pixelWidth == 0) || (pixelWidth > scanlineSize), -1);
 
     /* The first filter with the lowest sum wins */
@@ -917,7 +919,8 @@ static Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineS
     int ret = 0;
     word compressedSize = 0;
 
-    EC_ERROR_IF((zstrm == NULL) || (outBuffer == NULL), -1);
+EC( ECCheckBounds(zstrm);)
+EC( ECCheckBounds(outBuffer);)
 
     /* Set input for deflation */
     zstrm->next_in = (byte *)filteredScanlinePtr;
