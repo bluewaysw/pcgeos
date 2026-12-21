@@ -271,7 +271,7 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
     byte *outBuffer;
     byte *filteredScanlinePtr;
     byte *prevScanlinePtr;
-    byte *pngScanlinePtr;
+    byte *pngScanlinePtr = (byte *)0;  /* only with mask */
     byte *unpackedScanlinePtr;
     word channels;
     word pixelWidth;
@@ -412,10 +412,17 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
         goto exit;
     }
 
-    pngScanlineHan = MemAlloc((word)pngRowBytes, HF_SWAPABLE, HAF_ZERO_INIT);
-    if (!pngScanlineHan) {
-        stat = PE_OUT_OF_MEMORY;
-        goto exit;
+    /* Only a bitmap with mask needs a PNG row buffer: the conversion to */
+    /* GREY_ALPHA or RGBA writes the PNG pixels there. Without mask the */
+    /* GEOS pixels are the PNG pixels, and the filters read the GEOS row. */
+    if (hasMask)
+    {
+        pngScanlineHan = MemAlloc((word)pngRowBytes, HF_SWAPABLE, HAF_ZERO_INIT);
+        if (!pngScanlineHan) {
+            stat = PE_OUT_OF_MEMORY;
+            goto exit;
+        }
+        pngScanlinePtr = MemLock(pngScanlineHan);
     }
 
     /* Output buffer of deflate: one for the whole image, not one per row */
@@ -429,7 +436,6 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
     /* MemLock cannot fail. */
     filteredScanlinePtr = MemLock(filteredScanlineHan);
     prevScanlinePtr = MemLock(prevScanlineHan);
-    pngScanlinePtr = MemLock(pngScanlineHan);
     outBuffer = MemLock(outBufferHan);
 
     /* Initiate IDAT chunk */
@@ -465,6 +471,7 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
             byte *maskPtr;
             byte *src;
             byte *dst = pngScanlinePtr;
+            byte *pngRow = pngScanlinePtr; /* PNG pixels of this row, for the filters */
             word n = (word)width;   /* pngRowBytes <= 0xFFFF, thus width fits in 16 bits */
             byte bit = 0x80;        /* bit of the current pixel in mask and MONO bytes */
             RGBValue *color;
@@ -489,8 +496,9 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
             /* Each format has its own loop: no format test per pixel */
             if (!hasMask)
             {
-                /* GREY, PALETTE and RGB: the GEOS pixels are the PNG pixels */
-                memcpy(dst, src, (word)pngRowBytes);
+                /* GREY, PALETTE and RGB: the GEOS pixels are the PNG pixels. */
+                /* The filters read them in the GEOS row: no copy. */
+                pngRow = src;
             }
             else if (bitform == BMF_MONO)
             {
@@ -559,21 +567,27 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
                 }
             }
 
-            /* The PNG row buffer has all data: unlock the source row now, */
-            /* not after filter and deflate. */
-            HugeArrayUnlock(scanlinePtr);
-
             /* Apply best PNG filter using prepared PNG scanline data */
-            filterScanline(pngScanlinePtr, filteredScanlinePtr, prevScanlinePtr, (word)pngRowBytes, pixelWidth);
+            filterScanline(pngRow, filteredScanlinePtr, prevScanlinePtr, (word)pngRowBytes, pixelWidth);
 
-            /* This row is the previous row of the next iteration: swap the */
-            /* buffers instead of a copy. Both have pngRowBytes, and the next */
-            /* row overwrites the whole PNG row buffer. */
+            /* This row is the previous row of the next iteration */
+            if (!hasMask)
             {
+                /* Copy the GEOS pixels before the unlock of the GEOS row */
+                memcpy(prevScanlinePtr, pngRow, (word)pngRowBytes);
+            }
+            else
+            {
+                /* Swap the buffers instead of a copy. Both have pngRowBytes, */
+                /* and the next row overwrites the whole PNG row buffer. */
                 byte *swapPtr = prevScanlinePtr;
                 prevScanlinePtr = pngScanlinePtr;
                 pngScanlinePtr = swapPtr;
             }
+
+            /* The filtered row has all data: unlock the source row now, */
+            /* not after deflate. */
+            HugeArrayUnlock(scanlinePtr);
 
             /* Deflate and append to IDAT chunk */
             if (!deflateScanline(filteredScanlinePtr, (word)scanlineSizeWithFilterByte, &zstrm, file, &idatChunkSize, &crc, Z_NO_FLUSH, outBuffer))
@@ -663,8 +677,11 @@ static void _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, wo
 {
     byte *left = in;        /* byte one pixel to the left of in */
     byte *upLeft = prev;    /* byte above left */
+    byte *dst;              /* out for the asm blocks (in and out are mnemonics) */
     word n;
     byte v;
+    byte a, b, c;           /* Paeth: left, up, upLeft */
+    sword pa, pb, pc;       /* Paeth: distances */
 
     *out++ = filter;
 
@@ -694,26 +711,56 @@ static void _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, wo
     switch (filter)
     {
         case PNG_FILTER_NONE:
-            while (n--)
-            {
-                v = *in++;
-                *out++ = v;
-            }
+            /* The bytes stay as they are: one block copy */
+            memcpy(out, in, n);
             break;
 
         case PNG_FILTER_SUB:
-            while (n--)
-            {
-                v = *in++ - *left++;
-                *out++ = v;
+            /* 8086 asm for:                                     */
+            /*   while (n--) *out++ = *in++ - *left++;           */
+            /* in = left + pixelWidth, in the same block.        */
+            dst = out;
+            _asm {
+                push    ds
+                lds     si, left            /* DS:SI = left */
+                les     di, dst             /* ES:DI = out */
+                mov     bx, pixelWidth
+                add     si, bx              /* DS:SI = in */
+                not     bx                  /* DS:[BX+SI] = left after lodsb (-pixelWidth - 1) */
+                mov     cx, n               /* CX = n, can be 0 */
+                cld                         /* lodsb and stosb go to ascending addresses */
+                jcxz    short af_subEnd
+            af_sub:
+                lodsb                       /* AL = *in++ */
+                sub     al, [bx+si]         /* AL -= *left */
+                stosb                       /* *out++ = AL */
+                loop    af_sub
+            af_subEnd:
+                pop     ds
             }
             break;
 
         case PNG_FILTER_UP:
-            while (n--)
-            {
-                v = *in++ - *prev++;
-                *out++ = v;
+            /* Block copy, then 8086 asm, for:                   */
+            /*   while (n--) *out++ = *in++ - *prev++;           */
+            /* in and prev are in different blocks, and the 8086 */
+            /* has only DS and ES: thus out gets a copy of in.   */
+            memcpy(out, in, n);
+            dst = out;
+            _asm {
+                push    ds
+                lds     si, prev            /* DS:SI = prev */
+                les     di, dst             /* ES:DI = out, holds the in bytes */
+                mov     cx, n               /* CX = n, can be 0 */
+                cld                         /* lodsb reads ascending addresses */
+                jcxz    short af_upEnd
+            af_up:
+                lodsb                       /* AL = *prev++ */
+                sub     es:[di], al         /* *out -= AL */
+                inc     di
+                loop    af_up
+            af_upEnd:
+                pop     ds
             }
             break;
 
@@ -727,10 +774,36 @@ static void _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, wo
             break;
 
         default:                        /* PNG_FILTER_PAETH */
+            /* The export rates all filters, thus this loop runs for each */
+            /* byte of each row: the Paeth predictor is inline here, no call */
+            /* per byte. With p = a + b - c: |p - a| = |b - c|, */
+            /* |p - b| = |a - c|, |p - c| = |(b - c) + (a - c)|. The order */
+            /* of selection is the same as in the PNG specification. */
             while (n--)
             {
-                v = *in++ - paethPredictor(*left++, *prev++, *upLeft++);
-                *out++ = v;
+                a = *left++;
+                b = *prev++;
+                c = *upLeft++;
+                pa = (sword)b - c;
+                pb = (sword)a - c;
+                pc = pa + pb;
+                pa = PNG_ABS(pa);
+                pb = PNG_ABS(pb);
+                pc = PNG_ABS(pc);
+
+                if ((pa <= pb) && (pa <= pc))
+                {
+                    v = a;
+                }
+                else if (pb <= pc)
+                {
+                    v = b;
+                }
+                else
+                {
+                    v = c;
+                }
+                *out++ = *in++ - v;
             }
             break;
     }
@@ -747,9 +820,8 @@ static void _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, wo
 static dword _pascal filterCost(byte *data, word size, dword limit)
 {
     dword sum = 0;
-    word part;
+    word part = 0;          /* set in the asm block */
     word block;
-    byte v;
 
     while (size != 0)
     {
@@ -757,16 +829,31 @@ static dword _pascal filterCost(byte *data, word size, dword limit)
         block = (size < 256) ? size : 256;
         size -= block;
 
-        part = 0;
-        while (block--)
-        {
-            v = *data++;
-            if (v & 0x80)
-            {
-                v = 0 - v;      /* 0x80 (-128) stays 0x80 (128) */
-            }
-            part += v;
+        /* 8086 asm for:                                          */
+        /*   part = 0;                                            */
+        /*   while (block--) {                                    */
+        /*       v = *data++;                                     */
+        /*       part += (v & 0x80) ? (byte)(0 - v) : v;          */
+        /*   }                                                    */
+        /* block > 0. 0x80 (-128) costs 128.                      */
+        _asm {
+            push    ds
+            lds     si, data            /* DS:SI = data */
+            mov     cx, block           /* CX = block > 0 */
+            xor     dx, dx              /* DX = part */
+            cld                         /* lodsb reads ascending addresses */
+        fc_next:
+            lodsb                       /* AL = v */
+            cbw                         /* AH = 0xFF for a negative v, else 0 */
+            xor     al, ah              /* AL = |v| (~v + 1 for a negative v) */
+            sub     al, ah
+            xor     ah, ah
+            add     dx, ax              /* part += |v| */
+            loop    fc_next
+            pop     ds
+            mov     part, dx
         }
+        data += block;
 
         /* At limit or more, this filter cannot be better: stop */
         sum += part;

@@ -279,8 +279,14 @@ EC( if (idatChunksHan != NullHandle) ECCheckMemHandle(idatChunksHan);)
         (inflateInit2(&state->strm, 15) != Z_OK))
         return;
 
-    /* memory for the input data from file to zlib */
-    state->inHan = MemAlloc(PNG_CHUNK_SIZE_IN, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
+    /* One block for the previous row and the input data from file to zlib: */
+    /* [previous row: rowBytes][input: PNG_CHUNK_SIZE_IN]. Both are locked and */
+    /* unlocked at the same time, thus one handle is enough. previousRowHandle */
+    /* stays NullHandle. The previous row is needed for the PNG unfilter */
+    /* mechanism and holds only the unfiltered row bytes: no filter byte, no */
+    /* 4-bit padding. It must start as 0 (HAF_ZERO_INIT). rowBytes is at most */
+    /* PNG_MAX_SCANLINE_SIZE (checked above), thus the sum fits in 16 bits. */
+    state->inHan = MemAlloc((word)state->rowBytes + PNG_CHUNK_SIZE_IN, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
     if (state->inHan == NullHandle)
         return;
 
@@ -299,23 +305,17 @@ EC( if (idatChunksHan != NullHandle) ECCheckMemHandle(idatChunksHan);)
     }
 
     /* Allocate memory for the zlib-decoded and unfiltered current row, raw pixel data. */
-    /* pngCalcLineAllocSize adds 1 byte for the filter type byte, which is not used */
-    /* now: the filter type byte goes to bytesToRead. */
+    /* pngCalcLineAllocSize adds 1 byte for the filter type byte. It is the first */
+    /* byte of the block: currentRow starts after it (see below). */
     state->currentRowHan = MemAlloc(allocSize, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
     if (state->currentRowHan == NullHandle)
         return;
 
-    /* Allocate memory for the previous row - needed for the PNG unfilter mechanism */
-    /* It holds only the unfiltered row bytes: no filter byte, no 4-bit padding. */
-    /* rowBytes is at most PNG_MAX_SCANLINE_SIZE (checked above). */
-    state->previousRowHandle = MemAlloc((word)state->rowBytes, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
-    if (state->previousRowHandle == NullHandle)
-        return;
-
     /* All allocations are done: lock the buffers. previousRow is set last. */
-    state->in = MemLock(state->inHan);
-    state->currentRow = MemLock(state->currentRowHan);
-    state->previousRow = MemLock(state->previousRowHandle);
+    /* currentRow[-1] holds the filter type byte: zlib decodes the full */
+    /* row with one inflate call, and the pixel data starts at currentRow[0]. */
+    state->currentRow = (unsigned char *)MemLock(state->currentRowHan) + 1;
+    pngImportIDATProcessingLockHandles(state);
 
     idatChunks = MemLock(state->idatChunksHan);
     state->length = idatChunks[state->idatChunkIdx].length;
@@ -329,21 +329,23 @@ void _pascal _export pngImportIDATProcessingUnlockHandles(pngIDATState* state)
 {
     /* state->in is the locked address, no MemDeref needed */
     state->inOff = state->strm.next_in - state->in;
+
+    /* One block holds the previous row and the input data (see init) */
     MemUnlock(state->inHan);
 
     /* There is no output buffer: zlib decodes into currentRow, which */
     /* stays locked. pngImportGetNextIDATScanline sets next_out. */
-
-    MemUnlock(state->previousRowHandle);
 }
 
 /* relock the memory needed for further IDAT chunk processing */
 void _pascal _export pngImportIDATProcessingLockHandles(pngIDATState* state)
 {
-    state->in = MemLock(state->inHan);
-    state->strm.next_in = state->in + state->inOff;
+    /* One block: [previous row: rowBytes][input data] (see init) */
+    unsigned char *block = MemLock(state->inHan);
 
-    state->previousRow = MemLock(state->previousRowHandle);
+    state->in = block + (word)state->rowBytes;
+    state->strm.next_in = state->in + state->inOff;
+    state->previousRow = block;
 }
 
 /* Processing of IDAT-Chunks */
@@ -399,21 +401,11 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
         }
 
         /* zlib decodes directly into the row buffer: no output buffer and */
-        /* no copy. The filter type byte does not go to the row buffer: thus */
-        /* the pixel data starts at currentRow[0]. The struct layout is */
-        /* frozen (callers allocate it), thus the unused field bytesToRead */
-        /* keeps the filter type (low byte, little-endian). */
+        /* no copy. The row starts with the filter type byte at currentRow[-1], */
+        /* thus one inflate call can give the full row. */
         offset = (word)state->rowBufferOffset;
-        if (offset == 0)
-        {
-            state->strm.next_out = (unsigned char *)&state->bytesToRead;
-            want = 1;
-        }
-        else
-        {
-            state->strm.next_out = state->currentRow + offset - 1;
-            want = rowSize - offset;
-        }
+        state->strm.next_out = state->currentRow - 1 + offset;
+        want = rowSize - offset;
         state->strm.avail_out = want;
 
         ret = inflate(&state->strm, Z_NO_FLUSH);
@@ -438,7 +430,7 @@ int _pascal _export pngImportGetNextIDATScanline(pngIDATState* state)
         if (offset == rowSize)
         {
             state->rowBufferOffset = 0;
-            unfilterRow((byte)state->bytesToRead, state->currentRow, state->previousRow, (word)state->bytesPerPixel, rowSize - 1);
+            unfilterRow(state->currentRow[-1], state->currentRow, state->previousRow, (word)state->bytesPerPixel, rowSize - 1);
             memcpy(state->previousRow, state->currentRow, rowSize - 1);
             ++state->lineNo;  /* NOT zero-based */
             return 1;
@@ -493,22 +485,16 @@ void _pascal _export pngImportCleanupIDATProcessingState(pngIDATState* state)
     if (state->inHan != NullHandle) MemFree(state->inHan);
     if (state->currentRowHan != NullHandle) MemFree(state->currentRowHan);
     if (state->idatChunksHan != NullHandle) MemFree(state->idatChunksHan);
-    if (state->previousRowHandle != NullHandle) MemFree(state->previousRowHandle);
 }
 
 void _pascal _export pngImportHandlePalette(FileHandle file, pngPLTEChunkEntry plteChunk, VMFileHandle vmFile, VMBlockHandle vmBlock, unsigned char colorType, unsigned char bitDepth)
 {
-    RGBValue* palette;
-    char* rawPalette;
-    MemHandle paletteHan = NullHandle;
     MemHandle bmmem;
     EditableBitmap* bmblock;
-    unsigned int numColors;
-    unsigned int paletteSize;
+    word paletteSize;   /* bytes to put into the bitmap palette */
     word maxSize;       /* bytes of the bitmap palette */
-    int i;
     byte gray = 0;
-    byte step;
+    byte step = 0;      /* 0: palette from the PLTE chunk */
     byte* palPtr;
 
 EC( ECCheckFileHandle(file);)
@@ -521,40 +507,20 @@ EC( ECVMCheckVMBlockHandle(vmFile, vmBlock);)
          (bitDepth > 1)
        )
     {
-        /* Calculate the number of "colors" based on bitDepth. The grey step */
-        /* is 255 / (numColors - 1), which has no remainder. */
+        /* The grey step is 255 / (numColors - 1), which has no remainder. */
+        /* 16-bit grayscale has 256 colors too (after reduction later on). */
         if (bitDepth == 2) {
-            numColors = 4;  /* 2-bit grayscale has 4 colors */
-            step = 85;
+            step = 85;      /* 4 colors */
         } else if (bitDepth == 4) {
-            numColors = 16;  /* 4-bit grayscale has 16 colors */
-            step = 17;
+            step = 17;      /* 16 colors */
         } else if ((bitDepth == 8) || (bitDepth == 16)) {
-            numColors = 256;  /* 8-bit grayscale has 256 colors, 16-bit too (after reduction later on) */
-            step = 1;
+            step = 1;       /* 256 colors */
         } else {
             return;  /* Unsupported bit depth */
         }
 
-        /* Palette size */
-        paletteSize = numColors * sizeof(RGBValue);
-
-        /* Allocate enough space for the palette based on the bitDepth */
-        paletteHan = MemAlloc(paletteSize, HF_SWAPABLE, HAF_ZERO_INIT);
-        if (paletteHan == NullHandle)
-            return;  /* No memory: the bitmap keeps its default palette */
-        palette = (RGBValue*) MemLock(paletteHan);
-
-        /* Create the grayscale palette: entry i gets i * 255 / (numColors - 1) */
-        for (i = 0; i < numColors; ++i)
-        {
-            palette[i].RGB_red = gray;
-            palette[i].RGB_green = gray;
-            palette[i].RGB_blue = gray;
-            gray += step;
-        }
-
-        rawPalette = (char*) palette;
+        /* (255 / step + 1) entries of 3 bytes each */
+        paletteSize = (255 / step + 1) * sizeof(RGBValue);
     }
     else if ((plteChunk.chunkPos != 0) && (plteChunk.length != 0))
     {
@@ -566,45 +532,53 @@ EC( ECVMCheckVMBlockHandle(vmFile, vmBlock);)
             return;  /* Invalid palette length */
         }
 
-        /* Create our temp. palette storage */
-        paletteHan = MemAlloc(plteChunk.length, HF_SHARABLE | HF_SWAPABLE, HAF_ZERO_INIT);
-        if (paletteHan == NullHandle)
-            return;  /* No memory: the bitmap keeps its default palette */
-        rawPalette = (char*) MemLock(paletteHan);
-
-        /* Read the palette data */
-        FilePos(file, plteChunk.chunkPos, FILE_POS_START);
-        FileRead(file, rawPalette, plteChunk.length, FALSE);
-
-        paletteSize = plteChunk.length;
+        paletteSize = (word)plteChunk.length;
     }
-
-    if (paletteHan != NullHandle)
+    else
     {
-        /* Copy palette data to Bitmap VM File. CB_palette is */
-        /* 0 if the bitmap has no palette (RGB and RGBA: there a PLTE chunk is */
-        /* only a suggested palette). Else it is the offset of the entry */
-        /* count, and the entries follow the count. */
-        bmblock = (EditableBitmap*) VMLock(vmFile, vmBlock, &bmmem);
-        if (bmblock->EB_bm.CB_palette != 0)
-        {
-            palPtr = (byte*) bmblock + sizeof(bmblock->EB_header) + bmblock->EB_bm.CB_palette;
-
-            /* Copy only the entries that the bitmap has. GrCreateBitmap makes */
-            /* 2 entries for BMF_MONO and 16 for BMF_4BIT, but a PLTE chunk can */
-            /* have up to 256 entries. Pixels cannot use the other entries. */
-            maxSize = *(word*)palPtr * sizeof(RGBValue);
-            if (paletteSize > maxSize)
-                paletteSize = maxSize;
-
-            memcpy(palPtr + sizeof(word), rawPalette, paletteSize);
-            VMDirty(bmmem);
-        }
-        VMUnlock(bmmem);
-
-        /* Free Palette mem, no unlock needed */
-        MemFree(paletteHan);
+        return;  /* No palette to transfer */
     }
+
+    /* Put the palette directly into the bitmap: no temporary block. */
+    /* CB_palette is 0 if the bitmap has no palette (RGB and RGBA: there a */
+    /* PLTE chunk is only a suggested palette). Else it is the offset of the */
+    /* entry count, and the entries follow the count. */
+    bmblock = (EditableBitmap*) VMLock(vmFile, vmBlock, &bmmem);
+    if (bmblock->EB_bm.CB_palette != 0)
+    {
+        palPtr = (byte*) bmblock + sizeof(bmblock->EB_header) + bmblock->EB_bm.CB_palette;
+
+        /* Put only the entries that the bitmap has. GrCreateBitmap makes */
+        /* 2 entries for BMF_MONO and 16 for BMF_4BIT, but a PLTE chunk can */
+        /* have up to 256 entries. Pixels cannot use the other entries. */
+        maxSize = *(word*)palPtr * sizeof(RGBValue);
+        if (paletteSize > maxSize)
+            paletteSize = maxSize;
+        palPtr += sizeof(word);
+
+        if (step != 0)
+        {
+            /* Grayscale palette: entry i gets i * step. paletteSize is a */
+            /* multiple of 3, thus the loop stops after a full entry. */
+            for (; paletteSize != 0; paletteSize -= sizeof(RGBValue))
+            {
+                *palPtr++ = gray;
+                *palPtr++ = gray;
+                *palPtr++ = gray;
+                gray += step;
+            }
+        }
+        else
+        {
+            /* Read the PLTE entries. A PLTE entry is red, green, blue: */
+            /* the same layout as RGBValue. */
+            FilePos(file, plteChunk.chunkPos, FILE_POS_START);
+            FileRead(file, palPtr, paletteSize, FALSE);
+        }
+
+        VMDirty(bmmem);
+    }
+    VMUnlock(bmmem);
 }
 
 /* determine which GEOS bitmap format to create */
@@ -750,7 +724,7 @@ void _pascal _export pngImportApplyGEOSFormatTransformations(pngIDATState* state
             /* Remove the alpha channel by converting it to a mask. The row */
             /* buffer has space for the mask after the row (see init), thus */
             /* no memory block per row is necessary. */
-            alphaToMask(state->currentRow, state->currentRow + (word)state->rowBytes + 1, (word)state->ihdr.width,
+            alphaToMask(state->currentRow, state->currentRow + (word)state->rowBytes, (word)state->ihdr.width,
                         (colorType == PNG_COLOR_TYPE_RGBA) ? 4 : 2, pngAlphaTransform->alphaThreshold);
         }
         else
@@ -1191,24 +1165,48 @@ static void _pascal unfilterRow(byte filter, unsigned char *data, unsigned char 
     unsigned char *up = previousRow;    /* byte above cur */
     unsigned char *upLeft = previousRow; /* byte above left */
     word n = rowBytes - bytesPerPixel;  /* bytes that have a left neighbor */
+    byte a, b, c;                       /* Paeth: left, up, upLeft */
+    sword pa, pb, pc;                   /* Paeth: distances */
 
     /* Apply the filter */
     switch (filter)
     {
         case PNG_FILTER_SUB:
-            /* The first pixel has no left neighbor: it stays */
-            cur += bytesPerPixel;
-            while (n--)
-            {
-                *cur++ += *left++;
+            /* The first pixel has no left neighbor: it stays. 8086 asm for: */
+            /*   cur = data + bytesPerPixel; left = data;                   */
+            /*   while (n--) *cur++ += *left++;                             */
+            _asm {
+                les     di, data            /* ES:DI = data */
+                mov     bx, bytesPerPixel
+                add     di, bx              /* ES:DI = cur */
+                neg     bx                  /* ES:[BX+DI] = left */
+                mov     cx, n               /* CX = rowBytes - bytesPerPixel, can be 0 */
+                jcxz    short unf_subEnd
+            unf_sub:
+                mov     al, es:[bx+di]      /* AL = *left */
+                add     es:[di], al         /* *cur += AL */
+                inc     di
+                loop    unf_sub
+            unf_subEnd:
             }
             break;
 
         case PNG_FILTER_UP:
-            n = rowBytes;
-            while (n--)
-            {
-                *cur++ += *up++;
+            /* 8086 asm for:                                     */
+            /*   n = rowBytes; while (n--) *cur++ += *up++;      */
+            /* rowBytes > 0, because the width is at least 1.    */
+            _asm {
+                push    ds
+                lds     si, previousRow     /* DS:SI = up */
+                les     di, data            /* ES:DI = cur */
+                mov     cx, rowBytes        /* CX = rowBytes > 0 */
+                cld                         /* lodsb reads ascending addresses */
+            unf_up:
+                lodsb                       /* AL = *up++ */
+                add     es:[di], al         /* *cur += AL */
+                inc     di
+                loop    unf_up
+                pop     ds
             }
             break;
 
@@ -1234,10 +1232,35 @@ static void _pascal unfilterRow(byte filter, unsigned char *data, unsigned char 
                 *cur++ += *up++;
             }
 
+            /* The Paeth predictor is inline here, no call per byte. With */
+            /* p = a + b - c: |p - a| = |b - c|, |p - b| = |a - c|, */
+            /* |p - c| = |(b - c) + (a - c)|. The order of selection is the */
+            /* same as in the PNG specification (and in applyFilter of the export). */
             n = rowBytes - bytesPerPixel;
             while (n--)
             {
-                *cur++ += paethPredictor(*left++, *up++, *upLeft++);
+                a = *left++;
+                b = *up++;
+                c = *upLeft++;
+                pa = (sword)b - c;
+                pb = (sword)a - c;
+                pc = pa + pb;
+                pa = PNG_ABS(pa);
+                pb = PNG_ABS(pb);
+                pc = PNG_ABS(pc);
+
+                if ((pa <= pb) && (pa <= pc))
+                {
+                    *cur++ += a;
+                }
+                else if (pb <= pc)
+                {
+                    *cur++ += b;
+                }
+                else
+                {
+                    *cur++ += c;
+                }
             }
             break;
 

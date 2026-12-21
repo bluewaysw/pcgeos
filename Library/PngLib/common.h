@@ -25,27 +25,3 @@ static dword _pascal swapEndian(dword val)
 
 /* Absolute value. Use it only with simple variables (x is used twice). */
 #define PNG_ABS(x) (((x) < 0) ? -(x) : (x))
-
-/* Paeth predictor of PNG. It is static: pngimp and pngexp get a local */
-/* copy each, thus the byte loops do not call into another resource. */
-/* With p = a + b - c: |p - a| = |b - c|, |p - b| = |a - c|, */
-/* |p - c| = |(b - c) + (a - c)|. The order of selection is the same */
-/* as in the PNG specification. */
-static byte _pascal paethPredictor(byte a, byte b, byte c)
-{
-    sword pa = (sword)b - c;
-    sword pb = (sword)a - c;
-    sword pc = pa + pb;
-
-    pa = PNG_ABS(pa);
-    pb = PNG_ABS(pb);
-    pc = PNG_ABS(pc);
-
-    if (pa <= pb && pa <= pc)
-        return a;
-
-    if (pb <= pc)
-        return b;
-
-    return c;
-}
