@@ -840,11 +840,8 @@ unsigned long _pascal _export pngCalcLineAllocSize(unsigned long width, unsigned
 /* reduce 16 bit values to 8 bit, GEOS doesn't know about 16 bit ;-) */
 void _pascal _export pngConvert16BitLineTo8Bit(unsigned char *line, unsigned long width, unsigned char colorType, unsigned char bitDepth)
 {
-    unsigned char *src = line;
-    unsigned char *dst = line;
     word samples;
     Boolean scale257;
-    unsigned char hi;
 
     EC_ERROR_IF(line == NULL, -1);
 
@@ -884,21 +881,47 @@ void _pascal _export pngConvert16BitLineTo8Bit(unsigned char *line, unsigned lon
 
     /* Convert in place: each 8-bit value goes to a lower address than */
     /* the 16-bit value it comes from, thus no source byte is lost. */
+    /* A caller can give width 0: then samples is 0 (jcxz). */
     if (scale257)
     {
-        /* For v = hi * 256 + lo: v / 257 = hi - (lo < hi) */
-        while (samples--)
-        {
-            hi = *src++;
-            *dst++ = hi - (*src++ < hi);
+        /* For v = hi * 256 + lo: v / 257 = hi - (lo < hi). 8086 asm for: */
+        /*   src = dst = line;                                           */
+        /*   while (samples--) { hi = *src++; *dst++ = hi - (*src++ < hi); } */
+        _asm {
+            push    ds
+            lds     si, line            /* DS:SI = src */
+            les     di, line            /* ES:DI = dst */
+            mov     cx, samples
+            cld                         /* lodsw and stosb go to ascending addresses */
+            jcxz    short c16_scaleEnd
+        c16_scale:
+            lodsw                       /* AL = hi, AH = lo */
+            cmp     ah, al              /* CF = (lo < hi) */
+            sbb     al, 0               /* AL = hi - CF */
+            stosb
+            loop    c16_scale
+        c16_scaleEnd:
+            pop     ds
         }
     }
     else
     {
-        while (samples--)
-        {
-            *dst++ = *src;
-            src += 2;
+        /* The high byte is the 8-bit value. 8086 asm for:  */
+        /*   src = dst = line;                              */
+        /*   while (samples--) { *dst++ = *src; src += 2; } */
+        _asm {
+            push    ds
+            lds     si, line            /* DS:SI = src */
+            les     di, line            /* ES:DI = dst */
+            mov     cx, samples
+            cld                         /* lodsw and stosb go to ascending addresses */
+            jcxz    short c16_highEnd
+        c16_high:
+            lodsw                       /* AL = high byte */
+            stosb
+            loop    c16_high
+        c16_highEnd:
+            pop     ds
         }
     }
 }
@@ -1053,16 +1076,33 @@ static void _pascal alphaToMask(unsigned char *data, unsigned char *mask, word n
     }
     if (bit != 0x80) { *m = bits; }
 
-    /* 2. Pixels maskBytes..n-1, forward (maskBytes <= n for n >= 1) */
+    /* 2. Pixels maskBytes..n-1, forward (maskBytes <= n for n >= 1). */
+    /* The target of pixel maskBytes is maskBytes + p * maskBytes, the */
+    /* same as its source. 8086 asm for:                               */
+    /*   src = dst = data + maskBytes * channels;                      */
+    /*   for (i = n - maskBytes; i != 0; --i) {                        */
+    /*       for (j = p; j != 0; --j) *dst++ = *src++;                 */
+    /*       ++src;                                                    */
+    /*   }                                                             */
     src = data + maskBytes * channels;
-    dst = src;                          /* maskBytes + p * maskBytes */
-    for (i = n - maskBytes; i != 0; --i)
-    {
-        for (j = p; j != 0; --j)
-        {
-            *dst++ = *src++;
-        }
-        ++src;                          /* skip alpha */
+    i = n - maskBytes;
+    _asm {
+        push    ds
+        lds     si, src                 /* DS:SI = src */
+        les     di, src                 /* ES:DI = dst */
+        mov     dx, i                   /* DX = pixels, can be 0 */
+        mov     bx, p                   /* BX = bytes per pixel without alpha */
+        cld                             /* movsb goes to ascending addresses */
+        or      dx, dx
+        jz      short atm_end
+    atm_pixel:
+        mov     cx, bx
+        rep     movsb                   /* copy the color bytes */
+        inc     si                      /* skip alpha */
+        dec     dx
+        jnz     atm_pixel
+    atm_end:
+        pop     ds
     }
 
     /* 3. Pixels maskBytes-1..0, backward, last byte of each pixel first */
@@ -1217,11 +1257,30 @@ static void _pascal unfilterRow(byte filter, unsigned char *data, unsigned char 
                 *cur++ += *up++ >> 1;
             }
 
-            /* The sum is not negative: an unsigned shift divides by 2 */
             n = rowBytes - bytesPerPixel;
-            while (n--)
-            {
-                *cur++ += (byte)(((word)*left++ + *up++) >> 1);
+
+            /* 8086 asm for:                                           */
+            /*   while (n--) *cur++ += (byte)((*left++ + *up++) >> 1); */
+            /* left = cur - bytesPerPixel, in the same block. The 9-bit */
+            /* sum is in CF:AL, thus rcr divides it by 2.              */
+            _asm {
+                push    ds
+                lds     si, up              /* DS:SI = up */
+                les     di, cur             /* ES:DI = cur */
+                mov     bx, bytesPerPixel
+                neg     bx                  /* ES:[BX+DI] = left */
+                mov     cx, n               /* CX = rowBytes - bytesPerPixel, can be 0 */
+                cld                         /* lodsb reads ascending addresses */
+                jcxz    short unf_avgEnd
+            unf_avg:
+                lodsb                       /* AL = *up++ */
+                add     al, es:[bx+di]      /* CF:AL = up + left */
+                rcr     al, 1               /* AL = (up + left) / 2 */
+                add     es:[di], al         /* *cur += AL */
+                inc     di
+                loop    unf_avg
+            unf_avgEnd:
+                pop     ds
             }
             break;
 
