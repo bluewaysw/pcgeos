@@ -476,6 +476,10 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
             byte bit = 0x80;        /* bit of the current pixel in mask and MONO bytes */
             RGBValue *color;
 
+            /* Without PackBits the filters read the row in the HugeArray */
+            /* element: it must hold the full GEOS row */
+            EC_ERROR_IF(!isPackBits && (scanlineSize < unpackedRowBytes), -1);
+
             if (isPackBits)
             {
                 if (!unpackPackBits(rowPtr, scanlineSize, unpackedScanlinePtr, (word)unpackedRowBytes))

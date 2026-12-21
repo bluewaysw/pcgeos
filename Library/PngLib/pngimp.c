@@ -330,6 +330,9 @@ EC( if (idatChunksHan != NullHandle) ECCheckMemHandle(idatChunksHan);)
 /* NOTE: currentRow stays locked for further processing */
 void _pascal _export pngImportIDATProcessingUnlockHandles(pngIDATState* state)
 {
+EC( ECCheckBounds(state);)
+EC( ECCheckMemHandle(state->inHan);)
+
     /* state->in is the locked address, no MemDeref needed */
     state->inOff = state->strm.next_in - state->in;
 
@@ -343,8 +346,13 @@ void _pascal _export pngImportIDATProcessingUnlockHandles(pngIDATState* state)
 /* relock the memory needed for further IDAT chunk processing */
 void _pascal _export pngImportIDATProcessingLockHandles(pngIDATState* state)
 {
+    unsigned char *block;
+
+EC( ECCheckBounds(state);)
+EC( ECCheckMemHandle(state->inHan);)
+
     /* One block: [previous row: rowBytes][input data] (see init) */
-    unsigned char *block = MemLock(state->inHan);
+    block = MemLock(state->inHan);
 
     state->in = block + (word)state->rowBytes;
     state->strm.next_in = state->in + state->inOff;
@@ -373,6 +381,9 @@ EC( ECCheckBounds(state);)
     /* Init makes sure that rowBytes is at most PNG_MAX_SCANLINE_SIZE. Thus */
     /* all sizes and offsets here fit in 16 bits. */
     rowSize = (word)state->rowBytes + 1;
+
+    /* The decoded part of the row is smaller than the row */
+    EC_ERROR_IF(state->rowBufferOffset >= rowSize, -1);
 
     for (;;)
     {
@@ -780,13 +791,14 @@ EC( ECVMCheckVMFile(vmFile);)
 EC( ECVMCheckVMBlockHandle(vmFile, vmBlock);)
 EC( ECCheckBounds(rowData);)
 
-    HugeArrayLock(
-        vmFile,
-        vmBlock,
-        (dword) lineNo,
-        &scanlinePtr,
-        &size
-    );
+    /* The bitmap must have the line: HAL_COUNT is 0 if lineNo is too */
+    /* large. Only EC checks it, thus NC does not change. */
+#if ERROR_CHECK
+    if (HAL_COUNT(HugeArrayLock(vmFile, vmBlock, (dword) lineNo, &scanlinePtr, &size)) == 0)
+        FatalError(-1);
+#else
+    HugeArrayLock(vmFile, vmBlock, (dword) lineNo, &scanlinePtr, &size);
+#endif
 
     memcpy(scanlinePtr, rowData, size);
 
@@ -1222,6 +1234,10 @@ static void _pascal unfilterRow(byte filter, unsigned char *data, unsigned char 
     word n = rowBytes - bytesPerPixel;  /* bytes that have a left neighbor */
     byte a, b, c;                       /* Paeth: left, up, upLeft */
     sword pa, pb, pc;                   /* Paeth: distances */
+
+    /* n = rowBytes - bytesPerPixel must not be negative: else the asm */
+    /* loops of SUB and AVERAGE run almost 64K times */
+    EC_ERROR_IF((bytesPerPixel == 0) || (bytesPerPixel > rowBytes), -1);
 
     /* Apply the filter */
     switch (filter)
