@@ -41,7 +41,7 @@ EC macros are included in the non-EC version, so they don't take up any memory o
 
 |General Memory | |
 |:---:|:---|
-|+unlockMove |Force unlocked blocks to move whenever possible. This causes memory leaks to be more onsistently reproducible. It makes the target run very slowly, but it's an extremely effective way to detect memory leaks. |
+|+unlockMove |Force unlocked blocks to move whenever possible. This causes memory leaks and stale pointers to be more consistently reproducible. It makes the target run very slowly, but it's an extremely effective way to detect memory leaks. |
 |+free |Checks free blocks on the heap, which normally should contain `0xCC`. If they do not, a fatal error is generated, and information about the previous blocks on the heap is dumped. The previous block is useful because often you will simply be writing past the end of a block. Often you can figure out what this previous block is and then track the bug by looking at the code. |
 
 | **LMem** |This applies to chunks, huge arrays, DB, and so on. |

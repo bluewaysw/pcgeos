@@ -50,6 +50,7 @@ and run.
 - C Compiler Flags `XCCOMFLAGS`
   - All Borland-specific flags must be removed. In particular, the
     flags `-d` and `-dc` lead to strange or misleading compiler errors.
+    Also remove all comments that refer to Borland compiler flags.
   - Special compiler flags are normally not required. The default values
     are generally sufficient.
 
@@ -62,7 +63,7 @@ and run.
       @instance Rectangle     MCI_bitmapBounds = { 0, 0, 0, 0 };
 
 - For libraries that use global variables, the exported routines must be declared as `extern`
-  and `_extern _pascal` in both the header file (.goh) and the code file (.goc).
+  and `_export _pascal` in both the header file (.goh) and the code file (.goc).
 
       extern char* _export _pascal FileToolFindLastDotChar(char *text);
 
@@ -86,11 +87,14 @@ and run.
 - Umlauts and Special Characters
 
   In VisMonikers (e.g., `GI_visMoniker`), characters with a code greater than 0x80
-  (e.g., German umlauts) must be replaced with their hexadecimal representation. It is recommended to
+  (e.g., German umlauts) must be replaced with their hexadecimal representation.
+  Use the form `\x8F`, not `\x08F`.
+  Octal isn't safe because it can also be misunderstood. It is recommended to
   do this in all text fields (`chunk char`, `GTXI_text`, etc.).
 
   If a hexadecimal representation is followed by a character that is itself a
-  hexadecimal digit, that character must also be written as a hexadecimal code.
+  hexadecimal digit, that character must also be written as a hexadecimal code,
+  or a wrong character is created. There is no error message if you forget this.
   This applies, for example, to:
 
   - `Schließen`, because the code for `ß` is followed by an `e`,
@@ -139,12 +143,12 @@ and run.
 
 - Inline Assembly
 
-  Assembly definitions must not end with a semicolon:
+   If you're having trouble with inline assembler, try removing the semicolon at the end.
 
         #define PUSHDS __asm push ds /* push ds */
 
 - For libraries that use global variables, the exported routines must be declared as `extern`
-  and `_extern _pascal` in both the header file (.goh) and the code file (.goc).
+  and `_export _pascal` in both the header file (.goh) and the code file (.goc).
 
       extern char* _export _pascal FileToolFindLastDotChar(char *text)
       {
@@ -223,11 +227,14 @@ can be used to translate the code back into the original language.
 
 ## 2.10 Curious Error Messages and Their Real Causes
 
+Please note: This list is not exhaustive, and the messages may differ between Linux and Windows.
+
 ----
 
      Error D:/G6/PCGEOS/Appl/IconEd/UI/appui.goc 8842: Illegal SJIS character 0x806e
 
 **Cause:** A non-ASCII character (bit 7 set) was used in a text string (typically a VisMoniker).
+Or perhaps an octal representation was chosen.
 
 **Solution:** The character must be inserted into the text as a hexadecimal code. If a character follows that
 could itself be a hexadecimal character - for example, an `e` - then that character must also be replaced.
@@ -237,7 +244,7 @@ could itself be a hexadecimal character - for example, an `e` - then that charac
       D:\G6\PCGEOS\CInclude\graphics.h(992): Error! E1009:      Expecting , but found 1
       D:\G6\PCGEOS\CInclude\graphics.h(992): Error! E1127:      Type required in parameter list
 
-**Cause:** `XCOMPFLAGS -dc` was not removed from `local.mk`.
+**Cause:** `XCCOMPFLAGS -dc` was not removed from `local.mk`.
 
 ----
 
@@ -249,11 +256,19 @@ could itself be a hexadecimal character - for example, an `e` - then that charac
 
    This is followed by a stack dump.
 
-**Cause:** `XCOMPFLAGS -d` was not removed from `local.mk`.
+   Or (on Linux)
+
+        E1161: No identifier provided for '-D'
+
+**Cause:** `XCCOMPFLAGS -d` was not removed from `local.mk`.
 
 ----
 
       Assertion Failed: FALSE, function RenameFileSrcMapEntry, file D:\G6\PCGEOS\Tools\glue\main.c, line 271.
+
+Or (on Linux)
+
+       E1087: Missing matching #endif directive.
 
 **Cause:** One of the files does not end with a blank line or a final line break.
 

@@ -158,7 +158,7 @@ multiple files if it has become too large or too cluttered.
    add the `data` flag.
 
         @start DataResource1, data;
-        @chunk char NoError[] = "The operation was successful."
+        @chunk char NoError[] = "The operation was successful.";
         @end DataResource1;
 
 5. Include the monikers from your Art folder. This is usually done in a separate moniker resource.
@@ -216,8 +216,8 @@ file. Here is roughly how to do this:
               @call MyOptionsMenu::MSG_GEN_SET_USABLE(
                   VUM_DELAYED_VIA_APP_QUEUE
               );
-              @callsuper();
           }
+          @callsuper();
       }
 
 - If you are adding controllers, you will probably have to add them

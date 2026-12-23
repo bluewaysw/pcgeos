@@ -194,7 +194,7 @@ When an object method is executed, the block containing the instance variables i
   cannot be localized.
 
 - Further information can be found here
-  - White Paper [Localizing GEOS Programs](plocalize.md#8-localize-geos-programs): A step-by-step instruction how to localize a geode.
+  - White Paper [Localizing GEOS Programs](plocalize.md#8-localizing-geos-programs): A step-by-step instruction how to localize a geode.
   - Tools Book, [Chapter 8: Resource Editor](../Tools/tresed.md#8-resource-editor): A
     complete description of the Resource Editor tool.
   - Concepts Book, [Chapter 8: Localization](../Concepts/clocal.md#8-localization): A
