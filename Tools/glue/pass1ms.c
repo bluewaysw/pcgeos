@@ -1035,8 +1035,13 @@ Pass1MS_CountRels(const char   	*file,	    /* Object file being read */
 
     if (rectype != MO_FIXUPP) {
 	bp = msobjBuf + reclen + 1;
-	MSObj_GetWord(fixlen, bp);
-	fixlen -= 1;
+	if (msobjBuf[reclen] == MO_FIXUPP) {
+	    MSObj_GetWord(fixlen, bp);
+	    fixlen -= 1;
+	} else {
+	    /* The record has no fixups. Only look for a 0x9a at its end. */
+	    fixlen = 0;
+	}
     } else {
 	bp = data;
 	fixlen = reclen;
@@ -1075,7 +1080,8 @@ Pass1MS_CountRels(const char   	*file,	    /* Object file being read */
 		/* ok, we were looking for the 0x9a, so we need to dec the
 		 * nrel count if indeed there is a 0x9a there
 		 */
-		if (data[reclen-4] == 0x9a)
+		/* Pass 2 does not see a call in a later record without fixups. */
+		if (fixlen && data[reclen-4] == 0x9a)
 		{
 		    sd->nrel -= 1;
 		}
@@ -2228,7 +2234,14 @@ Pass1MS_ProcessObject(const char  *file,
 		sd = MSObj_GetSegment(&bp);
 		MSObj_GetWord(startOff, bp);
 
-		if (msobjBuf[reclen] == MO_FIXUPP) {
+		/*
+		 * A record without fixups can end with the 0x9a of a far call.
+		 * The address is then in the next record. Process this record
+		 * too, or the call gets one relocation too many.
+		 */
+		if ((msobjBuf[reclen] == MO_FIXUPP) ||
+		    ((bp < msobjBuf + reclen) &&
+		     (msobjBuf[reclen-1] == 0x9a))) {
 
 		    /*
 		     * Record has fixups. We need to figure the number of
