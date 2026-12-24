@@ -23,6 +23,7 @@ pdfStream.obj \
 pdfStream.eobj: geos.def resource.def heap.def graphics.def fontID.def \
                 font.def color.def Internal/gstate.def lmem.def \
                 Internal/tmatrix.def Internal/fontDr.def driver.def \
-                file.def char.def ec.def Internal/streamDr.def
+                file.def char.def Internal/threadIn.def ec.def \
+                Internal/streamDr.def
 
 pdfEC.geo pdf.geo : geos.ldf ansic.ldf zlib.ldf 

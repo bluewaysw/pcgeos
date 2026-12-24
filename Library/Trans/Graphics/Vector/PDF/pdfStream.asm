@@ -8,6 +8,7 @@ AUTHOR:     Codex/MeyerK, Nov 2026
 
 ROUTINES:
 	PDFSTREAMWRITE       - Write bytes through the spooler stream
+	PDFDEFLATE           - Compress bytes with sufficient stack space
 	PDFTEXTWIDTHFIXED    - Fetch fractional GEOS text width
 	PDFGETDASH          - Return effective line dash factors
 	PDFGENCHAR          - Generate a native glyph outline
@@ -31,6 +32,7 @@ include heap.def
 include graphics.def
 include Internal/gstate.def
 include Internal/fontDr.def
+include Internal/threadIn.def
 include ec.def
 if ERROR_CHECK
 PDF_TRANSLATION_FAILED enum Warnings, 5044h
@@ -44,6 +46,11 @@ endif
 UseDriver Internal/streamDr.def
 
 SetGeosConvention
+	; zlib has no assembly definition file. Declare its library entry here.
+zlib segment library
+global DEFLATE:far
+zlib ends
+
 global PDFSTREAMWRITE:far
 global PDFTEXTWIDTHFIXED:far
 global PDFGETDASH:far
@@ -52,6 +59,7 @@ global PDFOUTLINEFONTMAKER:far
 global PDFGENCHAR:far
 global PDFSCRIPTY:far
 global PDFGETTTFFACE:far
+global PDFDEFLATE:far
 PdfCode segment public 'CODE'
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -458,6 +466,44 @@ faceDone:
 	.leave
 		ret
 PDFGETTTFFACE endp
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		PDFDEFLATE
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Compress bytes below the PDF page-output call chain.
+PASS:		streamP, flush on stack; stream and buffers in locked heap blocks
+RETURN:		AX = zlib status
+DESTROYED:	See saved registers
+
+REVISION HISTORY:
+	Codex/MeyerK	12/24/26	Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+PDFDEFLATE proc far streamP:fptr, flush:word
+	uses	bx, cx, dx, si, di, ds, es
+	.enter
+	;
+	; Borrowing can overwrite the original stack frame. Read both arguments
+	; first. The stream and its buffers must not refer to that frame.
+	;
+		movdw	dxax, streamP
+		mov	cx, flush
+	;
+	; ATTENTION: 1024 bytes covers the zlib Z_BEST_SPEED call chain with
+	; EC checks. Audit this limit again if zlib or the settings change.
+	;
+		mov	di, 1024
+		call	ThreadBorrowStackSpace
+		push	di			; token on the active stack
+		push	dx, ax			; z_stream far pointer
+		push	cx			; flush value
+		call	DEFLATE
+		pop	di
+		call	ThreadReturnStackSpace	; preserves AX and restores the frame
+	.leave
+		ret
+PDFDEFLATE endp
 
 PdfCode ends
 end

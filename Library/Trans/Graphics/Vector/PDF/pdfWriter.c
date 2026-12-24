@@ -35,8 +35,11 @@ DESCRIPTION:
 #ifndef PDF_HOST_TEST
 #include <resource.h>
 #pragma Code ("PdfCode")
+extern int _pascal PDFDEFLATE(z_stream *streamP, int flush);
 typedef void _pascal PdfPointTransformCall(void *context, PdfFixed *xP,
                                           PdfFixed *yP, PdfPointTransform *callback);
+#else
+#define PDFDEFLATE deflate
 #endif
 
 typedef struct PdfFlate {
@@ -66,7 +69,7 @@ static void _pascal WriteFlate(PdfDocument *p, int flush)
     do {
         streamP->next_out = flateP->buffer;
         streamP->avail_out = sizeof(flateP->buffer);
-        status = deflate(streamP, flush);
+        status = PDFDEFLATE(streamP, flush);
         if (status != Z_OK && status != Z_STREAM_END) {
             p->error = PDF_STATE_ERROR;
             break;
