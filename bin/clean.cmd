@@ -85,7 +85,7 @@ if (-e $dir)
     foreach $f (split(/\s+/, $grepargs)) {
 	print "$f\n";
 	$f =~ s/\//\\/g;
-	system "del $f" if ($removeIt);
+	unlink($f) if ($removeIt);
     }
 }
 

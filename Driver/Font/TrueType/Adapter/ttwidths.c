@@ -939,6 +939,8 @@ EC(     ECCheckBounds( (void*)fontBuf ) );
  *      ----      ----      -----------
  *      22.07.23  JK        Initial Revision
  *      19.09.26  JK        adjustmend for sub- and superscript fixed
+ *      03.12.26  JK        round TM_heightY/X, TM_scriptY/X and
+ *                          the scaled font height in FB_pixHeight
  *******************************************************************/
 
 static void AdjustFontBuf( TransformMatrix* transMatrix,
@@ -955,16 +957,25 @@ static void AdjustFontBuf( TransformMatrix* transMatrix,
 
                 fontBuf->FB_flags |= FBF_IS_COMPLEX;
 
-                /* transform baseline and script offset separately */
-                 transMatrix->TM_heightY = INTEGER_OF_WWFIXEDASDWORD(
-                        GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedHeightY ), fontMatrix->FM_22 ) );
+                /*
+                 * Transform baseline and script offset separately.
+                 * The kernel subtracts the integer FB_baselinePos before
+                 * it transforms the draw position. Thus scale this integer
+                 * value and round it. Do not truncate: truncation moves
+                 * the glyphs up by up to one pixel.
+                 */
+                transMatrix->TM_heightY = INTEGER_OF_WWFIXEDASDWORD(
+                        GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedHeightY ), fontMatrix->FM_22 ) + 0x8000 );
 
                 transMatrix->TM_scriptY = INTEGER_OF_WWFIXEDASDWORD(
-                        GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedScriptY ), fontMatrix->FM_22 ) );
+                        GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedScriptY ), fontMatrix->FM_22 ) + 0x8000 );
 
-                /* adjust FB_pixHeight, FB_minTSB */
+                /*
+                 * Adjust FB_pixHeight, FB_minTSB. Round the scaled font
+                 * height, as ConvertHeader does for the unscaled case.
+                 */
                 fontBuf->FB_pixHeight = INTEGER_OF_WWFIXEDASDWORD(
-                        GrMulWWFixed( WBFIXED_TO_WWFIXEDASDWORD( fontBuf->FB_height ), fontMatrix->FM_22 ) );
+                        GrMulWWFixed( WBFIXED_TO_WWFIXEDASDWORD( fontBuf->FB_height ), fontMatrix->FM_22 ) + 0x8000 );
 
                 fontBuf->FB_minTSB = INTEGER_OF_WWFIXEDASDWORD(
                         GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( fontBuf->FB_minTSB ), fontMatrix->FM_22 ) );
@@ -973,12 +984,12 @@ static void AdjustFontBuf( TransformMatrix* transMatrix,
 
                 if( fontMatrix->FM_flags & TF_ROTATED )
                 {
-                        /* transform baseline and script offsets */
+                        /* transform baseline and script offsets, round as above */
                         transMatrix->TM_heightX = INTEGER_OF_WWFIXEDASDWORD(
-                                GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedHeightY ), fontMatrix->FM_21 ) );
+                                GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedHeightY ), fontMatrix->FM_21 ) + 0x8000 );
 
                         transMatrix->TM_scriptX = INTEGER_OF_WWFIXEDASDWORD(
-                                GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedScriptY ), fontMatrix->FM_21 ) );
+                                GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( savedScriptY ), fontMatrix->FM_21 ) + 0x8000 );
                 }
         }
 }

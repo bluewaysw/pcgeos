@@ -419,7 +419,7 @@ eps	: Installed/Library/Trans/Graphics/Vector/EPS
 Installed/Library/Trans/Graphics/Vector/EPS:	ui MAKELIB
 
 pdf	: Installed/Library/Trans/Graphics/Vector/PDF
-Installed/Library/Trans/Graphics/Vector/PDF:	kernel ansic MAKELIB
+Installed/Library/Trans/Graphics/Vector/PDF:	kernel ansic zlib MAKELIB
 
 ps2pdf	: Installed/Library/Breadbox/ps2pdf
 Installed/Library/Breadbox/ps2pdf:	kernel ansic text MAKELIB
@@ -1488,7 +1488,7 @@ impdoc	: 	Installed/Library/Breadbox/ImpDoc
 Installed/Library/Breadbox/ImpDoc:		ui ansic MAKELIB
 
 pdfvu	: 	Installed/Appl/PDFViewer
-Installed/Appl/PDFViewer:			ui ansic spool borlandc watcomc ijgjpeg \
+Installed/Appl/PDFViewer:			ui ansic spool borlandc watcomc ijgjpeg zlib \
 						MAKEAPPL
 
 #wavplay	: Installed/Appl/WavPlay

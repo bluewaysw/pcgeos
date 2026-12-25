@@ -200,8 +200,11 @@ REVISION HISTORY:
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
 
 SpoolBuildPrinterListFromInitFile		proc	near
+filePrinter	local	word
 		uses	ax, bx, cx, dx, bp, di, si, ds, es
 		.enter
+
+		clr	filePrinter
 
 		; Destroy the last list, and re-create one
 		;
@@ -228,25 +231,33 @@ SpoolBuildPrinterListFromInitFile		proc	near
 nextPrinter:
 		push	cx, ax				;number of, printer num
 		call	SpoolGetPrinterString		;fill buffer in ES:DI
-		jc	noMorePrintersPop
+		LONG jc	noMorePrintersPop
 		cmp	dl, PDT_PRINTER			;if not a printer
-		jne	skipPrinter			;...then skip the sucker
+		LONG jne	skipPrinter			;...then skip the sucker
 		call	SpoolAddPrinterFromInitFile
+		jc	printerDone
+		cmp	ax, PPT_FILE
+		jne	printerDone
+		mov	filePrinter, TRUE
+printerDone:
 		pop	cx, ax				;number of, printer num
 		inc	ax				;go to the next printer
 		loop	nextPrinter			;go through all printers
 
-		; If any printers were added, then also add a printer
-		; for "Print-to-File". We also check to see if the
-		; "Print to File" option has been disabled, in which
-		; case we don't list that queue as being available.
+	;
+	; File-only printers need the shared file queue even when the
+	; print dialog does not offer a file destination choice.
+	;
 addPrintToFile:
+		tst	filePrinter
+		jnz	addFileQueue
 		mov	ax, dgroup
 		mov	ds, ax
 		test	ds:[uiOptions], mask SUIO_PRINT_TO_FILE
 		jz	done
 		call	SpoolGetNumberOfPrinters
 		jcxz	done
+addFileQueue:
 		mov	bx, handle Strings
 		call	MemLock
 		mov	ds, ax
@@ -310,6 +321,8 @@ CALLED BY:	SpoolBuildPrinterListFromInitFile
 PASS:		ds:si - null terminated printer category string (DBCS)
 
 RETURN:		carry	- set if some sort of error (ignore entry)
+		AX	- PrinterPortType if carry is clear
+			  PPT_FILE is reported but not added to the list.
 
 DESTROYED:	AX, BX, CX, DX, DI
 
@@ -352,10 +365,10 @@ DBCS <		mov	bp, PORT_STRING_LENGTH*(size wchar) or INITFILE_UPCASE_CHARS>
 		; Grab port type, and add printer to list
 		;
 		call	SpoolGetPortNumberType
-		cmp	ax, PPT_FILE			;if this printer can
-		stc					;...only print to file,
-		je	done				;...don't display here
+		cmp	ax, PPT_FILE			; use the shared file queue
+		je	portRead
 		call	SpoolAddPrinterToList
+portRead:
 		clc
 done:
 		.leave
@@ -1670,6 +1683,14 @@ SpoolInitPrinterIndex	proc	near
 	; or else use the default printer.
 	;
 		call	SpoolGetDefaultPrinter
+	;
+	; Several file-only printers share one panel entry. Their configured
+	; default index can exceed the number of panel entries.
+	;
+		cmp	ax, ds:[PCPLH_data].PCP_numberOfPrinters
+		jb	validDefault
+		clr	ax
+validDefault:
 		mov	ds:[PCPLH_data].PCP_currentPrinter, ax
 		mov	di, ds:[PCPLH_data].PCP_numberOfPrinters
 		cmp	di, 1

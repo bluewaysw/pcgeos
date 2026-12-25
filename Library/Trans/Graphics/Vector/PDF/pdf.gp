@@ -26,6 +26,7 @@ tokenid 0
 type library, single, c-api
 library geos
 library ansic
+library zlib
 resource PdfCode code read-only shared
 # Append new exports; keep ordinal order stable.
 export PDFCREATE

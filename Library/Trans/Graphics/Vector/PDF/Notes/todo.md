@@ -27,7 +27,7 @@
 
 ## Output size and limits
 
-- Add PDF output compression and reusable image XObjects.
+- Add reusable image XObjects.
 - Replace the fixed object-offset table to support more than 256 pages.
 - Extend the 31-level saved-state limit, 32760-byte output-record limit
   and 32-byte native glyph-command limit.

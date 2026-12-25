@@ -1423,7 +1423,7 @@ REVISION HISTORY:
 StreamCreate	proc	near	uses cx, si
 		.enter
 		cmp	ax, STREAM_MAX_STREAM_SIZE
-		ja	bufferTooLarge
+		LONG ja	bufferTooLarge
 		tst	ax
 		jz	bufferTooSmall
 	;
@@ -1676,13 +1676,26 @@ EC <		ERROR_NZ STREAM_STATE_INVALID				>
 		call	SafePopf
 		pushf
 	;
-	; If data notifier registered, adjust threshold and force notify.
-	; We won't get here if there's an actual notifier and the threshold
-	; is one (notification would have occurred already and stream would
-	; be draining), so we don't have to worry about that case.
-	; 
-		mov	ax, ds:[SD_reader].SSD_sem.Sem_value
-		mov	ds:[SD_reader].SSD_thresh, ax
+	; Flush the remaining data before the stream is destroyed.
+	; SSD_thresh also selects the callback interface. With a threshold
+	; of one, a reader callback receives the output byte in AL and
+	; SN_data in CX. A buffered callback receives SN_data in AX and
+	; the actual remaining byte count in CX.
+	;
+	; Do not set a buffered stream's threshold to its remaining byte
+	; count. A final single byte would select the byte callback interface.
+	; FilestrCommitData would then use the output byte as its unit number
+	; and could select an invalid file handle.
+	;
+	; Keep one for existing byte callbacks. Otherwise, zero forces a
+	; buffered notification with the actual remaining byte count.
+	; This applies only to the final drain during close. The buffer size
+	; and normal write threshold are not changed during printing.
+	;
+		cmp	ds:[SD_reader].SSD_thresh, 1
+		je	notifyReader
+		clr	ds:[SD_reader].SSD_thresh
+notifyReader:
 		mov	di, offset SD_reader
 		call	StreamCheckDataNotify
 		mov	di, DR_STREAM_DESTROY	; reload for strategy...

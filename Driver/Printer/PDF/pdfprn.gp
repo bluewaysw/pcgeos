@@ -2,7 +2,7 @@
 #
 # PROJECT:    PC/GEOS
 # MODULE:     Native PDF Printer Driver
-# FILE:       pdf.gp
+# FILE:       pdfprn.gp
 #
 # AUTHOR:     Codex/MeyerK, Nov 2026
 #
@@ -17,7 +17,7 @@
 #
 ##############################################################################
 
-name pdf.drvr
+name pdfprn.drvr
 longname "Native PDF Printer Driver"
 tokenchars "PRDR"
 tokenid 0
