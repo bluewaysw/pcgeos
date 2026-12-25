@@ -37,7 +37,7 @@ static Boolean _pascal unpackPackBits(byte *src, word srcSize, byte *dest, word 
 static void _pascal applyFilter(byte filter, byte *in, byte *prev, byte *out, word scanlineSize, word pixelWidth);
 static dword _pascal filterCost(byte *data, word size, dword limit);
 static void _pascal filterScanline(byte* scanlinePtr, byte* filteredScanlinePtr, byte *prevScanlinePtr, word scanlineSize, word pixelWidth);
-static Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush, byte *outBuffer);
+static PngError _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush, byte *outBuffer);
 
 /* Utility Functions */
 static word _pascal mapGEOSToPNGColorType(BMType bmptype);
@@ -599,25 +599,24 @@ static PngError _pascal writeIDATChunk(FileHandle file, VMFileHandle srcfile, VM
             HugeArrayUnlock(scanlinePtr);
 
             /* Deflate and append to IDAT chunk */
-            if (!deflateScanline(filteredScanlinePtr, (word)scanlineSizeWithFilterByte, &zstrm, file, &idatChunkSize, &crc, Z_NO_FLUSH, outBuffer))
+            stat = deflateScanline(filteredScanlinePtr, (word)scanlineSizeWithFilterByte, &zstrm, file, &idatChunkSize, &crc, Z_NO_FLUSH, outBuffer);
+            if (stat != PE_NO_ERROR)
             {
-                stat = PE_OTHER_ERROR; /* Compression failed */
                 break;
             }
         }
         else
         {
-            break; /* whatever the reason, this is a REGULAR exit... */
+            /* The bitmap has fewer rows than its height: the PNG would be incomplete */
+            stat = PE_INVALID_BITMAP;
+            break;
         }
     }
 
     /* Finish the zlib stream: write the last block and the Adler-32 checksum */
     if (stat == PE_NO_ERROR)
     {
-        if (!deflateScanline((void *)0, 0, &zstrm, file, &idatChunkSize, &crc, Z_FINISH, outBuffer))
-        {
-            stat = PE_OTHER_ERROR; /* Compression failed */
-        }
+        stat = deflateScanline((void *)0, 0, &zstrm, file, &idatChunkSize, &crc, Z_FINISH, outBuffer);
     }
 
     /* Update IDAT chunk length */
@@ -921,9 +920,10 @@ EC( ECCheckBounds(prevScanlinePtr);)
 /*********************************************************************
 * Deflate a filtered scanline and append the output to the IDAT chunk
 * (data, CRC and size). flush = Z_FINISH with no data ends the zlib
-* stream. Returns FALSE on error.
+* stream. Returns PE_OTHER_ERROR if deflate fails, PE_WRITE_PROBLEM if
+* the file write fails (for example, disk full).
 *********************************************************************/
-static Boolean _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush, byte *outBuffer)
+static PngError _pascal deflateScanline(void *filteredScanlinePtr, word scanlineSize, z_stream *zstrm, FileHandle file, dword *idatChunkSize, dword *crc, int flush, byte *outBuffer)
 {
     int ret = 0;
     word compressedSize = 0;
@@ -945,27 +945,31 @@ EC( ECCheckBounds(outBuffer);)
         ret = deflate(zstrm, flush);
         if (ret != Z_OK && ret != Z_STREAM_END && ret != Z_BUF_ERROR)
         {
-            return FALSE; /* Compression failed */
+            return PE_OTHER_ERROR; /* Compression failed */
         }
 
         /* Calculate the number of compressed bytes */
         compressedSize = PNG_CHUNK_SIZE_OUT - zstrm->avail_out;
 
-        /* Write compressed data to the file */
-        if (!FILE_WRITE_CHECKED(file, outBuffer, compressedSize))
+        /* deflate collects data: most rows give no output, thus no file write */
+        if (compressedSize != 0)
         {
-            return FALSE; /* Writing failed */
-        }
+            /* Write compressed data to the file */
+            if (!FILE_WRITE_CHECKED(file, outBuffer, compressedSize))
+            {
+                return PE_WRITE_PROBLEM; /* Writing failed */
+            }
 
-        /* Update CRC and chunk size */
-        *crc = crc32(*crc, outBuffer, compressedSize);
-        *idatChunkSize += compressedSize;
+            /* Update CRC and chunk size */
+            *crc = crc32(*crc, outBuffer, compressedSize);
+            *idatChunkSize += compressedSize;
+        }
 
         /* A full output buffer can mean that deflate has more output, also */
         /* when all input is used. Repeat until deflate leaves space free. */
     } while (zstrm->avail_out == 0);
 
-    return TRUE;
+    return PE_NO_ERROR;
 }
 
 /*********************************************************************
