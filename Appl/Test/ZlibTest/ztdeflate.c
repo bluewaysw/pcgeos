@@ -1,4 +1,4 @@
-/* Native PC/GEOS regression tests for phase 8 (no host entry point). */
+/* Deflate regression tests: small windows, pending output, params, copy. */
 #include "ztinternal.h"
 
 /* Compare the complete result, also for raw streams and 8-bit windows. */

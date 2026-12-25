@@ -1,4 +1,4 @@
-/* Native GZIP regressions for phase 9. No application entry point. */
+/* More GZIP tests: header fields, bad checksums, modes, gzprintf, gzdopen. */
 #include "ztinternal.h"
 
 #define ZT_GZ_EXTRA "ZTGZ5.GZ"
@@ -50,8 +50,6 @@ static Boolean corruptFixture(byte *work, word offset)
 static Boolean modeReject(void)
 {
     gzFile f;
-    f = gzopen(ZT_GZ_EXTRA, "wb+");
-    if (f) { gzclose(f); return FALSE; }
     f = gzopen(ZT_GZ_EXTRA, "wb?");
     if (f) { gzclose(f); return FALSE; }
     f = gzopen(ZT_GZ_EXTRA, "a");

@@ -5,14 +5,12 @@
 #include <geos.h>
 #include <heap.h>
 #include <file.h>
-#include <thread.h>
 #include <ec.h>
 #include <timer.h>
 #include <stdarg.h>
 #include <Ansi/stdio.h>
 #include <Ansi/string.h>
 #include <zlib.h>
-#include <sysstats.h>
 
 /* Size of the generated test text. */
 #define ZT_PLAIN_LEN        8192U
@@ -46,7 +44,7 @@
 #define ZT_LOG_NAME         "ZLIBTEST.TXT"
 
 /* gz* test files in DOCUMENT; V gives native DOS files that a host gzip can read. */
-/* gzopen ignores the mode b (9.6); the tests use modes with and without b. */
+/* gzopen ignores the mode b; the tests use modes with and without b. */
 #define ZT_GZ_NAME          "ZTGZ1.GZ"
 #define ZT_GZ_MULTI         "ZTGZ2.GZ"
 #define ZT_GZ_CUT           "ZTGZ3.GZ"
@@ -57,6 +55,8 @@
 #define ZT_GZ_DATA_LEN      (ZT_PLAIN_LEN + 9U + 1U + 5U + ZT_GZ_ZEROS)
 /* Read step for the CRC of a gz file. */
 #define ZT_GZ_STEP          4096U
+/* Bytes before gzsetparams: more than one block of 4096 literals (memLevel 6). */
+#define ZT_GZ_PART          5000U
 /* One gzwrite and gzread above ZG_MAX_IO (32767) */
 #define ZT_GZ_BIG           40000U
 
@@ -90,7 +90,6 @@
 void ZTLogF(const char *fmt, ...);
 void ZTCheck(const char *nameP, Boolean ok);
 void ZTReport(void);
-void ZTDiagHeap(const char *whereP);
 Boolean ZTUncompressCmp(byte *bufP, const byte *srcP, word srcLen, word len);
 void ZTGenRandom(byte *bufP, word len);
 void ZTDoTests(byte *bufP);

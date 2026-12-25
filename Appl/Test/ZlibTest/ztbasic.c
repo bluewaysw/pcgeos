@@ -48,7 +48,6 @@ ZTStreamChunked(Boolean doInflate, byte *srcP, word srcLen, byte *dstP,
     memset(&zs, 0, sizeof(zs));
     ret = doInflate ? inflateInit(&zs) : deflateInit(&zs, Z_DEFAULT_COMPRESSION);
     if (ret != Z_OK) {
-        ZTLogF("      diag: chunked %s init %d", doInflate ? "inflate" : "deflate", ret);
         return FALSE;
     }
     zs.next_in = srcP;
@@ -73,9 +72,6 @@ ZTStreamChunked(Boolean doInflate, byte *srcP, word srcLen, byte *dstP,
     } while (ret == Z_OK);
 
     *dstLenP = (word)zs.total_out;
-    /* ATTENTION: diagnostic output for the 3.x emulator test; remove after the error is found. */
-    ZTLogF("      diag: chunked %s ret %d in %lu out %lu msg %s", doInflate ? "inflate" : "deflate",
-           ret, zs.total_in, zs.total_out, zs.msg ? zs.msg : "-");
     if (doInflate) {
         inflateEnd(&zs);
     } else {
@@ -94,7 +90,6 @@ ZTDoTests(byte *bufP)
     word        n;
 
     ZTLogF(ZT_VERSION_FMT "tests", zlibVersion());
-    ZTDiagHeap("start");
 
     ZTLogF("");
     /* Check values and start values of the checksums. */
@@ -129,7 +124,6 @@ ZTDoTests(byte *bufP)
                 ZTUncompressCmp(bufP, bufP + ZT_COMP_OFS, (word)len,
                                 ZT_PLAIN_LEN));
     }
-    ZTDiagHeap("before steps");
     ZTCheck("deflate + inflate in small steps",
             ZTStreamChunked(FALSE, bufP, ZT_PLAIN_LEN, bufP + ZT_COMP_OFS,
                             ZT_COMP_MAX, &n) &&

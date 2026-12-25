@@ -3,7 +3,7 @@
 
 static word ztCompLen;
 
-/* Counters of the counting zalloc for the measurement round (1.3). */
+/* Counters of the counting zalloc for the measurement round. */
 static Boolean ztMemCountOn;
 static dword ztMemCount;
 static dword ztMemCur;
@@ -291,9 +291,7 @@ ZTMeasureLevels(const char *nameP, byte *bufP)
         len = ZT_COMP_MAX;
         ret = compress2(bufP + ZT_COMP_OFS, &len, bufP, ZT_PLAIN_LEN, level);
         if (ret != Z_OK) {
-            /* ATTENTION: diag output for the sporadic compress2 failure; remove when the cause is known. */
             ZTLogF("FAIL  %s L%d: compress2 error %d", nameP, level, ret);
-            ZTDiagHeap("measure level");
             continue;
         }
         ztCompLen = (word)len;
@@ -325,7 +323,7 @@ ZTCompL6(byte *bufP)
     return TRUE;
 }
 
-/* Measurement round for plan points 1.3 and 1.4. */
+/* Measurement round: heap, stack, compressed sizes and speed. */
 void
 ZTDoMeasure(byte *bufP)
 {
@@ -338,9 +336,7 @@ ZTDoMeasure(byte *bufP)
     /* The inflate rounds use the level 6 output of this zlib. */
     ret = compress2(bufP + ZT_COMP_OFS, &len, bufP, ZT_PLAIN_LEN, 6);
     if (ret != Z_OK) {
-        /* ATTENTION: diag output for the sporadic compress2 failure; remove when the cause is known. */
         ZTLogF("FAIL  compress2 error %d", ret);
-        ZTDiagHeap("measure");
         return;
     }
     ztCompLen = (word)len;
@@ -349,7 +345,7 @@ ZTDoMeasure(byte *bufP)
     if (!ZTCompL6(bufP)) return;
     ZTMeasureHeap("inflate", ZTB_INFLATE, 0, bufP);
     ZTMeasureHeap("inflate256", ZTB_INFLATE256, 0, bufP);
-    ZTLogF("      Phase 7: callback backend includes all Inflate work blocks.");
+    ZTLogF("      Callback backend includes all Inflate work blocks.");
 
     ZTLogF("");
     /* Values include kernel calls and interrupts on this stack. */

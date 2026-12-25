@@ -12,9 +12,9 @@
 /* A GEOS heap block is at most one segment. Check before narrowing. */
 #define ZMEM_MAX_BYTES 65535UL
 
-/* Default allocation callback of z_stream. It keeps the retry policy of */
-/* the old library: up to 10 tries with a short sleep. The native movable */
-/* blocks below do not retry, they return the allocation error. */
+/* Default allocation callback of z_stream. It makes up to 10 tries with a */
+/* short sleep between them, as zlib 1.1.x. The native movable blocks below */
+/* do not retry, they return the allocation error. */
 voidpf zcalloc(voidpf opaque, uInt items, uInt size)
 {
     unsigned retries = 10;
@@ -41,7 +41,7 @@ void zcfree(voidpf opaque, voidpf ptr)
 }
 
 /* The callbacks can be in movable code resources: call them through the */
-/* cdecl trampoline as before. A host test calls them directly. */
+/* cdecl trampoline. A host test calls them directly. */
 #ifdef __GEOS__
 typedef voidpf (*ZAllocCall)(voidpf, voidpf, uInt, uInt);
 typedef void (*ZFreeCall)(voidpf, voidpf, voidpf);
@@ -124,7 +124,9 @@ int zMemAllocBlock(const ZMemory *owner, ZBlock *block,
 
     if (owner->nativeBlocks) {
         /* No HAF_NO_ERR: allocation errors must reach the caller. */
-        handle = MemAlloc((word)bytes, HF_SWAPABLE,
+        /* Sharable as the malloc blocks of zlib 1.1.x: a thread of another */
+        /* process can use the stream. */
+        handle = MemAlloc((word)bytes, HF_SWAPABLE | HF_SHARABLE,
                           clear ? HAF_ZERO_INIT : HAF_STANDARD);
         if (handle == NullHandle)
             return Z_MEM_ERROR;
@@ -266,7 +268,7 @@ int zMemAllocDeflateWork(const ZMemory *owner, ZBlock *blocks,
         EC_ERROR_IF(blocks[i].size != 0, -1);
         if (!hashes && (i == ZMEM_PREV || i == ZMEM_HEAD))
             continue;
-        /* Preserve the legacy callback count/size pairs. */
+        /* The callback sees the same count and size as in zlib 1.1.x. */
         itemSize = i == ZMEM_PENDING ? 4 : 2;
         result = zMemAllocBlock(owner, &blocks[i],
                                 sizes[i] / itemSize, itemSize, FALSE);

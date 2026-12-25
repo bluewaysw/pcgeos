@@ -1,7 +1,7 @@
 /* Private GZIP adapter of PC/GEOS.
  * Derived from the architecture of zlib 1.4 and the legacy GEOS gzio.c.
  * Copyright (C) 1995-2026 Jean-loup Gailly, Mark Adler.
- * Modified source; distribution terms see zlib.h and LICENSE-UPSTREAM-1.4.txt.
+ * Modified source; distribution terms see zlib.h.
  */
 #ifndef Z_GZIP_H
 #define Z_GZIP_H

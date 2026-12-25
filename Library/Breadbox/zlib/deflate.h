@@ -139,7 +139,7 @@ typedef struct {
 
     /* used by deflate.c: */
 
-    uInt  w_size;        /* LZ77 window size (32K by default) */
+    uInt  w_size;        /* LZ77 window size (16K by default) */
     uInt  w_bits;        /* log2(w_size)  (9..14 in PC/GEOS) */
     uInt  w_mask;        /* w_size - 1 */
 
@@ -148,8 +148,7 @@ typedef struct {
     /* least wSize bytes. With this organization, matches are limited to a */
     /* distance of wSize-MAX_MATCH bytes, but this ensures that IO is always */
     /* performed with a length multiple of the block size. Also, it limits */
-    /* the window size to 64K, which is quite useful on MSDOS. To do: use */
-    /* the user input buffer as sliding window. */
+    /* the window size to 64K, which is quite useful on MSDOS. */
     /* The window size is always 2 * w_size; it is not stored. */
     Bytef *window;
 

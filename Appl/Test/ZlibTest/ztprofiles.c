@@ -1,4 +1,4 @@
-/* Phase 11E: native profile comparison. No changes to the codec defaults. */
+/* Compare deflate profiles (windowBits and memLevel): size, speed and heap. */
 #include "ztinternal.h"
 
 #define ZTP_TICKS 60UL

@@ -26,48 +26,38 @@ zlibtest.eobj: geos.h heap.h geode.h resource.h ec.h object.h lmem.h \
                 Objects/gInterC.h Objects/Text/tCommon.h stylesh.h \
                 driver.h thread.h print.h Internal/spoolInt.h serialDr.h \
                 parallDr.h hugearr.h fileEnum.h ztinternal.h Ansi/stdio.h \
-                Ansi/string.h zlib.h zconf.h sysstats.h
+                Ansi/string.h zlib.h zconf.h
 ztextend.obj \
-ztextend.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
-                geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
-                zlib.h zconf.h sysstats.h
+ztextend.eobj: ztinternal.h geos.h heap.h file.h ec.h timer.h \
+                Ansi/stdio.h Ansi/string.h zlib.h zconf.h
 ztbasic.obj \
-ztbasic.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
-                geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
-                zlib.h zconf.h sysstats.h
+ztbasic.eobj: ztinternal.h geos.h heap.h file.h ec.h timer.h \
+                Ansi/stdio.h Ansi/string.h zlib.h zconf.h
 ztbench.obj \
-ztbench.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
-                geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
-                zlib.h zconf.h sysstats.h
+ztbench.eobj: ztinternal.h geos.h heap.h file.h ec.h timer.h \
+                Ansi/stdio.h Ansi/string.h zlib.h zconf.h
 ztref.obj \
-ztref.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
-                geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
-                zlib.h zconf.h sysstats.h
+ztref.eobj: ztinternal.h geos.h heap.h file.h ec.h timer.h \
+                Ansi/stdio.h Ansi/string.h zlib.h zconf.h
 ztprofiles.obj \
-ztprofiles.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
-                geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
-                zlib.h zconf.h sysstats.h
+ztprofiles.eobj: ztinternal.h geos.h heap.h file.h ec.h timer.h \
+                Ansi/stdio.h Ansi/string.h zlib.h zconf.h
 ztinflate.obj \
-ztinflate.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
-                geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
-                zlib.h zconf.h sysstats.h
+ztinflate.eobj: ztinternal.h geos.h heap.h file.h ec.h timer.h \
+                Ansi/stdio.h Ansi/string.h zlib.h zconf.h
 ztdeflate.obj \
-ztdeflate.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
-                geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
-                zlib.h zconf.h sysstats.h
+ztdeflate.eobj: ztinternal.h geos.h heap.h file.h ec.h timer.h \
+                Ansi/stdio.h Ansi/string.h zlib.h zconf.h
 ztgzip.obj \
-ztgzip.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
-                geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
-                zlib.h zconf.h sysstats.h
+ztgzip.eobj: ztinternal.h geos.h heap.h file.h ec.h timer.h \
+                Ansi/stdio.h Ansi/string.h zlib.h zconf.h
 ztmemory.obj \
-ztmemory.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
-                geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
-                zlib.h zconf.h sysstats.h \
+ztmemory.eobj: ztinternal.h geos.h heap.h file.h ec.h timer.h \
+                Ansi/stdio.h Ansi/string.h zlib.h zconf.h \
                 ../../../Library/Breadbox/zlib/zmemory.h
 ztgzextra.obj \
-ztgzextra.eobj: ztinternal.h geos.h heap.h file.h thread.h object.h \
-                geode.h lmem.h ec.h timer.h Ansi/stdio.h Ansi/string.h \
-                zlib.h zconf.h sysstats.h
+ztgzextra.eobj: ztinternal.h geos.h heap.h file.h ec.h timer.h \
+                Ansi/stdio.h Ansi/string.h zlib.h zconf.h
 ZMEMORY.obj \
 ZMEMORY.eobj: ../../../Library/Breadbox/zlib/ZMEMORY.c \
                 ../../../Library/Breadbox/zlib/zmemory.h geos.h heap.h \

@@ -1,4 +1,4 @@
-/* Native regression tests for the phase-7 Inflate decoder. No main(). */
+/* Regression tests for the inflate decoder. */
 #include "ztinternal.h"
 
 /* Independent raw fixed-Huffman stream for "abc" and trailing sentinel. */

@@ -76,7 +76,7 @@ static int copyBytes(ZInflate FAR *s, Bytef *out, word produced,
         /* Bulk copies are safe only if the entire source already exists. */
         /* For long overlapping matches, first copy one period, then grow */
         /* the known output prefix. Each memcpy is strictly nonoverlapping. */
-        /* Keep short distances on the existing local forward-copy path. */
+        /* Short distances use the local forward copy. */
         if (count >= 32) {
             if (distance >= count) {
                 zmemcpy(out, source, count);

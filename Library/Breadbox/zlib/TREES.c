@@ -27,8 +27,6 @@
 
 /* @(#) $Id$ */
 
-/* #define GEN_TREES_H */
-
 #include "zdtree.h"
 #include "zdbits.h"
 
@@ -61,7 +59,7 @@ static const uch bl_order[BL_CODES]
 #define DIST_CODE_LEN 512
 #endif
 
-/* Static trees and the code tables (generated with -DGEN_TREES_H) */
+/* Static trees and the code tables */
 #  include "trees.h"
 
 /* Map a distance - 1 to a distance code. The argument must not have side */

@@ -1,6 +1,6 @@
-/* Reference values of the C code: deflate output, Adler-32 and CRC-32 must stay the same. */
-/* The values come from a host run of the library C code (pcgeos-tools ZlibTest/hostref). */
-/* A deflate hash changes only if a change gives a different compressed stream on purpose. */
+/* Reference values: the deflate output, Adler-32 and CRC-32 must stay the same. */
+/* The values come from a C implementation of the same algorithms on a host. */
+/* Change a deflate hash only if the library gives a different stream on purpose. */
 #include "ztinternal.h"
 
 /* Data kinds of ZTRefGen. */
@@ -61,7 +61,7 @@ static const ZTRefDeflate ztRefDeflate[] = {
     { ZTR_PERIOD2, 300,  1,  10, 3, Z_DEFAULT_STRATEGY, 0xC12CF0B3UL, 15 }
 };
 
-/* Lengths around the 16-byte groups and NMAX (5552) of the C code; also start values */
+/* Lengths around 16 bytes and around 5552 (the usual reduction interval); also start values */
 /* that are not reduced modulo 65521. */
 static const ZTRefSum ztRefAdler[] = {
     { ZTR_RANDOM,  0,    0,    0x00000001UL, 0x00000001UL },

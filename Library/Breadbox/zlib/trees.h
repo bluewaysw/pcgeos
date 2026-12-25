@@ -1,6 +1,6 @@
 /* Altered for PC/GEOS, based on zlib 1.4. The public GEOS ABI is the */
 /* same; movable work buffers and resource-local hot paths. */
-/* header created automatically with -DGEN_TREES_H */
+/* Constant tables of the static trees and of the length and distance codes. */
 
 /* The static literal tree. Since the bit lengths are imposed, there is no */
 /* need for the L_CODES extra codes used during heap construction. */

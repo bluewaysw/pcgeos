@@ -4,11 +4,10 @@
  */
 #include "zgzip.h"
 
-/* Translate legacy zlib mode into GEOS File API flags. Preserve the legacy */
-/* V switch (native rather than GEOS file), ignore binary mode. Append mode */
-/* is not supported. '+' is accepted and ignored, as zlib 1.1.x did: the */
-/* stream only reads or only writes. It returns 'r', 'w' or 0 for an */
-/* invalid mode. */
+/* Translate the gzopen mode into GEOS File API flags. V selects a native */
+/* file, not a GEOS file; b is ignored. Append mode is not supported. '+' is */
+/* accepted and ignored, as in zlib 1.1.x: the stream only reads or only */
+/* writes. It returns 'r', 'w' or 0 for an invalid mode. */
 static int parseMode(const char *mode, word *flags, int *level, int *strategy)
 {
     char access = 0, c;
@@ -83,8 +82,7 @@ static gzFile openGzip(const char *path, int fd, const char *mode)
 
     /* Open or create the file */
     if (path) {
-        /* Preserve the legacy fopen path representation: the public char */
-        /* pointer was passed directly to the native File API. */
+        /* The path goes to the File API as it is, without a conversion */
         s->file = access == 'w' ? FileCreate((const TCHAR *)path, flags, FILE_ATTR_NORMAL) :
                   FileOpen((const TCHAR *)path, (byte)flags);
     } else s->file = (FileHandle)fd;
@@ -253,11 +251,8 @@ static int header(ZGzip *s, Byte *buf)
         return 1;
     }
     if (buf[s->first] != 0x1f || buf[s->first + 1] != 0x8b) {
-        /* Match upstream: initial plain data is transparent, trailing */
-        /* non-GZIP garbage after a complete member is ignored. */
-        /* ATTENTION: zlib 1.1.x gave data after a member as plain data. */
-        /* Here gzread drops it, as zlib 1.2 and later do: garbage at the */
-        /* end of a file is not data. To restore, set ZG_PLAIN here. */
+        /* As zlib 1.2 and later: a file without a GZIP header is plain */
+        /* data, but other data after a complete member is ignored. */
         s->readMode = s->seenMember ? ZG_DONE : ZG_PLAIN;
         return 1;
     }

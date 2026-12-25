@@ -1,6 +1,5 @@
-/* Native regression tests for the phase-6 private memory backend.
- * The test app compiles the identical ZMEMORY.c, not new zlib exports.
- */
+/* Regression tests for the private memory backend of the library. The app */
+/* compiles ZMEMORY.c itself, because zlib does not export these routines. */
 #include "ztinternal.h"
 #include "../../../Library/Breadbox/zlib/zmemory.h"
 
@@ -314,7 +313,7 @@ done:
 
 void ZTDoMemoryTests(void)
 {
-    ZTLogF("Phase 6: private memory backend (native GEOS test)");
+    ZTLogF("Private memory backend tests");
     ZTCheck("32 KiB movable window / lock lifecycle", ZTNativeBlock());
     ZTCheck("Balanced profile / independent block copy", ZTNativeCopy());
     ZTCheck("Custom allocator / stable state / zero init", ZTCustomBlock());

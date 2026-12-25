@@ -28,7 +28,7 @@ typedef struct {
     Boolean locked;
 } ZBlock;
 
-/* The rules for default callbacks and opaque are the same as before. */
+/* Set the missing default callbacks of the stream and fill the owner. */
 /* A stream with a callback from the caller uses the callback backend, */
 /* also if the caller gives a default callback explicitly. Copy the owner */
 /* into the private stable state after the init. */

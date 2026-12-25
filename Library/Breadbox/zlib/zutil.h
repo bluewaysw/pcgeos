@@ -51,7 +51,7 @@ typedef unsigned long  ulg;
 #endif
 
 #if defined(SMALL_MEDIUM) && !defined(_MSC_VER) && !defined(__SC__)
- /* Keep the old fallback for segmented memory models of other compilers */
+ /* Fallback for segmented memory models of other compilers */
 #  define NO_MEMCPY
 #endif
 #if defined(STDC) && !defined(HAVE_MEMCPY) && !defined(NO_MEMCPY)

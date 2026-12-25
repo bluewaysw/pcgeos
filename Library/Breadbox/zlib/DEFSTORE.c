@@ -22,7 +22,7 @@
 /* next_out. */
 static block_state deflate_stored(deflate_state *s, int flush) {
     /* Smallest worthy block size when not flushing or finishing. By default */
-    /* this is 32K. This can be as small as 507 bytes for memLevel == 1. For */
+    /* this is 16K - 5. This can be as small as 507 bytes for memLevel == 1. For */
     /* large input and output buffers, the stored block size will be larger. */
     unsigned min_block = (unsigned)(MIN(4 * s->lit_bufsize - 5, s->w_size));
 

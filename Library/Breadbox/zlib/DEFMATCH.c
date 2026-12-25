@@ -124,10 +124,7 @@ void zdFillWindow(deflate_state *s) {
         /*    more == window_size - lookahead - strstart */
         /* => more >= window_size - (MIN_LOOKAHEAD-1 + WSIZE + MAX_DIST-1) */
         /* => more >= window_size - 2*WSIZE + 2 */
-        /* In the BIG_MEM or MMAP case (not yet supported), */
-        /*   window_size == input_size + MIN_LOOKAHEAD  && */
-        /*   strstart + s->lookahead <= input_size => more >= MIN_LOOKAHEAD. */
-        /* Otherwise, window_size == 2*WSIZE so more >= 2. */
+        /* window_size == 2*WSIZE so more >= 2. */
         /* If there was sliding, more >= WSIZE. So in all cases, more >= 2. */
         Assert(more >= 2, "more < 2");
 

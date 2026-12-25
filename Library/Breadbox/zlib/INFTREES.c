@@ -263,8 +263,8 @@ static int zInfBuild(Byte type, const Bytef *lens, word codes,
             next += min;            /* here min is 1 << curr */
 
             /* determine length of next table */
-            /* curr <= 14, thus left <= 2^14. The loop stops where the */
-            /* signed version got left <= 0; left is not used after it. */
+            /* curr <= 14, thus left <= 2^14. The test before the subtraction */
+            /* keeps left positive; left is not used after the loop. */
             curr = len - drop;
             left = (word)(1U << curr);
             while (curr + drop < max) {

@@ -134,7 +134,6 @@ int ZEXPORT deflateInit_(z_streamp strm, int level, const char *version,
                          int stream_size) {
     return deflateInit2_(strm, level, Z_DEFLATED, MAX_WBITS, DEF_MEM_LEVEL,
                          Z_DEFAULT_STRATEGY, version, stream_size);
-    /* To do: ignore strm->next_in if we use it as window */
 }
 
 /* Initialize a stream for deflate. A negative windowBits means a raw */
@@ -393,7 +392,7 @@ static int setDictionaryLocked(z_streamp strm, const Bytef *dictionary,
     s->match_available = 0;
     strm->next_in = next;
     strm->avail_in = avail;
-    strm->total_in = total; /* legacy ABI: dictionary is not payload */
+    strm->total_in = total; /* the dictionary is not payload */
     s->wrap = wrap;
     return Z_OK;
 }
@@ -438,6 +437,9 @@ static void lm_init(deflate_state *s) {
     s->ins_h = 0;
 }
 
+/* Forward declaration: deflateReset makes a waiting change */
+static int setParams(deflate_state *s, int level, int strategy);
+
 /* Start a new stream with the same parameters and keep the work blocks */
 int ZEXPORT deflateReset(z_streamp strm) {
     deflate_state *s;
@@ -447,6 +449,15 @@ int ZEXPORT deflateReset(z_streamp strm) {
     /* _tr_init needs the trees in the pending block, lm_init clears head */
     ret = lockWork(s, ZD_LOCK_PENDING | ZMEM_MASK(ZMEM_HEAD));
     if (ret != Z_OK) return ret;
+    if (s->paramsPending) {
+        /* As zlib 1.1.x: a deflateParams change also holds after a reset. */
+        /* If there is no memory for the hash arrays, the stream stays as it is. */
+        ret = setParams(s, s->pendingLevel, s->pendingStrategy);
+        if (ret != Z_OK) {
+            unlockWork(s);
+            return ret;
+        }
+    }
     strm->total_in = strm->total_out = 0;
     strm->msg = Z_NULL;
     strm->data_type = Z_UNKNOWN;
@@ -454,15 +465,11 @@ int ZEXPORT deflateReset(z_streamp strm) {
     s->pending = 0;
     s->pending_out = s->pending_buf;
     if (s->wrap < 0) s->wrap = -s->wrap;
-    /* ATTENTION: zlib 1.1.x started a raw stream in BUSY_STATE. Here it */
-    /* stays in INIT_STATE until the first deflate call. Thus deflateEnd of */
-    /* an unused raw stream gives Z_OK (1.1.x: Z_DATA_ERROR), and */
-    /* deflateSetDictionary works on a raw stream (1.1.x: Z_STREAM_ERROR). */
-    /* Old programs only lose error results. To restore, use BUSY_STATE for */
-    /* wrap == 0 and require INIT_STATE in deflateSetDictionary. */
+    /* A raw stream also stays in INIT_STATE until the first deflate call. */
+    /* Thus deflateEnd of an unused raw stream gives Z_OK, and */
+    /* deflateSetDictionary works on a raw stream. */
     s->status = INIT_STATE;
     s->last_flush = -2;
-    s->paramsPending = 0;
     _tr_init(s);
     lm_init(s);
     unlockWork(s);
@@ -512,10 +519,9 @@ static int encoderOf(int level, int strategy) {
     return level <= 3 ? 1 : 2;
 }
 
-/* Return TRUE if all input given so far is in complete blocks */
-static Boolean blockDone(z_streamp strm, deflate_state *s) {
-    return !strm->avail_in &&
-           !((s->strstart - s->block_start) + s->lookahead);
+/* Return TRUE if all input in the window is in complete blocks */
+static Boolean blockDone(deflate_state *s) {
+    return !((s->strstart - s->block_start) + s->lookahead);
 }
 
 /* Set level and strategy, and allocate or free the hash arrays for them. */
@@ -564,7 +570,7 @@ static int paramsLocked(z_streamp strm, int level, int strategy) {
         ret = deflateLocked(strm, Z_BLOCK);
         if (ret != Z_OK && ret != Z_BUF_ERROR)
             return ret;
-        if (!blockDone(strm, s)) {
+        if (strm->avail_in != 0 || !blockDone(s)) {
             /* The output is full. As zlib 1.1.x, do not fail: the next */
             /* deflate call completes the block and then makes the change. */
             s->pendingLevel = level;
@@ -572,6 +578,8 @@ static int paramsLocked(z_streamp strm, int level, int strategy) {
             s->paramsPending = 1;
             return ret;
         }
+        /* Nothing to flush is not an error */
+        if (ret == Z_BUF_ERROR) strm->msg = Z_NULL;
     }
     return setParams(s, level, strategy);
 }
@@ -754,6 +762,7 @@ static int deflateLocked(z_streamp strm, int flush) {
 int ZEXPORT deflate(z_streamp strm, int flush) {
     deflate_state *s;
     int ret;
+    uInt avail;
     if (deflateStateCheck(strm) || flush < 0 || flush > Z_FINISH)
         return Z_STREAM_ERROR;
     s = ZD_STATE(strm);
@@ -764,16 +773,24 @@ int ZEXPORT deflate(z_streamp strm, int flush) {
         /* A deflateParams change waits: complete the block of the old */
         /* encoder first, then change and do the call of the caller. The */
         /* block can be complete already if the change failed before. */
-        ret = blockDone(strm, s) ? Z_OK : deflateLocked(strm, Z_BLOCK);
-        if ((ret == Z_OK || ret == Z_BUF_ERROR) && blockDone(strm, s)) {
-            ret = setParams(s, s->pendingLevel, s->pendingStrategy);
-            /* The internal flush is not a flush of the caller */
-            s->last_flush = -1;
-            if (ret == Z_OK) ret = deflateLocked(strm, flush);
+        if (!blockDone(s)) {
+            /* Hide the input of the caller: it is for the new encoder */
+            avail = strm->avail_in;
+            strm->avail_in = 0;
+            ret = deflateLocked(strm, Z_BLOCK);
+            strm->avail_in = avail;
+            /* If the output is full, this call made progress. Do not call */
+            /* deflateLocked again: it gives Z_BUF_ERROR. The next call */
+            /* makes the change. */
+            if (strm->avail_out == 0 || !blockDone(s)) goto done;
         }
-    } else {
-        ret = deflateLocked(strm, flush);
+        ret = setParams(s, s->pendingLevel, s->pendingStrategy);
+        /* The internal flush is not a flush of the caller */
+        s->last_flush = -1;
+        if (ret != Z_OK) goto done;
     }
+    ret = deflateLocked(strm, flush);
+done:
     unlockWork(s);
     return ret;
 }

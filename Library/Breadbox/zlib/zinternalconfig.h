@@ -13,7 +13,7 @@
 #define DEF_WBITS Z_INFLATE_MAX_WBITS
 
 /* Default memLevel for deflateInit and gzip. 6 gives a deflate work set */
-/* of about 100 KB instead of 132 KB with 7, for a small loss in ratio. */
+/* of about 100 KB (7: 132 KB) with a small loss in ratio. */
 #if MAX_MEM_LEVEL >= 6
 #  define DEF_MEM_LEVEL 6
 #else
@@ -31,7 +31,7 @@
 
 #define PRESET_DICT 0x20 /* preset dictionary flag in zlib header */
 
-/* GZIP OS identifier, the same as in the old library (3 = Unix) */
+/* GZIP OS identifier (3 = Unix), as in zlib 1.1.x */
 #ifndef OS_CODE
 #define OS_CODE 0x03
 #endif

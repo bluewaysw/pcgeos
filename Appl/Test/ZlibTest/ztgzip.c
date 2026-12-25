@@ -66,46 +66,30 @@ ZTGzCrc(const char *nameP, byte *outP, uLong *crcP, dword *lenP)
     return (gzclose(f) == Z_OK && n == 0);
 }
 
-/* gzwrite, gzputs, gzputc, gzprintf and a gzseek that writes zeros (9.1). */
+/* gzwrite, gzputs, gzputc, gzprintf and a gzseek that writes zeros. */
 static Boolean
 ZTGzWrite(byte *bufP)
 {
     gzFile  f;
     Boolean ok;
 
-    int     r1, r2, r3, r4, r5, e;
+    int     r1, r2, r3, r4, r5;
     long    r6;
 
     f = gzopen(ZT_GZ_NAME, "wb6V");
     if (f == NULL) {
-        FILE *fP;
-        word gzErr = ThreadGetError();
-        word openErr;
-
-        fP = fopen(ZT_GZ_NAME, "wV");
-        openErr = ThreadGetError();
-        ZTLogF("      diag: gzopen w gives NULL, error %u; fopen wV %s, error %u",
-               gzErr, fP ? "ok" : "NULL", openErr);
-        if (fP) {
-            fclose(fP);
-        }
-        ZTDiagHeap("gzopen");
         return FALSE;
     }
-    /* ATTENTION: diagnostic output for the 3.x emulator test; remove after the error is found. */
     r1 = gzwrite(f, bufP, 3001);
     r2 = gzwrite(f, bufP + 3001, ZT_PLAIN_LEN - 3001);
     r3 = gzputs(f, "line one\n");
     r4 = gzputc(f, 'Q');
     r5 = gzprintf(f, "n=%d\n", 42);
     r6 = (long)gzseek(f, ZT_GZ_ZEROS, SEEK_CUR);
-    ZTLogF("      diag: %d %d %d %d %d %ld (%s)", r1, r2, r3, r4, r5, r6, gzerror(f, &e));
     ok = r1 == 3001 && r2 == (int)(ZT_PLAIN_LEN - 3001) && r3 == 9 && r4 == 'Q' &&
          r5 == 5 && r6 == (long)ZT_GZ_DATA_LEN;
     /* gzclose must also succeed when a check above failed. */
-    e = gzclose(f);
-    ZTLogF("      diag: gzclose %d", e);
-    return (e == Z_OK) && ok;
+    return (gzclose(f) == Z_OK) && ok;
 }
 
 /* Read back all parts of ZT_GZ_NAME and the end of the file. */
@@ -134,7 +118,7 @@ ZTGzRead(byte *bufP)
     return (gzclose(f) == Z_OK) && ok;
 }
 
-/* Seek forward and back in a gzip file; the small gzseek scratch buffer skips the data (9.1). */
+/* Seek forward and back in a gzip file; the small gzseek scratch buffer skips the data. */
 static Boolean
 ZTGzSeek(byte *bufP)
 {
@@ -154,7 +138,7 @@ ZTGzSeek(byte *bufP)
     return (gzclose(f) == Z_OK) && ok;
 }
 
-/* A plain file: no inflate state (9.3), seek clears EOF (9.5 B), rewind sets the position to 0 (9.5 A). */
+/* A plain file: no inflate state, seek clears EOF, rewind sets the position to 0. */
 static Boolean
 ZTGzPlain(byte *bufP)
 {
@@ -198,7 +182,7 @@ ZTGzMulti(byte *bufP)
            lenExp == 2UL * ZT_GZ_DATA_LEN && len == lenExp && crc == crcExp;
 }
 
-/* A file without the last 2 bytes of ISIZE must give Z_DATA_ERROR (9.5 D). */
+/* A file without the last 2 bytes of ISIZE must give Z_DATA_ERROR. */
 /* gzeof must then give 1, as in zlib 1.1.x, so that a gzeof loop ends. */
 static Boolean
 ZTGzCut(byte *bufP)
@@ -268,6 +252,35 @@ ZTGzCompat(byte *bufP)
     return ok;
 }
 
+/* gzsetparams after data that does not compress: the old block is larger */
+/* than the I/O buffer, thus the change waits. The next gzwrite must not */
+/* fail while it writes the old block. */
+static Boolean
+ZTGzParams(byte *bufP, int level)
+{
+    byte    *srcP = bufP + ZT_COMP_OFS;
+    gzFile  f;
+    Boolean ok;
+
+    ZTGenRandom(srcP, ZT_PLAIN_LEN);
+    f = gzopen(ZT_GZ_MULTI, "wb1V");
+    if (f == NULL) {
+        return FALSE;
+    }
+    ok = gzwrite(f, srcP, ZT_GZ_PART) == (int)ZT_GZ_PART &&
+         gzsetparams(f, level, Z_DEFAULT_STRATEGY) == Z_OK &&
+         gzwrite(f, srcP + ZT_GZ_PART, ZT_PLAIN_LEN - ZT_GZ_PART) ==
+             (int)(ZT_PLAIN_LEN - ZT_GZ_PART);
+    ok = gzclose(f) == Z_OK && ok;
+    f = ok ? gzopen(ZT_GZ_MULTI, "rb") : NULL;
+    if (f == NULL) {
+        return FALSE;
+    }
+    ok = ZTGzCmp(f, srcP, ZT_PLAIN_LEN, bufP + ZT_OUT_OFS) &&
+         gzread(f, bufP + ZT_OUT_OFS, 1) == 0;
+    return (gzclose(f) == Z_OK) && ok;
+}
+
 /* gz* functions with files in DOCUMENT; the test removes the files at the end. */
 void
 ZTDoGzTests(byte *bufP)
@@ -275,7 +288,6 @@ ZTDoGzTests(byte *bufP)
     EC(ECCheckBounds(bufP));
     FilePushDir();
     FileSetStandardPath(SP_DOCUMENT);
-    ZTDiagHeap("before gz");
 
     ZTCheck("gz write: gzwrite, gzputs, gzputc, gzprintf, gzseek", ZTGzWrite(bufP));
     ZTCheck("gz read: gzread, gzgets, gzgetc, zeros, end", ZTGzRead(bufP));
@@ -284,13 +296,15 @@ ZTDoGzTests(byte *bufP)
     ZTCheck("gz plain file: read, seek, rewind, tell", ZTGzPlain(bufP));
     ZTCheck("gz cut ISIZE gives Z_DATA_ERROR", ZTGzCut(bufP));
     ZTCheck("gz 1.1.x: mode '+', 40000 bytes, %w %S, stream end", ZTGzCompat(bufP));
-    /* Not in this test: a write error at the trailer (9.5 C); it needs a full disk. */
+    ZTCheck("gzsetparams waits, L1 to L0, then gzwrite", ZTGzParams(bufP, 0));
+    ZTCheck("gzsetparams waits, L1 to L6, then gzwrite", ZTGzParams(bufP, 6));
+    /* Not in this test: a write error at the trailer; it needs a full disk. */
 
-    /* ATTENTION: diagnostic output for 9.7; remove after the error is found. */
-    ZTLogF("      diag: FileDelete %u %u %u %u", FileDelete(ZT_GZ_NAME),
-           FileDelete(ZT_GZ_MULTI), FileDelete(ZT_GZ_CUT), FileDelete(ZT_GZ_PLAIN));
+    FileDelete(ZT_GZ_NAME);
+    FileDelete(ZT_GZ_MULTI);
+    FileDelete(ZT_GZ_CUT);
+    FileDelete(ZT_GZ_PLAIN);
     ZTDoGzExtraTests(bufP + ZT_OUT_OFS);
     FilePopDir();
-    ZTDiagHeap("end");
 }
 
