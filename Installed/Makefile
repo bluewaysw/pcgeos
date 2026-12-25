@@ -419,7 +419,7 @@ eps	: Installed/Library/Trans/Graphics/Vector/EPS
 Installed/Library/Trans/Graphics/Vector/EPS:	ui MAKELIB
 
 pdf	: Installed/Library/Trans/Graphics/Vector/PDF
-Installed/Library/Trans/Graphics/Vector/PDF:	kernel ansic MAKELIB
+Installed/Library/Trans/Graphics/Vector/PDF:	kernel ansic zlib MAKELIB
 
 ps2pdf	: Installed/Library/Breadbox/ps2pdf
 Installed/Library/Breadbox/ps2pdf:	kernel ansic text MAKELIB
