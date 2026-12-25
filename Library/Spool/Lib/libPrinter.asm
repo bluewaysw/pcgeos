@@ -1019,9 +1019,14 @@ IncInitFileCount	endp
 DecInitFileCount	proc	near
 		clr	ax
 		call	SpoolReadLocalInitFileCount
-EC <		cmp	ax, 0						>
-EC <		ERROR_L	SPOOL_INIT_FILE_COUNT_MUST_BE_POSITIVE		>
+	;
+	; The local count is 0 when the user deletes a factory printer
+	; and the primary INI file has no local printer. Keep it at 0.
+	;
+		tst	ax
+		jz	store
 		dec	ax
+store:
 		GOTO	initfileCommon
 DecInitFileCount	endp
 

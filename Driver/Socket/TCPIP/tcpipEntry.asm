@@ -1144,8 +1144,11 @@ EC <		ERROR_C TCPIP_INVALID_CONNECTION_HANDLE		.
 	; Have driver's thread establish the connection.
 	;
 		mov	di, bx				; di = connection handle
+		push	dx
+		mov	dx, cx				; dx = timeout value
 		mov	ax, MSG_TCPIP_OPEN_CONNECTION_ASM
 		call	TcpipSendMsgToDriverThread
+		pop	dx
 		clc
 		jmp	exit	
 

@@ -97,7 +97,7 @@ MemHandle MemStreamInit(MemHandle stream)
     return ret;
 }
 
-void MemStreamDelete(MemHandle stream, word bufSize, Boolean emptyLast)
+void MemStreamDelete(MemHandle stream, dword bufSize, Boolean emptyLast)
 {
     MemStreamHeader *streamP;
     MemHandle *blkP;
@@ -121,45 +121,38 @@ void MemStreamDelete(MemHandle stream, word bufSize, Boolean emptyLast)
     MemUnlockV(stream);
 }
 
-word MemStreamRead(MemHandle stream, void *buffer, word bufSize, word offset)
+word MemStreamRead(MemHandle stream, void *buffer, word bufSize, dword offset)
 {
     MemStreamHeader *streamP;
     MemHandle *blkP;
     byte *dataP;
-    word blockOffset, dataOffset;
-    word bytesInFirstBlock, bytesInNextBlock;
+    dword pos;
+    word blockOffset, dataOffset, toCopy;
     word ret = 0;
 
     streamP = MemPLock(stream);
-    if (bufSize > (streamP->tail - streamP->head)) {
-	bufSize = streamP->tail - streamP->head;
+    /* read at head + offset (offset: bytes pre-read before), which may lie
+       in any later block, and the data may span several blocks (a JPEG
+       with a large EXIF header pre-reads more than one block) */
+    pos = streamP->head + offset;
+    if (pos >= streamP->tail) {
+	bufSize = 0;	/* handles no more data because of write overflow */
+    } else if (bufSize > (streamP->tail - pos)) {
+	bufSize = (word)(streamP->tail - pos);
     }
-    if (bufSize) {  /* handles no more data because of write overflow */
-	(byte *)blkP = (byte *)streamP + sizeof(MemStreamHeader);
-	/* copy from start block */
-	blockOffset = streamP->head/MEM_STREAM_BLOCK_SIZE;
-	if (blkP[blockOffset]) {
-	    dataP = MemLock(blkP[blockOffset]);
-	    dataOffset = streamP->head % MEM_STREAM_BLOCK_SIZE;
-	    dataP += dataOffset;
-	    bytesInFirstBlock = MEM_STREAM_BLOCK_SIZE-dataOffset;
-	    if (bufSize > bytesInFirstBlock) {
-		bytesInNextBlock = bufSize - bytesInFirstBlock;
-	    } else {
-		bytesInFirstBlock = bufSize;
-		bytesInNextBlock = 0;
-	    }
-	    memcpy(buffer, dataP + offset, bytesInFirstBlock);
-	    ret += bytesInFirstBlock;
-	    MemUnlock(blkP[blockOffset]);
-	    /* copy from next block, if needed */
-	    if (bytesInNextBlock && blkP[blockOffset+1]) {
-		dataP = MemLock(blkP[blockOffset+1]);
-		memcpy((byte *)buffer+bytesInFirstBlock, dataP, bytesInNextBlock);
-		ret += bytesInNextBlock;
-		MemUnlock(blkP[blockOffset+1]);
-	    }
-	}
+    (byte *)blkP = (byte *)streamP + sizeof(MemStreamHeader);
+    while (bufSize) {
+	blockOffset = (word)(pos/MEM_STREAM_BLOCK_SIZE);
+	if (!blkP[blockOffset]) break;
+	dataOffset = (word)(pos % MEM_STREAM_BLOCK_SIZE);
+	toCopy = MEM_STREAM_BLOCK_SIZE-dataOffset;
+	if (toCopy > bufSize) toCopy = bufSize;
+	dataP = MemLock(blkP[blockOffset]);
+	memcpy((byte *)buffer+ret, dataP+dataOffset, toCopy);
+	MemUnlock(blkP[blockOffset]);
+	ret += toCopy;
+	pos += toCopy;
+	bufSize -= toCopy;
     }
     MemUnlockV(stream);
     return ret;

@@ -123,7 +123,15 @@ createNewArray:
 	segmov	es, ax				  ; es <- map block segment
 	mov	es:[PCMB_hugeArray], di		  ; store in map block
 
+	call	VMDirty
 	call	VMUnlock			  ; ax <- map block segment
+
+	;
+	; Write the new file out now: until then the header on disk has
+	; no map block, and a file left so (the system is killed before
+	; PCCloseData) would be useless at the next start
+	;
+	call	VMUpdate
 	jmp	done
 
 loadArray:
@@ -132,6 +140,19 @@ loadArray:
 	call	HandleModifyOwner
 	mov	ds:[pcFile], bx
 	call	VMGetMapBlock			  ; ax <- map block handle
+	tst	ax
+	jnz	haveMapBlock
+	;
+	; No map block: the file was never written out completely (see
+	; above). Start over with a new one.
+	;
+	mov	al, FILE_NO_ERRORS
+	call	VMClose
+	mov	ds:[pcFile], 0
+	call	FileDelete			  ; ds:dx <- pcName
+	jmp	again
+
+haveMapBlock:
 	;
 	; Lock down the map block
 	;

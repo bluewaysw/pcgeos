@@ -587,10 +587,12 @@ findpcb:
 
      /*
       * Segment received on connection.  Reset idle time and keep-alive
-      * timer.
+      * timer.  Until the connection is established, this timer limits
+      * the time to connect, so a segment must not extend it.
       */
     tcb->t_idle = 0;
-    tcb->t_timer[TCPT_KEEP] = tcp_keepidle;
+    if (tcb->t_state >= TCPS_ESTABLISHED)
+	tcb->t_timer[TCPT_KEEP] = tcp_keepidle;
 
      /*
       * Process options.
@@ -776,6 +778,7 @@ findpcb:
 		LOG_STAT(tcpstat.tcps_connects++;)
 		LOG_STATE(TCPS_ESTABLISHED);
 		tcb->t_state = TCPS_ESTABLISHED;
+		tcb->t_timer[TCPT_KEEP] = tcp_keepidle;
 		TSocketIsConnected(socket);
 		(void) TcpReassemble(tcb, (struct tcpiphdr *)0,
 				     (optr)0, socket);
@@ -1003,6 +1006,7 @@ trimThenStep6:
 	    LOG_STAT(tcpstat.tcps_connects++;)
 	    LOG_STATE(TCPS_ESTABLISHED);
 	    tcb->t_state = TCPS_ESTABLISHED;
+	    tcb->t_timer[TCPT_KEEP] = tcp_keepidle;
 	    TSocketIsConnected (socket);
 	    (void) TcpReassemble(tcb, (struct tcpiphdr *)0,
 				 (optr)0, socket);
