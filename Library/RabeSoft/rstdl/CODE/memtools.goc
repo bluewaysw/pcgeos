@@ -15,38 +15,6 @@
  *
  **************************************************************************/
 
-/*
-Suchen Sie nach „`linkPtr|blockPtr|memChain|typedef.*byte|#define byte`“
-
-**Einschätzung:** Die Warnungen sind echt, aber in diesen Zeilen wahrscheinlich beabsichtigt 
-und kein Hinweis darauf, dass der Compiler versehentlich eine zusätzliche Dereferenzierung ausführt.
-
-In `rstdl.goh` ist `memChain` als `byte *` deklariert. `DebugMalloc` speichert am Anfang 
-jedes Blocks einen weiteren `byte *`. `DebugFree` behandelt diese Speicherstellen 
-als `byte **`, damit es die verketteten Zeiger lesen und beim Freigeben umhängen kann.
-
-Damit erklären sich die fünf Warnungen: Ein Blockzeiger (`byte *`) wird als Adresse 
-eines Zeigerfelds (`g3`) verwendet. Solange Blockanfang und Zeigerfeld wie 
-angenommen ausgerichtet sind und beide Zeigertypen im Watcom-Zielmodell dieselbe 
-Darstellung haben, dürfte der Code auf den getesteten Pfaden funktionieren. 
-Die Warnung ist aber nicht völlig belanglos: Sie macht eine Annahme über Layout 
-und Zeigerrepräsentation, die weniger portabel und für Wartende schwerer nachvollziehbar ist.
-
-Als minimale Klarstellung wären explizite Casts passend, 
-etwa `(byte **)ptr`, `(byte **)debugData->memChain` und `(byte **)*linkPtr` an 
-den betroffenen Zuweisungen. Das macht die Absicht deutlich, garantiert aber nicht, 
-dass die Annahme über das Zielmodell stimmt. `lmacros.goh` ist an diesen 
-Zeigerwarnungen nicht beteiligt.
-
-Separat: Der Fehlerpfad nach der Suchschleife in `DebugFree` setzt `linkPtr` nochmals 
-auf `*linkPtr`. Bei inkonsistentem `blockCount` oder einer beschädigten Kette 
-könnte das `NULL` ergeben, bevor `*linkPtr` geprüft wird. Das betrifft 
-nicht den normalen erfolgreichen Freigabepfad, sollte aber bei Tests für 
-Fehlerfälle berücksichtigt werden.
-
-Im Hauptrepository fand ich keine entsprechende Referenzimplementierung. 
-Ich habe keinen Code geändert und nicht gebaut.
-*/
 /*  Standard include files */
 @include <stdapp.goh>
 @include "stdlib.h"
@@ -82,8 +50,9 @@ extern LibGlobalStruct 	global;
  *	(then the block belongs to that app). This is a
  *	problem when the library is used by multiple apps and the app
  *	that owns the block closes. Then the block is gone.
- *
  *	This bug cost me a lot of time 10/2012
+ *
+ *	Important! Requires c-api in GP: type        library, single, c-api
  *
  *	$ID Initialisierung - Libray-Entry-Point
  *	Die Chunkarrays zum Registrieren der HugeArray- und MemBlock-
@@ -95,8 +64,6 @@ extern LibGlobalStruct 	global;
  *	der der Block gehört, schließt. Dann ist der Block weg.
  *
  *	Dieser Fehler hat mich viel Zeit gekostet 10/2012
-
- *	Important! Requires c-api in GP: type        library, single, c-api
  *
  * 	Wichtig! erfordert c-api in GP: type        library, single, c-api
  ***********************************************************************/
@@ -106,8 +73,8 @@ Boolean RS_EXPORT TDLEntryRoutine ( LibraryCallType lct, GeodeHandle client )
 {
 GeodeHandle	gh;
 client = client;		/* I don't use client
-						 * client nutze ich nicht
-						 */
+				 * client nutze ich nicht
+				 */
 
 
 
@@ -183,10 +150,9 @@ client = client;		/* I don't use client
  *  Structure of the allocated blocks: backwards-linked list
  *  Of the additional information, only the ptr is labeled,
  *
- *  Diagram labels: block data / Block-Daten, first block / erster Block,
- *  second block / zweiter Block, various blocks / diverse Blöcke,
- *  new block / neuer Block.
+ *  Diagram: see below
  *
+ * =======================================================================================
  *	Universal-Tool: Malloc mit Zero setzen und Fehlerkontrollen
  *
  *  debugData->memChain enthält einen Pointer auf den zuletzt angeforderten
@@ -203,20 +169,20 @@ client = client;		/* I don't use client
  *  Von den Zusatz-Infos ist nur der prt beschriftet,
  *
  *  +------------+-------------+------------+----------------------------+------------+
- *  | 4 byte ptr | 2 byte size |  2 byte AA |  Block-Daten (size bytes)  |  8 byte AA |
+ *  | 4 byte ptr | 2 byte size |  2 byte AA |  Block-Data  (size bytes)  |  8 byte AA |
  *  +------------+-------------+------------+----------------------------+------------+
  *
  *  +--------------------------<-------+
  *  |                                  |
  * +v-----+-+-+---------------+-+     +----^+-+-+---------------+-+
- * | NULL | | | erster Block  | |     | ptr | | | zweiter Block | |
+ * | NULL | | | first  Block  | |     | ptr | | |  second Block | |
  * +------+-+-+---------------+-+     +^----+-+-+---------------+-+
  *                                     |
  *                                     +-----------<---+
  * 		        +---> ...  diverse Blöcke ... +
  *		        |
  *         +----^+-+-+---------------+-+
- *         | ptr | | | neuer Block   | |
+ *         | ptr | | |   new Block   | |
  *         +^----+-+-+---------------+-+
  *	        |
  *	        +-----<-------------<--------- debugData->memChain
