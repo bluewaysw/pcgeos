@@ -63,16 +63,32 @@
 /* Textbreite der Zielseite in Punkten (Letter, 1 Zoll Rand) */
 #define ODT_TEXT_WIDTH_PT 468
 
-/* Zeichenattribute eines Textlaufs: nur die drei Schriftschnitte,
- * die der Import uebernimmt, plus Schriftgroesse in halben
+/* Zustand einer Schriftfarbe (OdtColor.state):
+ * NONE  = keine Angabe, die Farbe des Elternstils gilt weiter
+ * AUTO  = ausdruecklich "automatisch": schwarz, auch wenn der
+ *         Elternstil eine Farbe vorgibt
+ * RGB   = Farbe steht in red/green/blue (je 0..255)
+ */
+#define ODT_COLOR_NONE   0
+#define ODT_COLOR_AUTO   1
+#define ODT_COLOR_RGB    2
+
+typedef struct {
+    unsigned char state;         /* ODT_COLOR_* */
+    unsigned char red, green, blue;
+} OdtColor;
+
+/* Zeichenattribute eines Textlaufs: die drei Schriftschnitte,
+ * die der Import uebernimmt, die Schriftfarbe, plus Schriftgroesse in halben
  * Punkten (ODF-ueblich, z. B. 24 = 12 pt). 0 bei der Groesse
  * heisst "nicht gesetzt", die Senke nimmt dann ihre
- * Standardgroesse. Weitere Eigenschaften (Schriftart, Farbe,
+ * Standardgroesse. Weitere Eigenschaften (Schriftart,
  * Hoch-/Tiefstellung) werden bewusst nicht uebertragen.
  */
 typedef struct {
     int bold, italic, underline;
     int sizeHalfPoints;      /* 0 = Standard */
+    OdtColor color;          /* Schriftfarbe */
 } OdtCharAttr;
 
 /* Absatzattribute, die der Scanner bei jedem Absatzbeginn an
@@ -95,6 +111,7 @@ typedef struct {
     char listLabel[16];      /* z. B. "1. " oder Aufzaehlungszeichen + " " */
     int nTabStops;           /* Tabstopps fuer Tabellenzeilen */
     int tabStops[ODT_MAX_COLS - 1]; /* Positionen in Punkten ab linkem Rand */
+    OdtColor color;          /* Farbe des Absatzstils, fuer das Listenlabel */
 } OdtParaAttr;
 
 /* Direkte Host-Funktionen statt Funktionszeigern:

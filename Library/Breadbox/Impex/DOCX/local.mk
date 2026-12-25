@@ -18,7 +18,7 @@
 # FreeGEOS-Baum ein, wenn es unter Library/Breadbox/Impex/DOCX
 # liegt (neben RTF). Sie zieht die System-Make-Regeln
 # (SYSMAKEFILE) ein, die aus den Quellen (manager.asm,
-# imptproc.goc, exptproc.goc, docxscan.c) und der Projekt-
+# imptproc.goc, exptproc.goc, olddoc.goc, docxscan.c, docold.c) und der Projekt-
 # datei docx.gp die Library docx.lib bauen.
 # Der Scanner docxscan.c wird von imptproc.goc per #include
 # direkt eingebunden und darf kein eigenes Objekt werden
@@ -31,9 +31,11 @@
 # und muessen genauso gefiltert werden. So bleibt das
 # Makefile reine mkmf-Ausgabe und muss nicht von Hand
 # korrigiert werden.
-OBJS := $(OBJS:Ndocxscan.obj)
-EOBJS := $(EOBJS:Ndocxscan.eobj)
-GOBJS := $(GOBJS:Ndocxscan.gobj)
+# Fuer docold.c (altes DOC-Format) gilt dasselbe; es wird von
+# olddoc.goc eingebunden.
+OBJS := $(OBJS:Ndocxscan.obj:Ndocold.obj)
+EOBJS := $(EOBJS:Ndocxscan.eobj:Ndocold.eobj)
+GOBJS := $(GOBJS:Ndocxscan.gobj:Ndocold.gobj)
 #include <$(SYSMAKEFILE)>
 # GOC-Compiler-Flags fuer dieses Projekt: -L docx bindet die
 # Library-Beschreibung docx.gp ein (Name, Token, benoetigte

@@ -109,7 +109,7 @@ INIT    segment resource
         assume cs:INIT
         db      "OK"
         dw      InfoResource
-        dw      2                       ; zwei Sub-Formate (.docx und .doc unter DOS)
+        dw      2                       ; zwei Sub-Formate (.docx und .doc)
         dw      mask IDC_TEXT           ; Text-Translator
         db      "OK"
 
@@ -241,15 +241,14 @@ ASM     ends
 ; zwei Nullworte (reserviert) und die Faehigkeiten: 08000h
 ; heisst nur Import (der RTF-Translator hat 0C000h fuer
 ; Import und Export). Die Liste endet mit einem Nullwort.
-; Zwei Formate, weil eine DOCX-Datei unter DOS (8.3) nur die
-; Endung .DOC haben kann; entschieden wird am Inhalt
-; (GetFormat), echte alte .doc-Dateien gehen weiter an den
-; Word-Translator. Namen und Masken stehen als Chunks
+; Zwei Formate: DOCX und das alte DOC (Word 97 bis 2003).
+; Die Reihenfolge ist wichtig, GetFormat (imptproc.goc) liefert
+; die Nummer: 0 = DOCX, 1 = DOC. Namen und Masken stehen als Chunks
 ; darunter, nullterminiert.
 InfoResource    segment lmem LMEM_TYPE_GENERAL,mask LMF_IN_RESOURCE
 
 ; Format 1: "Microsoft Word (DOCX)", Maske *.docx.
-; Format 2 darunter: "Microsoft Word (DOCX als .DOC)",
+; Format 2 darunter: "Microsoft Word (DOC)",
 ; Maske *.doc, Begruendung im Kommentar dort.
 infoTable       dw      fmt_1_name,fmt_1_mask
                 D_OPTR  0
@@ -269,11 +268,11 @@ fmt_1_mask      chunk   char
         char    "*.docx",0
 fmt_1_mask      endc
 
-; Unter DOS (8.3) hat eine DOCX-Datei nur die Endung .DOC.
-; GetFormat entscheidet am Inhalt (PK + word/document.xml),
-; echte alte .doc-Dateien gehen weiter an den Word-Translator.
+; Unter DOS (8.3) hat auch eine DOCX-Datei nur die Endung .DOC.
+; Das macht nichts: Eingelesen wird immer nach dem Inhalt, gleich
+; welches der beiden Formate gewaehlt ist.
 fmt_2_name      chunk   char
-        char    "Microsoft Word (DOCX als .DOC)",0
+        char    "Microsoft Word (DOC)",0
 fmt_2_name      endc
 
 fmt_2_mask      chunk   char

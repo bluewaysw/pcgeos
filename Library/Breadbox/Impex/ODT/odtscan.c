@@ -82,6 +82,7 @@ void emitEntity(Scanner *s);
 int attrGet(const char *tag, const char *name, char *out, int outSize);
 int attrInt(const char *tag, const char *name, int dflt);
 int parseSize(const char *v);
+void parseColor(const char *v, OdtColor *col);
 void handleTag(Scanner *s, char *tag, int mode);
 int scanXml(int mode);
 void beginPara(Scanner *s, char *tag, int heading);
@@ -132,6 +133,7 @@ unsigned char OdtUnicodeToGeos(unsigned long cp)
         {0x201A,0xE2},{0x201C,0xD2},{0x201D,0xD3},{0x201E,0xE3},
         {0x2020,0xA0},{0x2021,0xE0},{0x2022,0xA5},{0x2026,0xC9},
         {0x2030,0xE4},{0x2039,0xDC},{0x203A,0xDD},{0x2122,0xAA},
+        {0x20AC,0xDB},   /* Euro = C_EURO_CHAR in char.def */
     };
     unsigned i;
 /* Schnellwege vor der Tabellensuche: druckbares ASCII und die
@@ -167,8 +169,8 @@ unsigned char OdtUnicodeToGeos(unsigned long cp)
  * Kindstil die fette Schrift des Elternstils abschaltet),
  * Schriftgroesse in halben Punkten, Ausrichtung und die
  * Tabellenmasse (Spaltenbreite absolut/relativ,
- * Tabellenbreite). Alles andere aus ODF-Stilen (Schriftart,
- * Farbe, Abstaende, Raender) wird bewusst nicht gespeichert.
+ * Tabellenbreite) und die Schriftfarbe. Alles andere aus
+ * ODF-Stilen (Schriftart, Abstaende, Raender) wird bewusst nicht gespeichert.
  */
 typedef struct {
     char name[40];
@@ -179,6 +181,7 @@ typedef struct {
     int colWidthPt;          /* style:column-width, 0 = nicht gesetzt */
     long relColWidth;        /* style:rel-column-width, 0 = nicht gesetzt */
     int tableWidthPt;        /* style:width einer Tabelle */
+    OdtColor color;          /* fo:color, state NONE = nicht gesetzt */
 } OdtStyle;
 /* Die Tabelle selbst plus Fuellstand. static/global, weil sie
  * vom styles.xml-Lauf in den content.xml-Lauf ueberleben muss;
@@ -278,6 +281,7 @@ void applyStyle(const char *name, OdtParaAttr *para, OdtCharAttr *ch, int depth)
     if (st->hasItalic) ch->italic = st->italic;
     if (st->hasUnder)  ch->underline = st->under;
     if (st->sizeHalfPoints) ch->sizeHalfPoints = st->sizeHalfPoints;
+    if (st->color.state != ODT_COLOR_NONE) ch->color = st->color;
     if (para && st->hasJust) para->justification = st->justification;
 }
 
@@ -618,6 +622,35 @@ int parseSize(const char *v)
     /* sonst pt (oder ohne Einheit) */
     return (int)(whole * 2 / 1000);
 }
+/* Farbwert aus fo:color lesen: "#" und sechs Hexziffern
+ * RRGGBB. Alles andere laesst col unveraendert.
+ * Zwei Farben werden als "automatisch" behandelt:
+ * - Schwarz: ist die Standardfarbe von GeoWrite, so entstehen
+ *   keine unnoetigen Zeichenformate.
+ * - (Fast) Weiss: steht im Original auf dunklem Grund, z. B. in
+ *   Tabellenkoepfen. Den Grund uebernimmt der Import nicht, der
+ *   Text waere auf weissem Papier unsichtbar.
+ */
+void parseColor(const char *v, OdtColor *col)
+{
+    unsigned char rgb[3]; int i, d;
+    if (*v++ != '#') return;
+    rgb[0] = rgb[1] = rgb[2] = 0;
+    for (i = 0; i < 6; i++) {
+        char c = v[i];
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        else return;
+        rgb[i / 2] = (unsigned char)(rgb[i / 2] * 16 + d);
+    }
+    if (v[6]) return;
+    col->red = rgb[0]; col->green = rgb[1]; col->blue = rgb[2];
+    col->state = ODT_COLOR_RGB;
+    if ((!rgb[0] && !rgb[1] && !rgb[2]) ||
+        (rgb[0] > 240 && rgb[1] > 240 && rgb[2] > 240))
+        col->state = ODT_COLOR_AUTO;
+}
 /* Erstes UTF-8-Zeichen eines Attributwerts -> GEOS-Byte. */
 /* Erstes UTF-8-Zeichen eines Attributwerts als GEOS-Byte,
  * fuer das Aufzaehlungszeichen (text:bullet-char). Gleiche
@@ -683,6 +716,15 @@ void styleProps(Scanner *s, const char *name, char *tag)
         }
         if (attrGet(tag, "fo:font-size", val, sizeof(val)))
             st->sizeHalfPoints = parseSize(val);
+/* Schriftfarbe: fo:color="#rrggbb". LibreOffice schreibt fuer
+ * "automatisch" style:use-window-font-color="true", manchmal
+ * zusammen mit einem fo:color; dann gewinnt "automatisch".
+ */
+        if (attrGet(tag, "fo:color", val, sizeof(val)))
+            parseColor(val, &st->color);
+        if (attrGet(tag, "style:use-window-font-color", val, sizeof(val)) &&
+            !strcmp(val, "true"))
+            st->color.state = ODT_COLOR_AUTO;
     } else if (!strcmp(name, "style:table-column-properties")) {
         if (attrGet(tag, "style:column-width", val, sizeof(val)))
             st->colWidthPt = parseSize(val) / 2;
@@ -941,6 +983,7 @@ void beginPara(Scanner *s, char *tag, int heading)
     }
     if (attrGet(tag, "text:style-name", val, sizeof(val))) {
         applyStyle(val, &s->para, &s->baseChar, 0);
+        s->para.color = s->baseChar.color;
         if (!s->para.headingLevel)
             s->para.headingLevel = styleHeadingLevel(val, 0);
     }
@@ -1360,6 +1403,10 @@ void handleTag(Scanner *s, char *tag, int mode)
  * text:line-break und text:s (Leerzeichen, Anzahl in text:c,
  * begrenzt auf 64) erzeugen die entsprechenden Zeichen, aber
  * nur in einem Absatz und nicht in verdeckten Zellen.
+ * Ein Umbruch wird '\r', also ein Absatzende: GeoWrite kennt
+ * keinen Umbruch innerhalb eines Absatzes, '\n' zeigte es gar
+ * nicht an. In Tabellen waere damit die Zeile zerrissen, dort
+ * wird er ein Leerzeichen.
  */
     /* --- Absaetze und Spans --- */
     if (!endTag && !strcmp(name, "text:p")) beginPara(s, tag, 0);
@@ -1382,7 +1429,7 @@ void handleTag(Scanner *s, char *tag, int mode)
     else if (!endTag && s->inPara && !s->inCoveredCell && !strcmp(name, "text:tab"))
         emitGeos(s, '\t');
     else if (!endTag && s->inPara && !s->inCoveredCell && !strcmp(name, "text:line-break"))
-        emitGeos(s, '\n');
+        emitGeos(s, s->inRow ? ' ' : '\r');
     else if (!endTag && s->inPara && !s->inCoveredCell && !strcmp(name, "text:s")) {
         int n = attrInt(tag, "text:c", 1), i;
         if (n > 64) n = 64;

@@ -149,6 +149,7 @@ int OdtHostReadByte(void)
 typedef struct {
     VMBlockHandle block;     /* Bitmap im Transfer-VM-File, 0 = Fehler */
     word bmWidth, bmHeight;  /* Bitmap-Masse in Pixeln */
+    int wantW;               /* Anzeigebreite in Punkt, 0 = unbekannt */
     char href[128];          /* ZIP-Pfad aus dem Vorscan */
 } OdtImage;
 
@@ -224,7 +225,14 @@ extern word set_error_handler(word *context);
  * klein ist; sie duerfen deshalb nicht rekursiv oder
  * gleichzeitig von zwei Imports benutzt werden.
  */
-VMBlockHandle DecodeJpeg(FileHandle fh)
+/* wantW ist die Anzeigebreite in Punkt (0 = unbekannt). Bilder, die
+ * mehr als doppelt so viele Bildpunkte haben, werden beim Einlesen
+ * verkleinert: Fotos haben oft ein Vielfaches davon, und eine
+ * 24-Bit-Bitmap von 900 x 600 belegt schon 1,6 MByte. Einige davon
+ * genuegen, dass GeoWrite mit "Document too big" abbricht.
+ */
+#define JPEG_MAX_WIDTH 1200     /* Bildpunkte je Zeile nach dem Verkleinern */
+VMBlockHandle DecodeJpeg(FileHandle fh, int wantW)
 {
     /* Grosse Strukturen statisch: GEOS-Stack ist klein. */
     static struct jpeg_decompress_struct cinfo;
@@ -236,6 +244,9 @@ VMBlockHandle DecodeJpeg(FileHandle fh)
     word size;
     void *lineptr;
     word errorHandlerContext;
+    static word sum[JPEG_MAX_WIDTH * 3];
+    int maxW, step, outW, outH, comps, row, x, i, n;
+    byte *in, *out;
 
 /* An den Dateianfang zurueck: Die Temp-Datei wurde gerade
  * geschrieben und neu geoeffnet, die Position ist aber nicht
@@ -269,22 +280,46 @@ VMBlockHandle DecodeJpeg(FileHandle fh)
         return 0;
     }
 /* Dekodierer anlegen, Quelle setzen, JPEG-Kopf lesen (Masse
- * und Farbraum), Ausgabe auf RGB zwingen und starten. Erst
- * nach jpeg_start_decompress stehen output_width/height/
- * components fest. Geprueft wird: Masse nicht 0 und genau 3
- * Komponenten, sonst Abbruch mit Aufraeumen.
+ * und Farbraum) und starten. Farbbilder als RGB, Graustufen als
+ * solche: Grau nach RGB kann ijgjpeg nicht umrechnen, das
+ * geschieht unten. scale_denom verkleinert nur riesige Bilder,
+ * deren Zeile sonst nicht in 32 KByte passt. Erst nach
+ * jpeg_start_decompress stehen output_width/height/components
+ * fest. Geprueft wird: Masse nicht 0 und 1 oder 3 Komponenten,
+ * sonst Abbruch mit Aufraeumen.
  */
     jpeg_create_decompress(&cinfo);
     jpeg_stdio_src(&cinfo, infile);
     (void)jpeg_read_header(&cinfo, TRUE);
-    cinfo.out_color_space = JCS_RGB;
+    if (cinfo.jpeg_color_space != JCS_GRAYSCALE)
+        cinfo.out_color_space = JCS_RGB;
+    cinfo.scale_num = 1;
+    cinfo.scale_denom = 1;
+    while (cinfo.image_width / cinfo.scale_denom > 10000 &&
+           cinfo.scale_denom < 8)
+        cinfo.scale_denom *= 2;
     (void)jpeg_start_decompress(&cinfo);
     if (cinfo.output_width == 0 || cinfo.output_height == 0 ||
-        cinfo.output_components != 3) {
+        (cinfo.output_components != 3 && cinfo.output_components != 1)) {
         jpeg_destroy_decompress(&cinfo);
         fdclose(infile);
         return 0;
     }
+/* Verkleinerung bestimmen: step x step Bildpunkte der Datei werden
+ * zu einem gemittelt. step hoechstens 16, sonst laeuft die
+ * 16-Bit-Summe ueber (16 * 16 * 255 = 65280).
+ */
+    comps = cinfo.output_components;
+    maxW = wantW > 0 && wantW < JPEG_MAX_WIDTH / 2 ? wantW * 2 : JPEG_MAX_WIDTH;
+    if (maxW < 32) maxW = 32;
+    step = (int)((cinfo.output_width + maxW - 1) / maxW);
+    if (step < 1) step = 1;
+    if (step > 16) step = 16;
+    outW = (int)(cinfo.output_width / step);
+    outH = (int)(cinfo.output_height / step);
+    if (outW > JPEG_MAX_WIDTH) outW = JPEG_MAX_WIDTH;
+    if (outW < 1) outW = 1;     /* sehr schmale Bilder */
+    if (outH < 1) outH = 1;
 /* Ziel-Bitmap im Transfer-VM-File anlegen: 24 Bit Farbe,
  * BMT_COMPLEX heisst HugeArray-Block (kann groesser als ein
  * Segment sein). bmstate ist der zugehoerige Grafikzustand,
@@ -293,8 +328,7 @@ VMBlockHandle DecodeJpeg(FileHandle fh)
  * Zeilen direkt ins HugeArray geschrieben werden.
  */
     bmblock = GrCreateBitmap(BMF_24BIT | BMT_COMPLEX,
-                             (word)cinfo.output_width,
-                             (word)cinfo.output_height,
+                             (word)outW, (word)outH,
                              transferVMF, 0, &bmstate);
     if (!bmblock) {
         jpeg_destroy_decompress(&cinfo);
@@ -305,26 +339,42 @@ VMBlockHandle DecodeJpeg(FileHandle fh)
 /* Zeilenpuffer von der Library anfordern (eine Bildzeile,
  * Breite mal Komponenten). MCALL4 ist das Makro fuer einen
  * Methodenaufruf ueber die Speicherverwaltung der Library.
- * Dann je Zeile: dekodieren, die Zielzeile im HugeArray
- * sperren (output_scanline zaehlt nach dem Lesen schon die
- * naechste Zeile, darum -1), kopieren, als geaendert
+ * Je Bitmap-Zeile step Zeilen der Datei lesen und in sum
+ * aufaddieren (drei Summen je Bildpunkt: Rot, Gruen, Blau; bei
+ * Graustufen dreimal derselbe Wert). Dann die Zielzeile im
+ * HugeArray sperren, die Mittelwerte eintragen, als geaendert
  * markieren (HugeArrayDirty, sonst wird die Aenderung beim
- * Entsperren verworfen) und entsperren. memcpy kopiert size
- * Byte, die vom HugeArray gemeldete Zeilenlaenge; dass sie
- * zur dekodierten Zeile passt, wird angenommen, nicht
- * geprueft.
+ * Entsperren verworfen) und entsperren.
  */
     buffer = MCALL4(alloc_sarray, cinfo.mem,
                     (j_common_ptr)&cinfo, JPOOL_IMAGE,
                     (int)(cinfo.output_width * cinfo.output_components), 1);
-    while (cinfo.output_scanline < cinfo.output_height) {
-        (void)jpeg_read_scanlines(&cinfo, buffer, 1);
-        HugeArrayLock(transferVMF, bmblock,
-                      (dword)cinfo.output_scanline - 1, &lineptr, &size);
-        memcpy(lineptr, buffer[0], size);
+    for (row = 0; row < outH; row++) {
+        memset(sum, 0, outW * 3 * sizeof(word));
+        for (n = 0; n < step && cinfo.output_scanline < cinfo.output_height; n++) {
+            (void)jpeg_read_scanlines(&cinfo, buffer, 1);
+            in = (byte *)buffer[0];
+            for (x = 0; x < outW; x++) {
+                word *q = sum + 3 * x;
+                for (i = 0; i < step; i++, in += comps) {
+                    q[0] += in[0];
+                    q[1] += in[comps == 3 ? 1 : 0];
+                    q[2] += in[comps == 3 ? 2 : 0];
+                }
+            }
+        }
+        if (!n) break;
+        HugeArrayLock(transferVMF, bmblock, (dword)row, &lineptr, &size);
+        out = (byte *)lineptr;
+        for (x = 0; x < outW * 3 && x < (int)size; x++)
+            out[x] = (byte)(sum[x] / (word)(n * step));
         HugeArrayDirty(lineptr);
         HugeArrayUnlock(lineptr);
     }
+    /* Restzeilen (Hoehe nicht durch step teilbar) noch abholen,
+     * jpeg_finish_decompress verlangt das */
+    while (cinfo.output_scanline < cinfo.output_height)
+        (void)jpeg_read_scanlines(&cinfo, buffer, 1);
 /* Sauber abschliessen: Dekodierer beenden und zerstoeren,
  * Datei schliessen, Bitmap-Block zurueckgeben. Die (void)-
  * Casts sagen: Rueckgabewerte werden absichtlich ignoriert.
@@ -348,7 +398,7 @@ VMBlockHandle DecodeJpeg(FileHandle fh)
  * (SVG/EMF/WMF/GIF werden so uebersprungen) oder defekt; der
  * Platz in der Bildreihe bleibt trotzdem belegt.
  */
-VMBlockHandle ExtractAndDecodeImage(const char *href)
+VMBlockHandle ExtractAndDecodeImage(const char *href, int wantW)
 {
     static char path[128];
     static unsigned char buf[1024];
@@ -423,7 +473,7 @@ VMBlockHandle ExtractAndDecodeImage(const char *href)
                 block = pngImportConvertFile(fh, transferVMF, &alpha);
                 FileClose(fh, FALSE);
             } else {
-                block = DecodeJpeg(fh);   /* schliesst fh (fdclose) */
+                block = DecodeJpeg(fh, wantW);   /* schliesst fh (fdclose) */
             }
         }
     }
@@ -442,8 +492,8 @@ VMBlockHandle ExtractAndDecodeImage(const char *href)
 /* Vorscan-Ereignis: nur den ZIP-Pfad in die Bildtabelle
  * uebernehmen, sonst nichts (Begruendung im Kommentar oben:
  * Extrahieren wuerde den content.xml-Strom zerstoeren). Die
- * Anzeigemasse werden hier verworfen, der Hauptpass meldet
- * sie erneut mit OdtHostImage. Ist die Tabelle voll
+ * Anzeigebreite braucht DecodeJpeg zum Verkleinern; die Masse
+ * fuer den Text meldet der Hauptpass erneut (OdtHostImage). Ist die Tabelle voll
  * (ODT_MAX_IMAGES), wird das Bild still ignoriert; der
  * Hauptpass zaehlt dann ebenfalls nicht weiter, weil er nur
  * bis imageCount verbraucht.
@@ -451,9 +501,10 @@ VMBlockHandle ExtractAndDecodeImage(const char *href)
 void OdtHostImageRef(const char *href, int widthPt, int heightPt)
 {
     OdtImage *img;
-    (void)widthPt; (void)heightPt;   /* Masse meldet der Hauptpass erneut */
+    (void)heightPt;
     if (imageCount >= ODT_MAX_IMAGES) return;
     img = &imageGlobal[imageCount++];
+    img->wantW = widthPt;
     img->block = 0;
     img->bmWidth = img->bmHeight = 0;
     strncpy(img->href, href, sizeof(img->href) - 1);
@@ -475,7 +526,7 @@ void DecodeCollectedImages(void)
     int i;
     for (i = 0; i < imageCount; i++) {
         imageGlobal[i].block =
-            ExtractAndDecodeImage(imageGlobal[i].href);
+            ExtractAndDecodeImage(imageGlobal[i].href, imageGlobal[i].wantW);
         ReadBitmapSize(imageGlobal[i].block,
                        &imageGlobal[i].bmWidth,
                        &imageGlobal[i].bmHeight);
@@ -572,6 +623,23 @@ void ApplyPara(SinkCtx *s)
     s->paraPending = 0;
 }
 
+/* Schriftfarbe in ein GEOS-Zeichenformat eintragen. GEOS legt
+ * Farben als ColorQuad ab: CQ_info sagt, ob CQ_redOrIndex ein
+ * Index der 16 Standardfarben ist (CF_INDEX) oder der Rotanteil
+ * einer Echtfarbe (CF_RGB, dazu CQ_green/CQ_blue). Der Bild-
+ * schirm- oder Druckertreiber nimmt bei weniger Farben selbst
+ * die naechstliegende.
+ * Ohne Farbangabe bleibt das Schwarz der Vorgabe stehen.
+ */
+void ApplyColor(VisTextCharAttr *ca, const OdtColor *col)
+{
+    if (col->state != ODT_COLOR_RGB) return;
+    ca->VTCA_color.CQ_redOrIndex = col->red;
+    ca->VTCA_color.CQ_info = CF_RGB;
+    ca->VTCA_color.CQ_green = col->green;
+    ca->VTCA_color.CQ_blue = col->blue;
+}
+
 /* Absatz physisch beginnen (Trenner, Attribute, Listenlabel). */
 /* Den gemerkten Absatz physisch beginnen, sobald erster Inhalt
  * (Text oder Bild) kommt: Absatztrenner schreiben (ausser vor
@@ -583,7 +651,9 @@ void ApplyPara(SinkCtx *s)
  * Einfuegeoperationen Positionen in Zeichen brauchen.
  * MSG_VIS_TEXT_APPEND_PTR haengt Text ans Ende an; das
  * Trennzeichen ist ein Carriage Return, wie GEOS Absaetze
- * trennt.
+ * trennt. Das Label bekommt die Standardschrift und die Farbe
+ * des Absatzstils; ohne eigenes Zeichenformat wuerde es die
+ * Farbe des Textes davor erben.
  */
 void EnsureParaStarted(SinkCtx *s)
 {
@@ -595,6 +665,10 @@ void EnsureParaStarted(SinkCtx *s)
     s->firstPara = 0;
     ApplyPara(s);
     if (s->para.listLevel >= 0 && s->para.listLabel[0]) {
+        static VisTextCharAttr defCa = CHAR_ATTR_FONT_SIZE(FID_DTC_URW_ROMAN, 12);
+        VisTextCharAttr ca = defCa;
+        ApplyColor(&ca, &s->para.color);
+        @call s->textObj::MSG_VIS_TEXT_SET_CHAR_ATTR(&ca, s->curPos, s->curPos);
         @call s->textObj::MSG_VIS_TEXT_APPEND_PTR(s->para.listLabel, 0);
         s->curPos += strlen(s->para.listLabel);
     }
@@ -609,7 +683,8 @@ void EnsureParaStarted(SinkCtx *s)
  * eine einfache Setzung ohne dokumentierte Herleitung.
  * Fett gilt, wenn der Lauf fett ist oder der Absatz eine
  * Ueberschrift oder eine Tabellen-Kopfzeile ist; kursiv und
- * unterstrichen kommen nur aus dem Lauf. Die Attribute werden
+ * unterstrichen kommen nur aus dem Lauf, die Schriftfarbe
+ * traegt ApplyColor ein. Die Attribute werden
  * mit MSG_VIS_TEXT_SET_CHAR_ATTR an der Einfuegeposition
  * gesetzt, bevor der Text angehaengt wird, damit sie fuer den
  * neuen Text gelten.
@@ -628,6 +703,7 @@ void OdtHostTextRun(const char *text, const OdtCharAttr *attr)
         ca.VTCA_textStyles |= TS_BOLD;
     if (attr->italic)    ca.VTCA_textStyles |= TS_ITALIC;
     if (attr->underline) ca.VTCA_textStyles |= TS_UNDERLINE;
+    ApplyColor(&ca, &attr->color);
     @call s->textObj::MSG_VIS_TEXT_SET_CHAR_ATTR(&ca, s->curPos, s->curPos);
     @call s->textObj::MSG_VIS_TEXT_APPEND_PTR(text, 0);
     s->curPos += strlen(text);

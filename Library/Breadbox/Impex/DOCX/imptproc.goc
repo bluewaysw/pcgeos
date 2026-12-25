@@ -24,7 +24,7 @@
  * ijgjpeg, jeweils aus dem ZIP in eine Temp-Datei extrahiert und
  * als GString-Grafik in den Textfluss eingefuegt), Tabellen als
  * Zeilen-Absaetze mit Tabstopps, Listen mit numbering.xml.
- * Ablauf: rels lesen -> numbering lesen -> document.xml Vorscan
+ * Ablauf: rels, styles (Schriftfarben), numbering lesen -> document.xml Vorscan
  * (nur Bildereignisse sammeln, MiniZip kann waehrend des Lesens
  * nicht zu word/media/... wechseln) -> Bilder dekodieren ->
  * document.xml Hauptlauf (Text + Bilder in Reihenfolge).
@@ -53,6 +53,9 @@
  * - Die DocxHost...-Funktionen sind die Rueckrufe des
  *   Scanners (Vertrag in docxscan.h): Sie schreiben Text,
  *   Absatzformate und Bilder in das Clipboard-Objekt.
+ * - Echte alte .doc-Dateien (Word 97 bis 2003) sind kein ZIP.
+ *   Fuer sie uebernimmt docold.c das Lesen (ImportOldDoc);
+ *   Senke, Bilder und Transfer sind fuer beide Formate gleich.
  * - Bilder: PNG ueber pnglib, JPEG ueber ijgjpeg, jeweils aus
  *   dem ZIP in eine Temp-Datei extrahiert und als GString-
  *   Grafik in den Textfluss eingefuegt (InsertImage).
@@ -76,6 +79,11 @@
 #include <unzip.h>
 
 #include "docxscan.c"
+
+/* Leser fuer das alte DOC-Format (Word 97 bis 2003). Meldet ueber
+ * dieselben DocxHost...-Rueckrufe wie der DOCX-Scanner, liegt aber
+ * in einem eigenen Modul (olddoc.goc). */
+#include "docold.h"
 
 /* Obergrenzen und Satzbreite:
  * - DOCX_MAX_IMAGES: hoechstens 32 Bilder je Dokument werden
@@ -155,6 +163,51 @@ void CloseZipEntry(void)
         UnzCloseCurrentFile(zipGlobal.desc);
         zipGlobal.entryOpen = 0;
     }
+}
+
+/* --- Dateizugriff und Speicher fuer docold.c --- */
+/* Das alte DOC-Format wird nicht stromweise gelesen, der Leser
+ * springt in der Datei. oldFile/oldSize sind die geoeffnete Datei
+ * und ihre Laenge (gesetzt von OpenOldDoc).
+ * DocHostRead begrenzt n vorher auf das Dateiende, denn FileRead
+ * meldet einen zu kurzen Rest als Fehler.
+ */
+static FileHandle oldFile;
+static dword oldSize;
+int DocHostRead(unsigned long pos, void *buf, int n)
+{
+    if (n <= 0 || pos >= oldSize) return 0;
+    if ((dword)n > oldSize - pos) n = (int)(oldSize - pos);
+    FilePos(oldFile, pos, FILE_POS_START);
+    if (FileRead(oldFile, buf, (word)n, FALSE) != (word)n) return 0;
+    return n;
+}
+/* Arbeitsspeicher des Lesers (rund 21 KByte): ein eigener Block
+ * statt statischer Variablen, damit er nur waehrend eines DOC-
+ * Imports belegt ist. Er bleibt bis DocHostFree gesperrt, sein
+ * Zeiger also gueltig. */
+static MemHandle oldBlock;
+void *DocHostAlloc(unsigned size)
+{
+    oldBlock = MemAlloc(size, HF_SWAPABLE, HAF_LOCK);
+    return oldBlock ? MemDeref(oldBlock) : 0;
+}
+void DocHostFree(void)
+{
+    if (oldBlock) MemFree(oldBlock);
+    oldBlock = 0;
+}
+/* Datei fh als altes Word-Dokument oeffnen, probeOnly = 1 prueft
+ * nur. Rueckgabe DOCOLD_*; ausser bei DOCOLD_OK ist danach schon
+ * wieder alles freigegeben. */
+int OpenOldDoc(FileHandle fh, int probeOnly)
+{
+    int rc;
+    oldFile = fh;
+    oldSize = FileSize(fh);
+    rc = DocOldOpen(probeOnly);
+    if (rc != DOCOLD_OK) DocOldClose();
+    return rc;
 }
 
 /* --- Beziehungen (rId -> Ziel) und gesammelte Bilder --- */
@@ -294,9 +347,14 @@ void ApplyPara(SinkCtx *s)
  * sonst 0 - normale Absaetze behalten die Standard-Tabstopps
  * von GeoWrite.
  */
-    if (s->para.listLevel >= 0 && !s->para.isTableRow)
+    if (s->para.listLevel >= 0 && !s->para.isTableRow) {
         maxPa.VTMPA_paraAttr.VTPA_leftMargin =
             36 * 8 * (s->para.listLevel + 1); /* Einzug je Ebene (1/8 pt) */
+        /* paraMargin ist der Anfang der ersten Zeile, ebenfalls ab dem
+         * linken Rand gezaehlt; ohne ihn bliebe sie ganz links */
+        maxPa.VTMPA_paraAttr.VTPA_paraMargin =
+            maxPa.VTMPA_paraAttr.VTPA_leftMargin;
+    }
     maxPa.VTMPA_paraAttr.VTPA_numberOfTabs =
         (byte)(s->para.isTableRow ? s->para.tabCount : 0);
 /* Tabstopps der Tabellenspalten eintragen: Position von
@@ -317,6 +375,23 @@ void ApplyPara(SinkCtx *s)
     @call s->textObj::MSG_VIS_TEXT_SET_PARA_ATTR(
         &maxPa.VTMPA_paraAttr, s->curPos, s->curPos);
     s->paraPending = 0;
+}
+
+/* Schriftfarbe in ein GEOS-Zeichenformat eintragen. GEOS legt
+ * Farben als ColorQuad ab: CQ_info sagt, ob CQ_redOrIndex ein
+ * Index der 16 Standardfarben ist (CF_INDEX) oder der Rotanteil
+ * einer Echtfarbe (CF_RGB, dazu CQ_green/CQ_blue). Der Bild-
+ * schirm- oder Druckertreiber nimmt bei weniger Farben selbst
+ * die naechstliegende.
+ * Ohne Farbangabe bleibt das Schwarz der Vorgabe stehen.
+ */
+void ApplyColor(VisTextCharAttr *ca, const DocxColor *col)
+{
+    if (col->state != DOCX_COLOR_RGB) return;
+    ca->VTCA_color.CQ_redOrIndex = col->red;
+    ca->VTCA_color.CQ_info = CF_RGB;
+    ca->VTCA_color.CQ_green = col->green;
+    ca->VTCA_color.CQ_blue = col->blue;
 }
 
 /* Absatz beim ersten Inhalt (Text oder Bild) beginnen:
@@ -350,6 +425,7 @@ void EnsureParaStarted(SinkCtx *s)
         DocxFormatListPrefix(&s->para, prefix) > 0) {
         static VisTextCharAttr defCa = CHAR_ATTR_FONT_SIZE(FID_DTC_URW_ROMAN, 12);
         VisTextCharAttr ca = defCa;
+        ApplyColor(&ca, &s->para.color);
         @call s->textObj::MSG_VIS_TEXT_SET_CHAR_ATTR(&ca, s->curPos, s->curPos);
         @call s->textObj::MSG_VIS_TEXT_APPEND_PTR(prefix, 0);
         s->curPos += strlen(prefix);
@@ -365,7 +441,7 @@ void EnsureParaStarted(SinkCtx *s)
  * Abstufung, keine Word-Vorlage) oder aus w:sz (halbe Punkt
  * durch 2), sonst 12 pt. Fett bei w:b, Ueberschrift oder
  * Tabellen-Kopfzeile (forceBold), kursiv/unterstrichen aus
- * dem Lauf. Dann Format an der Schreibposition setzen, Text
+ * dem Lauf, Schriftfarbe ueber ApplyColor. Dann Format an der Schreibposition setzen, Text
  * anhaengen und curPos um die Textlaenge weiterzaehlen.
  * Der Text ist bereits GEOS-Zeichensatz (Scanner), hier wird
  * nichts mehr gewandelt.
@@ -384,6 +460,7 @@ void DocxHostTextRun(const char *text, const DocxCharAttr *attr)
         ca.VTCA_textStyles |= TS_BOLD;
     if (attr->italic)    ca.VTCA_textStyles |= TS_ITALIC;
     if (attr->underline) ca.VTCA_textStyles |= TS_UNDERLINE;
+    ApplyColor(&ca, &attr->color);
     @call s->textObj::MSG_VIS_TEXT_SET_CHAR_ATTR(&ca, s->curPos, s->curPos);
     @call s->textObj::MSG_VIS_TEXT_APPEND_PTR(text, 0);
     s->curPos += strlen(text);
@@ -577,21 +654,28 @@ int HasExtension(const char *path, const char *ext)
  * Schreibt die Datei weniger als gelesen, bricht die
  * Schleife ab; der Dekodierer bekommt dann eine unvoll-
  * staendige Datei und meldet selbst einen Fehler.
+ * oldIndex >= 0: nicht aus dem ZIP, sondern Bild oldIndex einer
+ * alten DOC-Datei (docold.c); entry wird dann nicht benutzt.
  */
-FileHandle ExtractToTemp(const char *entry, char *tempPath, int pathSize)
+FileHandle ExtractToTemp(const char *entry, int oldIndex, char *tempPath, int pathSize)
 {
     static unsigned char buf[1024];
     char *p = tempPath;
     FileHandle fh;
+    dword done = 0;
     int n;
-    if (!OpenZipEntry(entry)) return 0;
+    if (oldIndex < 0 && !OpenZipEntry(entry)) return 0;
     tempPath[0] = 0;
     FileConstructFullPath(&p, pathSize - 14, SP_TEMP_FILES, "", TRUE);
     fh = FileCreateTempFile(tempPath,
         FILE_CREATE_ONLY | FCF_NATIVE | FILE_ACCESS_RW | FILE_DENY_RW, 0);
     if (!fh) { CloseZipEntry(); return 0; }
-    while ((n = UnzReadCurrentFile(zipGlobal.desc, buf, sizeof(buf))) > 0) {
+    for (;;) {
+        n = oldIndex < 0 ? UnzReadCurrentFile(zipGlobal.desc, buf, sizeof(buf))
+                         : DocOldImageRead(oldIndex, done, buf, sizeof(buf));
+        if (n <= 0) break;
         if (FileWrite(fh, buf, n, FALSE) != n) break;
+        done += n;
     }
     CloseZipEntry();
     FilePos(fh, FILE_POS_START, 0);
@@ -636,14 +720,23 @@ VMBlockHandle DecodePng(FileHandle fh, VMFileHandle vmf)
 extern word set_error_handler(word *context);
 static FILE *jpegInfile;
 static VMBlockHandle jpegBitmap;
+#define JPEG_MAX_WIDTH 1200     /* Bildpunkte je Zeile nach dem Verkleinern */
 
-VMBlockHandle DecodeJpeg(FileHandle fh, VMFileHandle vmf)
+/* wantW ist die Anzeigebreite in Punkt (0 = unbekannt). Bilder, die
+ * mehr als doppelt so viele Bildpunkte haben, werden beim Einlesen
+ * verkleinert: Fotos aus Word haben oft ein Vielfaches davon, und
+ * eine 24-Bit-Bitmap von 900 x 600 belegt schon 1,6 MByte. Acht
+ * davon genuegten, dass GeoWrite mit "Document too big" abbrach.
+ */
+VMBlockHandle DecodeJpeg(FileHandle fh, VMFileHandle vmf, int wantW)
 {
     static struct jpeg_decompress_struct cinfo;
     static struct jpeg_error_mgr jerr;
     JSAMPARRAY buffer;
-    int rowStride;
+    static word sum[JPEG_MAX_WIDTH * 3];
+    int rowStride, maxW, step, outW, outH, comps, row, x, i, n;
     GStateHandle bmstate;
+    byte *in, *out;
     word errorContext = 0;
     void *lineptr;
     word size;
@@ -676,46 +769,74 @@ VMBlockHandle DecodeJpeg(FileHandle fh, VMFileHandle vmf)
     jpeg_create_decompress(&cinfo);
     jpeg_stdio_src(&cinfo, jpegInfile);
     (void)jpeg_read_header(&cinfo, TRUE);
-    cinfo.out_color_space = JCS_RGB;   /* auch Graustufen/CMYK -> RGB */
-    /* grosse Fotos gleich kleiner dekodieren (Speicher) */
+    /* Farbe als RGB, Graustufen als solche: Grau nach RGB kann
+     * ijgjpeg nicht umrechnen, das geschieht unten */
+    if (cinfo.jpeg_color_space != JCS_GRAYSCALE)
+        cinfo.out_color_space = JCS_RGB;
     cinfo.scale_num = 1;
     cinfo.scale_denom = 1;
-/* Grosse Fotos gleich kleiner dekodieren (ijgjpeg kann in
- * Stufen 1/2, 1/4, 1/8): Solange das Bild breiter als
- * 1200 Pixel waere, den Teiler verdoppeln. Das spart
- * Speicher in der VM-Datei; fuer die Satzbreite von 468 pt
- * reicht das allemal. 1200 ist ein Erfahrungswert.
- */
-    while (cinfo.image_width / cinfo.scale_denom > 1200 &&
+    /* nur bei riesigen Bildern, sonst passt die Zeile nicht in 32 KByte */
+    while (cinfo.image_width / cinfo.scale_denom > 10000 &&
            cinfo.scale_denom < 8)
         cinfo.scale_denom *= 2;
     (void)jpeg_start_decompress(&cinfo);
+    comps = cinfo.output_components;
+/* Verkleinerung bestimmen: step x step Bildpunkte der Datei werden
+ * zu einem gemittelt. Die eingebaute Verkleinerung von ijgjpeg
+ * (scale_denom) liefert falsche Farben in hellen und dunklen
+ * Flaechen und dient deshalb nur als Notbehelf (siehe oben).
+ * step hoechstens 16, sonst laeuft die 16-Bit-Summe ueber
+ * (16 * 16 * 255 = 65280).
+ */
+    maxW = wantW > 0 && wantW < JPEG_MAX_WIDTH / 2 ? wantW * 2 : JPEG_MAX_WIDTH;
+    if (maxW < 32) maxW = 32;
+    step = (int)((cinfo.output_width + maxW - 1) / maxW);
+    if (step < 1) step = 1;
+    if (step > 16) step = 16;
+    outW = (int)(cinfo.output_width / step);
+    outH = (int)(cinfo.output_height / step);
+    if (outW > JPEG_MAX_WIDTH) outW = JPEG_MAX_WIDTH;
+    if (outW < 1) outW = 1;     /* sehr schmale Bilder */
+    if (outH < 1) outH = 1;
     jpegBitmap = GrCreateBitmap(BMF_24BIT | BMT_COMPLEX,
-        cinfo.output_width, cinfo.output_height, vmf, 0, &bmstate);
+        outW, outH, vmf, 0, &bmstate);
     GrDestroyBitmap(bmstate, BMD_LEAVE_DATA);
-    rowStride = cinfo.output_width * cinfo.output_components;
+    rowStride = cinfo.output_width * comps;
     buffer = MCALL4(alloc_sarray, cinfo.mem,
                     (j_common_ptr)&cinfo, JPOOL_IMAGE, rowStride, 1);
-/* Zeilenweise in die HugeBitmap schreiben: ijgjpeg liefert
- * eine RGB-Zeile (out_color_space JCS_RGB, auch Graustufen/
- * CMYK werden RGB) in den Puffer, HugeArrayLock sperrt die
- * entsprechende Bitmap-Zeile (output_scanline zaehlt nach
- * dem Lesen schon die naechste, darum -1), memcpy kopiert
- * hoechstens die Zeilenlaenge der Bitmap, Dirty/Unlock geben
- * sie wieder frei. Die Bitmap ist 24-Bit (BMF_24BIT |
- * BMT_COMPLEX), angelegt mit GrCreateBitmap; der GState
- * dazu wird gleich wieder zerstoert (BMD_LEAVE_DATA), weil
- * nur die Daten gebraucht werden.
+/* Je Bitmap-Zeile step Zeilen der Datei lesen und in sum
+ * aufaddieren (drei Summen je Bildpunkt: Rot, Gruen, Blau; bei
+ * Graustufen dreimal derselbe Wert). Dann die Zeile der HugeBitmap
+ * sperren, die Mittelwerte eintragen, als geaendert markieren und
+ * wieder freigeben. Der GState von GrCreateBitmap wurde oben gleich
+ * zerstoert (BMD_LEAVE_DATA), gebraucht werden nur die Daten.
  */
-    while (cinfo.output_scanline < cinfo.output_height) {
-        (void)jpeg_read_scanlines(&cinfo, buffer, 1);
-        HugeArrayLock(vmf, jpegBitmap,
-                      (dword)cinfo.output_scanline - 1, &lineptr, &size);
-        memcpy(lineptr, buffer[0],
-               size < rowStride ? size : rowStride);
+    for (row = 0; row < outH; row++) {
+        memset(sum, 0, outW * 3 * sizeof(word));
+        for (n = 0; n < step && cinfo.output_scanline < cinfo.output_height; n++) {
+            (void)jpeg_read_scanlines(&cinfo, buffer, 1);
+            in = (byte *)buffer[0];
+            for (x = 0; x < outW; x++) {
+                word *q = sum + 3 * x;
+                for (i = 0; i < step; i++, in += comps) {
+                    q[0] += in[0];
+                    q[1] += in[comps == 3 ? 1 : 0];
+                    q[2] += in[comps == 3 ? 2 : 0];
+                }
+            }
+        }
+        if (!n) break;
+        HugeArrayLock(vmf, jpegBitmap, (dword)row, &lineptr, &size);
+        out = (byte *)lineptr;
+        for (x = 0; x < outW * 3 && x < (int)size; x++)
+            out[x] = (byte)(sum[x] / (word)(n * step));
         HugeArrayDirty(lineptr);
         HugeArrayUnlock(lineptr);
     }
+    /* Restzeilen (Hoehe nicht durch step teilbar) noch abholen,
+     * jpeg_finish_decompress verlangt das */
+    while (cinfo.output_scanline < cinfo.output_height)
+        (void)jpeg_read_scanlines(&cinfo, buffer, 1);
     (void)jpeg_finish_decompress(&cinfo);
     jpeg_set_error_handler_context((j_common_ptr)&cinfo, 0);
     jpeg_destroy_decompress(&cinfo);
@@ -733,6 +854,8 @@ VMBlockHandle DecodeJpeg(FileHandle fh, VMFileHandle vmf)
  * die Bitmap-Masse merken; Masse 0 gelten als Fehler und das
  * Bild wird verworfen. Jeder Fehler laesst nur dieses eine
  * Bild weg (continue), nie den ganzen Import.
+ * Eine rid "#n" ist Bild n einer alten DOC-Datei; dessen Art
+ * kennt docold.c, eine Dateiendung gibt es dort nicht.
  * entry/tempPath sind static, weil sie fuer den Stack zu
  * gross waeren; sie werden je Bild neu gefuellt.
  */
@@ -743,19 +866,28 @@ void DecodeImages(VMFileHandle vmf)
     int i;
     for (i = 0; i < imageCount; i++) {
         DocxImage *img = &images[i];
-        const char *target = FindRelTarget(img->rid);
+        const char *target;
         FileHandle fh;
         XYValueAsDWord xy;
+        int oldIndex = -1, isPng;
         img->bitmap = 0;
-        if (!target) continue;
-        if (!ResolveMediaPath(target, entry, sizeof(entry))) continue;
-        if (!HasExtension(entry, ".png") && !HasExtension(entry, ".jpg") &&
-            !HasExtension(entry, ".jpeg") && !HasExtension(entry, ".jfif"))
-            continue;   /* EMF/WMF/GIF/BMP/TIFF: ueberspringen */
-        fh = ExtractToTemp(entry, tempPath, sizeof(tempPath));
+        if (img->rid[0] == '#') {
+            const char *p = img->rid + 1;
+            for (oldIndex = 0; *p; p++) oldIndex = oldIndex * 10 + *p - '0';
+            isPng = DocOldImageKind(oldIndex) == DOCOLD_PIC_PNG;
+        } else {
+            target = FindRelTarget(img->rid);
+            if (!target) continue;
+            if (!ResolveMediaPath(target, entry, sizeof(entry))) continue;
+            isPng = HasExtension(entry, ".png");
+            if (!isPng && !HasExtension(entry, ".jpg") &&
+                !HasExtension(entry, ".jpeg") && !HasExtension(entry, ".jfif"))
+                continue;   /* EMF/WMF/GIF/BMP/TIFF: ueberspringen */
+        }
+        fh = ExtractToTemp(entry, oldIndex, tempPath, sizeof(tempPath));
         if (!fh) continue;
-        img->bitmap = HasExtension(entry, ".png") ?
-            DecodePng(fh, vmf) : DecodeJpeg(fh, vmf);
+        img->bitmap = isPng ?
+            DecodePng(fh, vmf) : DecodeJpeg(fh, vmf, img->wantW);
         FileClose(fh, FALSE);
         FileDelete(tempPath);
         if (img->bitmap) {
@@ -767,26 +899,32 @@ void DecodeImages(VMFileHandle vmf)
     }
 }
 
-/* --- Dateierkennung: PK\x03\x04 + word/document.xml (gegen ODT) --- */
-/* Zweck: Dateierkennung fuer Impex - ist das ein DOCX?
- * Rueckgabe 0 = ja (Format 0 der InfoResource in
- * manager.asm), NO_IDEA_FORMAT = nein, dann fragt Impex den
+/* --- Dateierkennung: PK\x03\x04 + word/document.xml (gegen ODT),
+ *     D0 CF 11 E0 + Strom WordDocument (altes DOC) --- */
+/* Zweck: Dateierkennung fuer Impex - ist das ein Word-Dokument?
+ * Rueckgabe FMT_DOCX oder FMT_DOC (Nummern der Formate in der
+ * InfoResource in manager.asm), NO_IDEA_FORMAT = nein, dann fragt Impex den
  * naechsten Translator.
  * Geprueft wird am Inhalt, nicht an der Endung: erst die
  * ZIP-Signatur PK\x03\x04 am Dateianfang, dann, ob im ZIP
  * der Eintrag word/document.xml liegt. Das unterscheidet
- * DOCX von ODT (auch ein ZIP, aber ohne word/document.xml)
- * und von echten alten .doc-Dateien (OLE, kein PK), die
- * weiter an den Word-Translator gehen - wichtig fuer das
- * zweite Format "DOCX als .DOC" unter DOS (8.3-Endung).
+ * DOCX von ODT (auch ein ZIP, aber ohne word/document.xml).
+ * Echte alte .doc-Dateien beginnen mit D0 CF 11 E0; so beginnen
+ * aber auch alte Excel-Dateien, darum prueft docold.c zusaetzlich
+ * den Inhalt. Word 6/95 und Dateien mit Kennwort lehnt es ab.
+ * Ein DOCX mit DOS-Endung .DOC wird so als DOCX erkannt.
  * Der Dateizeiger wird am Anfang und am Ende auf 0 gesetzt,
  * damit der Aufrufer die Datei unveraendert vorfindet.
  */
+#define FMT_DOCX 0
+#define FMT_DOC  1
 sword _pascal GetFormat(FileHandle fh)
 {
     unsigned char magic[4];
     MemHandle desc;
     word format = NO_IDEA_FORMAT;
+
+    magic[0] = 0;               /* falls die Datei zu kurz ist */
 
     FilePos(fh, FILE_POS_START, 0);
     if (FileRead(fh, magic, 4, FALSE) == 4 &&
@@ -794,8 +932,14 @@ sword _pascal GetFormat(FileHandle fh)
         FilePos(fh, FILE_POS_START, 0);
         if (UnzInitUnzDesc(fh, &desc) == UNZ_OK) {
             if (UnzLocateFile(desc, "word/document.xml", 1) == UNZ_OK)
-                format = 0;
+                format = FMT_DOCX;
             UnzDestroyUnzDesc(desc);
+        }
+    } else if (magic[0] == 0xD0 && magic[1] == 0xCF &&
+               magic[2] == 0x11 && magic[3] == 0xE0) {
+        if (OpenOldDoc(fh, 1) == DOCOLD_OK) {
+            DocOldClose();
+            format = FMT_DOC;
         }
     }
     FilePos(fh, FILE_POS_START, 0);
@@ -881,8 +1025,10 @@ void LinkGraphicsIntoTransfer(VMFileHandle vmf, VMBlockHandle headerBlock)
         need = ttbh->TTBH_meta.VMCT_offset +
                ttbh->TTBH_meta.VMCT_count * sizeof(VMChain);
         if (need > MemGetInfo(mh, MGIT_SIZE)) {
-            ttbh = (TextTransferBlockHeader *)
-                MemReAlloc(mh, need, HAF_NO_ERR);
+            /* MemReAlloc liefert das Handle, nicht die Adresse; der
+             * Block kann dabei wandern, also Adresse neu holen */
+            MemReAlloc(mh, need, HAF_NO_ERR);
+            ttbh = (TextTransferBlockHeader *)MemDeref(mh);
         }
         *(VMChain *)((char *)ttbh + need - sizeof(VMChain)) = chains[i];
     }
@@ -925,64 +1071,22 @@ void AddPageLayout(VMFileHandle vmf, VMBlockHandle bh)
     VMUnlock(mh);
 }
 
-/* Zweck: der eigentliche Import, von Impex ueber
- * TransImport (manager.asm) aufgerufen. Eingabe ieb mit
- * Quelldatei und Transfer-VM-Datei, Ausgabe *vmc mit der
- * VM-Kette des fertigen Transfers und ein Rueckgabewert:
- * TE_NO_ERROR plus CIF_TEXT im Hochwort (Text-Transfer) oder
- * ein TE_...-Fehlercode.
- * Schritte: Format noch einmal pruefen (GetFormat), Clipboard-
- * Textobjekt mit mehreren Zeichen-/Absatzformaten und
- * Grafiken anlegen (TextAllocClipboardObject), ZIP oeffnen,
- * Zustand zuruecksetzen, dann die fuenf Schritte unten.
- * Bei jedem Fehler wird das Textobjekt mit
- * TCO_RETURN_NOTHING verworfen, damit kein halber Transfer
- * zurueckbleibt.
- */
-dword _pascal _export ImportProcedure(ImportFrame *ieb, VMChain *vmc)
+/* Schritte 1 bis 5 fuer DOCX: UnzInitUnzDesc oeffnet die Datei als
+ * ZIP, danach werden die Eintraege der Reihe nach gelesen. Die
+ * Senke hat ImportProcedure schon vorbereitet. Rueckgabe 0 = in
+ * Ordnung; das Textobjekt verwirft im Fehlerfall der Aufrufer. */
+int ImportDocx(ImportFrame *ieb)
 {
-    optr textObj;
-    VMBlockHandle transferItem;
     int rc;
-    if (GetFormat(ieb->IF_sourceFile) != 0)
-        return TE_IMPORT_ERROR;
-
-/* Clipboard-Textobjekt anlegen: Es ist das Ziel, in das die
- * DocxHost...-Rueckrufe schreiben, und wird am Ende mit
- * TextFinishWithClipboardObject in einen Transfer verwandelt,
- * den GeoWrite wie eingefuegten Text uebernimmt. Die Flags
- * erlauben mehrere Zeichen- und Absatzformate sowie Grafiken
- * im Text - ohne VTSF_GRAPHICS liessen sich keine Bilder
- * einfuegen.
- */
-    textObj = TextAllocClipboardObject(ieb->IF_transferVMFile,
-        VTSF_MULTIPLE_CHAR_ATTRS | VTSF_MULTIPLE_PARA_ATTRS |
-        VTSF_GRAPHICS, 0);
-    if (!textObj) return TE_ERROR;
-
-/* Zustand fuer diesen Import frisch aufsetzen: ZIP-Kontext,
- * Senke (Textobjekt, VM-Datei, erster Absatz), Beziehungen
- * und Bildliste leeren. Wichtig, weil die Library geladen
- * bleiben und ein zweiter Import sonst Reste des ersten
- * sehen wuerde. UnzInitUnzDesc oeffnet die DOCX-Datei als
- * ZIP; schlaegt das fehl, ist es kein gueltiges DOCX.
- */
-    memset(&zipGlobal, 0, sizeof(zipGlobal));
     if (UnzInitUnzDesc(ieb->IF_sourceFile, &zipGlobal.desc) != UNZ_OK) {
-        TextFinishWithClipboardObject(textObj, TCO_RETURN_NOTHING,
-            HandleToOptr(GeodeGetProcessHandle()), "");
-        return TE_IMPORT_ERROR;
+        return 1;
     }
-    memset(&sinkGlobal, 0, sizeof(sinkGlobal));
-    sinkGlobal.textObj = textObj;
-    sinkGlobal.vmf = ieb->IF_transferVMFile;
-    sinkGlobal.firstPara = 1;
-    relCount = 0;
-    imageCount = 0;
-    imageIndex = 0;
-
-    /* 1. Beziehungen, 2. Nummerierung (beide optional) */
+    /* 1. Beziehungen, 2. Farben der Formatvorlagen und
+     * Nummerierung (alle optional) */
     if (OpenZipEntry("word/_rels/document.xml.rels")) DocxScanRels();
+    CloseZipEntry();
+    DocxResetStyles();
+    if (OpenZipEntry("word/styles.xml")) DocxScanStyles();
     CloseZipEntry();
     DocxResetNumbering();
     if (OpenZipEntry("word/numbering.xml")) DocxScanNumbering();
@@ -1001,9 +1105,7 @@ dword _pascal _export ImportProcedure(ImportFrame *ieb, VMChain *vmc)
     collectImages = 1;
     if (!OpenZipEntry("word/document.xml")) {
         UnzDestroyUnzDesc(zipGlobal.desc);
-        TextFinishWithClipboardObject(textObj, TCO_RETURN_NOTHING,
-            HandleToOptr(GeodeGetProcessHandle()), "");
-        return TE_IMPORT_ERROR;
+        return 1;
     }
     rc = DocxScanDocument(1);
     CloseZipEntry();
@@ -1026,7 +1128,79 @@ dword _pascal _export ImportProcedure(ImportFrame *ieb, VMChain *vmc)
         }
     }
     UnzDestroyUnzDesc(zipGlobal.desc);
+    return rc;
+}
 
+/* Schritte 1 bis 5 fuer eine alte DOC-Datei, das Gegenstueck zu
+ * ImportDocx: Datei oeffnen (Vorlagen, Listen), Bilder sammeln und
+ * dekodieren, dann Text und Bilder in die Senke schreiben.
+ * Rueckgabe 0 = in Ordnung. */
+int ImportOldDoc(ImportFrame *ieb)
+{
+    if (OpenOldDoc(ieb->IF_sourceFile, 0) != DOCOLD_OK) return 1;
+    collectImages = 1;
+    DocOldScan(1);
+    DecodeImages(ieb->IF_transferVMFile);
+    collectImages = 0;
+    DocOldScan(0);
+    DocOldClose();
+    return 0;
+}
+
+/* Zweck: der eigentliche Import, von Impex ueber
+ * TransImport (manager.asm) aufgerufen. Eingabe ieb mit
+ * Quelldatei und Transfer-VM-Datei, Ausgabe *vmc mit der
+ * VM-Kette des fertigen Transfers und ein Rueckgabewert:
+ * TE_NO_ERROR plus CIF_TEXT im Hochwort (Text-Transfer) oder
+ * ein TE_...-Fehlercode.
+ * Schritte: Format noch einmal pruefen (GetFormat), Clipboard-
+ * Textobjekt mit mehreren Zeichen-/Absatzformaten und
+ * Grafiken anlegen (TextAllocClipboardObject), Zustand
+ * zuruecksetzen, Datei lesen (ImportDocx oder ImportOldDoc),
+ * Transfer fertigstellen.
+ * Bei jedem Fehler wird das Textobjekt mit
+ * TCO_RETURN_NOTHING verworfen, damit kein halber Transfer
+ * zurueckbleibt.
+ */
+dword _pascal _export ImportProcedure(ImportFrame *ieb, VMChain *vmc)
+{
+    optr textObj;
+    VMBlockHandle transferItem;
+    int rc;
+    sword format = GetFormat(ieb->IF_sourceFile);
+    if (format != FMT_DOCX && format != FMT_DOC)
+        return TE_IMPORT_ERROR;
+
+/* Clipboard-Textobjekt anlegen: Es ist das Ziel, in das die
+ * DocxHost...-Rueckrufe schreiben, und wird am Ende mit
+ * TextFinishWithClipboardObject in einen Transfer verwandelt,
+ * den GeoWrite wie eingefuegten Text uebernimmt. Die Flags
+ * erlauben mehrere Zeichen- und Absatzformate sowie Grafiken
+ * im Text - ohne VTSF_GRAPHICS liessen sich keine Bilder
+ * einfuegen.
+ */
+    textObj = TextAllocClipboardObject(ieb->IF_transferVMFile,
+        VTSF_MULTIPLE_CHAR_ATTRS | VTSF_MULTIPLE_PARA_ATTRS |
+        VTSF_GRAPHICS, 0);
+    if (!textObj) return TE_ERROR;
+
+/* Zustand fuer diesen Import frisch aufsetzen: ZIP-Kontext,
+ * Senke (Textobjekt, VM-Datei, erster Absatz), Beziehungen
+ * und Bildliste leeren. Wichtig, weil die Library geladen
+ * bleiben und ein zweiter Import sonst Reste des ersten
+ * sehen wuerde. Danach liest ImportDocx bzw. ImportOldDoc die
+ * Datei in die Senke.
+ */
+    memset(&zipGlobal, 0, sizeof(zipGlobal));
+    memset(&sinkGlobal, 0, sizeof(sinkGlobal));
+    sinkGlobal.textObj = textObj;
+    sinkGlobal.vmf = ieb->IF_transferVMFile;
+    sinkGlobal.firstPara = 1;
+    relCount = 0;
+    imageCount = 0;
+    imageIndex = 0;
+
+    rc = format == FMT_DOC ? ImportOldDoc(ieb) : ImportDocx(ieb);
     if (rc != 0) {
         TextFinishWithClipboardObject(textObj, TCO_RETURN_NOTHING,
             HandleToOptr(GeodeGetProcessHandle()), "");
