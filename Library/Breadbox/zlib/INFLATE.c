@@ -1,434 +1,401 @@
-/* inflate.c -- zlib interface to inflate modules
- * Copyright (C) 1995-1998 Mark Adler
- * For conditions of distribution and use, see copyright notice in zlib.h
+/* PC/GEOS direct-output Inflate API and history management.
+ * Original Inflate: Copyright (C) 1995-1998 Mark Adler.
+ * Modified source; distribution terms see zlib.h.
  */
-
 #include "zutil.h"
-#include "infblock.h"
-#include "inftrees.h"
-#include "infcodes.h"
-#include "infutil.h"
+#include "zinflate.h"
+#include <ec.h>
 
-#undef NEEDBYTE         // we have our own versions...
-#undef NEXTBYTE
+/* Smallest history block. The block doubles up to windowSize. */
+#define ZI_MIN_HISTORY 1024U
 
-struct inflate_codes_state {int dummy;}; /* for buggy compilers */
-// struct inflate_blocks_state {int dummy;}; /* for buggy compilers */
+/* Error text in dgroup: the stream message outlives this movable resource */
+static char ziErrorMessage[] = "invalid zlib header or checksum";
+static char ziDictMessage[] = "need dictionary";
 
-typedef enum {
-      METHOD,   /* waiting for method byte */
-      FLAG,     /* waiting for flag byte */
-      DICT4,    /* four dictionary check bytes to go */
-      DICT3,    /* three dictionary check bytes to go */
-      DICT2,    /* two dictionary check bytes to go */
-      DICT1,    /* one dictionary check byte to go */
-      DICT0,    /* waiting for inflateSetDictionary */
-      BLOCKS,   /* decompressing blocks */
-      CHECK4,   /* four check bytes to go */
-      CHECK3,   /* three check bytes to go */
-      CHECK2,   /* two check bytes to go */
-      CHECK1,   /* one check byte to go */
-      INFL_DONE,/* finished check, done */
-      INFL_BAD} /* got an error--stay here */
-inflate_mode;
-
-/* inflate private state */
-struct inf_internal_state {
-
-  /* mode */
-  inflate_mode  mode;   /* current inflate mode */
-
-  /* mode dependent information */
-  union {
-    uInt method;        /* if FLAGS, method byte */
-    struct {
-      uLong was;                /* computed check value */
-      uLong need;               /* stream check value */
-    } check;            /* if CHECK, check values to compare */
-    uInt marker;        /* if BAD, inflateSync's marker bytes count */
-  } sub;        /* submode */
-
-  /* mode independent information */
-  int  nowrap;          /* flag for no wrapper */
-  uInt wbits;           /* log2(window size)  (8..15, defaults to 15) */
-  inflate_blocks_statef
-    *blocks;            /* current inflate_blocks state */
-
-};
-
-#define Z_STATE ((struct inf_internal_state *)(z->state))
-
-int ZEXPORT inflateReset(z)
-z_streamp z;
+/* Local copies of zMemLockBlock and zMemUnlockBlock with the same logic. */
+/* A call into ZMEMORY is an interresource call; MemLock is a direct call. */
+static voidpf lockBlock(ZBlock *block)
 {
-  if (z == Z_NULL || Z_STATE == Z_NULL)
-    return Z_STREAM_ERROR;
-
-  IF_GEOS_LOCK_SLIDING_WINDOW(Z_STATE->blocks);
-
-  z->total_in = z->total_out = 0;
-  z->msg = Z_NULL;
-  Z_STATE->mode = Z_STATE->nowrap ? BLOCKS : METHOD;
-  inflate_blocks_reset(Z_STATE->blocks, z, Z_NULL);
-  Trace((stderr, "inflate: reset\n"));
-
-  IF_GEOS_UNLOCK_SLIDING_WINDOW(Z_STATE->blocks);
-
-  return Z_OK;
+    if (block->size == 0 || block->locked)
+        return Z_NULL;
+    if (block->handle != NullHandle) {
+        block->pointer = MemLock(block->handle);
+        if (block->pointer == Z_NULL)
+            return Z_NULL;
+    }
+    block->locked = TRUE;
+    return block->pointer;
 }
 
-
-int ZEXPORT inflateEnd(z)
-z_streamp z;
+static void unlockBlock(ZBlock *block)
 {
-  if (z == Z_NULL || Z_STATE == Z_NULL || z->zfree == Z_NULL)
-    return Z_STREAM_ERROR;
-  if (Z_STATE->blocks != Z_NULL)
-    inflate_blocks_free(Z_STATE->blocks, z);
-  ZFREE(z, Z_STATE);
-  Z_STATE = Z_NULL;
-  Trace((stderr, "inflate: end\n"));
-  return Z_OK;
+    if (!block->locked)
+        return;
+    if (block->handle != NullHandle) {
+        block->pointer = Z_NULL;
+        MemUnlock(block->handle);
+    }
+    block->locked = FALSE;
 }
 
-
-int ZEXPORT inflateInit2_(z, w, version, stream_size)
-z_streamp z;
-int w;
-const char *version;
-int stream_size;
+/* Check the stream and its state. The public ABI requires a stable */
+/* state pointer. */
+static Boolean validState(z_streamp z)
 {
-  static alloc_func ipf_zcalloc = zcalloc;
-  static free_func ipf_zcfree = zcfree;
-  static check_func pf_adler32 = adler32;
+    return z != Z_NULL && z->state != Z_NULL &&
+           z->zalloc != Z_NULL && z->zfree != Z_NULL;
+}
 
-  if (version == Z_NULL || version[0] != ZLIB_VERSION[0] ||
-      stream_size != sizeof(z_stream))
-      return Z_VERSION_ERROR;
+/* Free the history and the dynamic table blocks */
+static void releaseWork(ZInflate FAR *s)
+{
+    zMemFreeBlock(&s->owner, &s->window);
+    zMemFreeBlock(&s->owner, &s->tables);
+    zMemFreeBlock(&s->owner, &s->lengths);
+}
 
-  /* initialize state */
-  if (z == Z_NULL)
-    return Z_STREAM_ERROR;
-  z->msg = Z_NULL;
-  if (z->zalloc == Z_NULL)
-  {
-    z->zalloc = ipf_zcalloc;
-    z->opaque = (voidpf)0;
-  }
-  if (z->zfree == Z_NULL) z->zfree = ipf_zcfree;
-  if ((Z_STATE = (struct inf_internal_state FAR *)
-       ZALLOC(z,1,sizeof(struct inf_internal_state))) == Z_NULL)
+/* Set the state and the stream counters to the start of a new stream */
+static void resetState(z_streamp z, ZInflate FAR *s)
+{
+    s->mode = s->raw ? ZI_BLOCK : ZI_HEAD;
+    s->windowSize = s->maxWindow;
+    s->hold = 0;
+    s->bits = 0;
+    s->check = 1;
+    s->expected = 0;
+    s->history = s->writePos = 0;
+    s->last = s->count = s->syncMark = s->syncForbidden = 0;
+    s->skipCheck = 0;
+    z->total_in = z->total_out = 0;
+    z->adler = 1;
+    z->msg = Z_NULL;
+    z->data_type = Z_UNKNOWN;
+}
+
+/* Initialize a stream for inflate. A negative w means a raw stream */
+/* without zlib header and trailer. */
+int ZEXPORT inflateInit2_(z_streamp z, int w, const char *version,
+                          int stream_size)
+{
+    ZMemory owner;
+    ZInflate FAR *s;
+    if (version == Z_NULL || version[0] != ZLIB_VERSION[0] ||
+        stream_size != (int)sizeof(z_stream)) return Z_VERSION_ERROR;
+    if (z == Z_NULL) return Z_STREAM_ERROR;
+    z->msg = Z_NULL;
+    z->state = Z_NULL;
+    if ((w < 8 || w > 15) && (w > -8 || w < -15)) return Z_STREAM_ERROR;
+
+    /* Allocate the state; the work blocks follow when they are necessary */
+    zMemInit(&owner, z);
+    s = (ZInflate FAR *)zMemAllocState(&owner, sizeof(ZInflate));
+    if (s == Z_NULL) return Z_MEM_ERROR;
+    s->owner = owner;
+    s->raw = (Byte)(w < 0);
+    if (w < 0) w = -w;
+    s->maxWindow = (word)(1U << w);
+    z->state = (struct internal_state FAR *)s;
+    resetState(z, s);
+    return Z_OK;
+}
+
+/* Initialize a stream for inflate with the largest window */
+int ZEXPORT inflateInit_(z_streamp z, const char *version, int stream_size)
+{
+    /* Decode the complete Deflate format independently of encoder limits. */
+    return inflateInit2_(z, DEF_WBITS, version, stream_size);
+}
+
+/* Start a new stream with the same parameters and free the work blocks */
+int ZEXPORT inflateReset(z_streamp z)
+{
+    ZInflate FAR *s;
+    if (!validState(z)) return Z_STREAM_ERROR;
+    s = ZI_STATE(z);
+    releaseWork(s);
+    resetState(z, s);
+    return Z_OK;
+}
+
+/* Free all memory of the stream */
+int ZEXPORT inflateEnd(z_streamp z)
+{
+    ZInflate FAR *s;
+    if (!validState(z)) return Z_STREAM_ERROR;
+    s = ZI_STATE(z);
+    releaseWork(s);
+    z->state = Z_NULL;
+    zMemFreeState(&s->owner, s);
+    return Z_OK;
+}
+
+/* Replace the history block with a block of at least need bytes. */
+/* While the block is smaller than windowSize, the ring did not wrap: */
+/* the history is linear at offset 0 and writePos == history. */
+static int growHistory(ZInflate FAR *s, word need)
+{
+    ZBlock larger;
+    word size = ZI_MIN_HISTORY;
+
+EC( EC_ERROR_IF(s->window.size >= s->windowSize || s->writePos != s->history, -1);)
+    while (size < need) size <<= 1;
+    if (size > s->windowSize) size = s->windowSize;
+    /* zMemAllocBlock needs only an empty descriptor (size 0). */
+    larger.size = 0;
+    if (zMemAllocBlock(&s->owner, &larger, size, 1, FALSE) != Z_OK)
+        return Z_MEM_ERROR;
+    /* lockBlock sets locked only on success. */
+    lockBlock(&larger);
+    if (!larger.locked) goto fail;
+    if (s->history) {
+        if (!s->window.locked) lockBlock(&s->window);
+        if (!s->window.locked) goto fail;
+        zmemcpy(larger.pointer, s->window.pointer, s->history);
+    }
+    zMemFreeBlock(&s->owner, &s->window);
+    /* Move the ownership; larger is not used after this. */
+    s->window = larger;
+    return Z_OK;
+fail:
+    zMemFreeBlock(&s->owner, &larger);
     return Z_MEM_ERROR;
-  Z_STATE->blocks = Z_NULL;
-
-  /* handle undocumented nowrap option (no zlib header or check) */
-  Z_STATE->nowrap = 0;
-  if (w < 0)
-  {
-    w = - w;
-    Z_STATE->nowrap = 1;
-  }
-
-  /* set window size */
-  if (w < 8 || w > 15)
-  {
-    inflateEnd(z);
-    return Z_STREAM_ERROR;
-  }
-  Z_STATE->wbits = (uInt)w;
-
-  /* create inflate_blocks state */
-  if ((Z_STATE->blocks =
-      inflate_blocks_new(z, Z_STATE->nowrap ? Z_NULL : pf_adler32, (uInt)1 << w))
-      == Z_NULL)
-  {
-    inflateEnd(z);
-    return Z_MEM_ERROR;
-  }
-  Tracev((stderr, "inflate: allocated\n"));
-
-  /* reset state */
-  inflateReset(z);
-  return Z_OK;
 }
 
-
-int ZEXPORT inflateInit_(z, version, stream_size)
-z_streamp z;
-const char *version;
-int stream_size;
+/* Add count output bytes to the history ring. Store only the suffix */
+/* needed for subsequent calls. Never lock a history block across a public */
+/* call; even the first allocation is deferred. */
+static int saveHistory(ZInflate FAR *s, const Bytef *out, word count)
 {
-  return inflateInit2_(z, DEF_WBITS, version, stream_size);
-}
-
-#ifdef __GEOS__
-  #define NEEDBYTE { \
-    if (z->avail_in == 0) { \
-      IF_GEOS_UNLOCK_SLIDING_WINDOW(Z_STATE->blocks); \
-      return r; \
-    } \
-    r=f; \
-  }
-#else
-  #define NEEDBYTE {if(z->avail_in==0)return r;r=f;}
-#endif
-
-#define NEXTBYTE (z->avail_in--,z->total_in++,*z->next_in++)
-
-int ZEXPORT inflate(z_streamp z, int f)
-{
-    int r;
-    uInt b;
-
-    // Variable initialization
-    if (z == Z_NULL || Z_STATE == Z_NULL || z->next_in == Z_NULL) {
-        return Z_STREAM_ERROR;
+    Bytef *window;
+    word first;
+    word need;
+    int rc;
+    if (!count) return Z_OK;
+    /* Small streams need only as much history as they produced. */
+    need = count >= s->windowSize - s->history ? s->windowSize :
+           s->history + count;
+    if (s->window.size < need) {
+        rc = growHistory(s, need);
+        if (rc != Z_OK) return rc;
     }
 
-    f = (f == Z_FINISH) ? Z_BUF_ERROR : Z_OK;
-    r = Z_BUF_ERROR;
+    /* The caller unlocks the block before it returns */
+    window = s->window.locked ? (Bytef *)s->window.pointer :
+             (Bytef *)lockBlock(&s->window);
+    if (window == Z_NULL) return Z_MEM_ERROR;
+    /* Keep the last windowSize bytes, or add the bytes to the ring */
+    if (count >= s->windowSize) {
+        zmemcpy(window, out + (count - s->windowSize), s->windowSize);
+        s->writePos = 0;
+        s->history = s->windowSize;
+    } else {
+        first = s->windowSize - s->writePos;
+        if (first > count) first = count;
+        zmemcpy(window + s->writePos, out, first);
+        if (count > first) zmemcpy(window, out + first, count - first);
+        s->writePos = (s->writePos + count) & (s->windowSize - 1);
+        if (count >= s->windowSize - s->history) s->history = s->windowSize;
+        else s->history += count;
+    }
+    return Z_OK;
+}
 
-    // Lock the sliding window before processing
-    IF_GEOS_LOCK_SLIDING_WINDOW(Z_STATE->blocks);
+/* Read the next input byte. The bit reader never speculatively consumes a */
+/* whole trailing byte at EOB. Header and checksum bytes are therefore read */
+/* directly from next_in. */
+#define ZI_NEXT(z) (--(z)->avail_in, ++(z)->total_in, *(z)->next_in++)
 
-    while (1)
-    {
-        switch (Z_STATE->mode)
-        {
-            case METHOD:
-                NEEDBYTE;
-                if (((Z_STATE->sub.method = NEXTBYTE) & 0xf) != Z_DEFLATED) {
-                    Z_STATE->mode = INFL_BAD;
-                    z->msg = (char *)"unknown compression method";
-                    Z_STATE->sub.marker = 5;  // can't try inflateSync
-                    break;
-                }
-                if ((Z_STATE->sub.method >> 4) + 8 > Z_STATE->wbits) {
-                    Z_STATE->mode = INFL_BAD;
-                    z->msg = (char *)"invalid window size";
-                    Z_STATE->sub.marker = 5;  // can't try inflateSync
-                    break;
-                }
-                Z_STATE->mode = FLAG;
-                break;
+/* Decompress as much data as possible into the output buffer */
+int ZEXPORT inflate(z_streamp z, int flush)
+{
+    ZInflate FAR *s;
+    Bytef *out;
+    uInt initialIn, initialOut;
+    word produced, header;
+    Byte value;
+    int rc = Z_OK;
 
-            case FLAG:
-                NEEDBYTE;
-                b = NEXTBYTE;
-                if (((Z_STATE->sub.method << 8) + b) % 31) {
-                    Z_STATE->mode = INFL_BAD;
-                    z->msg = (char *)"incorrect header check";
-                    Z_STATE->sub.marker = 5;  // can't try inflateSync
-                    break;
-                }
-                Tracev((stderr, "inflate: zlib header ok\n"));
-                if (!(b & PRESET_DICT)) {
-                    Z_STATE->mode = BLOCKS;
-                    break;
-                }
-                Z_STATE->mode = DICT4;
-                break;
+    /* As zlib 1.1.x: only next_in must be set. next_out and the flush */
+    /* value are not checked. */
+    if (!validState(z) || z->next_in == Z_NULL) return Z_STREAM_ERROR;
 
-            case DICT4:
-                NEEDBYTE;
-                Z_STATE->sub.check.need = (uLong)NEXTBYTE << 24;
-                Z_STATE->mode = DICT3;
-                break;
+    /* A finished or failed stream gives the same result again */
+    s = ZI_STATE(z);
+    if (s->mode == ZI_DONE) return Z_STREAM_END;
+    if (s->mode == ZI_BAD || s->mode == ZI_SYNC) return Z_DATA_ERROR;
+    if (s->mode == ZI_MEM) return Z_MEM_ERROR;
+    if (s->mode == ZI_NEED_DICT) {
+        /* As zlib 1.1.x: a call without inflateSetDictionary after */
+        /* Z_NEED_DICT is an error. inflateSync can continue after it. */
+        s->mode = ZI_BAD;
+        z->msg = ziDictMessage;
+        return Z_STREAM_ERROR;
+    }
+    initialIn = z->avail_in;
+    initialOut = z->avail_out;
+    out = z->next_out;
 
-            case DICT3:
-                NEEDBYTE;
-                Z_STATE->sub.check.need += (uLong)NEXTBYTE << 16;
-                Z_STATE->mode = DICT2;
-                break;
-
-            case DICT2:
-                NEEDBYTE;
-                Z_STATE->sub.check.need += (uLong)NEXTBYTE << 8;
-                Z_STATE->mode = DICT1;
-                break;
-
-            case DICT1:
-                NEEDBYTE;
-                Z_STATE->sub.check.need += (uLong)NEXTBYTE;
-                z->adler = Z_STATE->sub.check.need;
-                Z_STATE->mode = DICT0;
-                // Unlock the window before returning
-                IF_GEOS_UNLOCK_SLIDING_WINDOW(Z_STATE->blocks);
+    /* Wrapper parsing is isolated from the symbol loop. */
+    while (s->mode <= ZI_DICT_ID) {
+        if (!z->avail_in) goto leave;
+        value = ZI_NEXT(z);
+        switch (s->mode) {
+        case ZI_HEAD:
+            if ((value & 15) != Z_DEFLATED || (value >> 4) > 7 ||
+                (word)(1U << ((value >> 4) + 8)) > s->maxWindow) {
+                s->syncForbidden = 1;
+                goto bad;
+            }
+            s->header = value;
+            s->windowSize = (word)(1U << ((value >> 4) + 8));
+            s->mode = ZI_FLAG;
+            break;
+        case ZI_FLAG:
+            header = ((word)s->header << 8) | value;
+            if (header % 31U) { s->syncForbidden = 1; goto bad; }
+            s->mode = value & PRESET_DICT ? ZI_DICT_ID : ZI_BLOCK;
+            s->expected = 0;
+            s->count = 0;
+            break;
+        case ZI_DICT_ID:
+            s->expected = (s->expected << 8) | value;
+            if (++s->count == 4) {
+                z->adler = s->expected;
+                s->mode = ZI_NEED_DICT;
                 return Z_NEED_DICT;
-
-            case DICT0:
-                Z_STATE->mode = INFL_BAD;
-                z->msg = (char *)"need dictionary";
-                Z_STATE->sub.marker = 0;  // can try inflateSync
-                IF_GEOS_UNLOCK_SLIDING_WINDOW(Z_STATE->blocks);
-                return Z_STREAM_ERROR;
-
-            case BLOCKS:
-                r = inflate_blocks(Z_STATE->blocks, z, r);
-                if (r == Z_DATA_ERROR) {
-                    Z_STATE->mode = INFL_BAD;
-                    Z_STATE->sub.marker = 0;  // can try inflateSync
-                    break;
-                }
-                if (r == Z_OK) {
-                    r = f;
-                }
-                if (r != Z_STREAM_END) {
-                    IF_GEOS_UNLOCK_SLIDING_WINDOW(Z_STATE->blocks);
-                    return r;
-                }
-                r = f;
-                inflate_blocks_reset(Z_STATE->blocks, z, &Z_STATE->sub.check.was);
-                if (Z_STATE->nowrap) {
-                    Z_STATE->mode = INFL_DONE;
-                    break;
-                }
-                Z_STATE->mode = CHECK4;
-                break;
-
-            case CHECK4:
-                NEEDBYTE;
-                Z_STATE->sub.check.need = (uLong)NEXTBYTE << 24;
-                Z_STATE->mode = CHECK3;
-                break;
-
-            case CHECK3:
-                NEEDBYTE;
-                Z_STATE->sub.check.need += (uLong)NEXTBYTE << 16;
-                Z_STATE->mode = CHECK2;
-                break;
-
-            case CHECK2:
-                NEEDBYTE;
-                Z_STATE->sub.check.need += (uLong)NEXTBYTE << 8;
-                Z_STATE->mode = CHECK1;
-                break;
-
-            case CHECK1:
-                NEEDBYTE;
-                Z_STATE->sub.check.need += (uLong)NEXTBYTE;
-                if (Z_STATE->sub.check.was != Z_STATE->sub.check.need) {
-                    Z_STATE->mode = INFL_BAD;
-                    z->msg = (char *)"incorrect data check";
-                    Z_STATE->sub.marker = 5;  // can't try inflateSync
-                    break;
-                }
-                Trace((stderr, "inflate: zlib check ok\n"));
-                Z_STATE->mode = INFL_DONE;
-                break;
-
-            case INFL_DONE:
-                IF_GEOS_UNLOCK_SLIDING_WINDOW(Z_STATE->blocks);
-                return Z_STREAM_END;
-
-            case INFL_BAD:
-                IF_GEOS_UNLOCK_SLIDING_WINDOW(Z_STATE->blocks);
-                return Z_DATA_ERROR;
-
-            default:
-                IF_GEOS_UNLOCK_SLIDING_WINDOW(Z_STATE->blocks);
-                return Z_STREAM_ERROR;
+            }
+            break;
+        default:
+            return Z_STREAM_ERROR;
         }
     }
 
-#ifdef NEED_DUMMY_RETURN
-    return Z_STREAM_ERROR;  // Some dumb compilers complain without this
-#endif
+    /* Decode blocks, update the checksum and keep the history */
+    if (s->mode < ZI_TRAILER) {
+        /* Lock the tables block of dynamic blocks and the history window */
+        /* once for the call: zInfDecode uses them without an interresource */
+        /* lock call. A failed lock is tried again where the block is used. */
+        lockBlock(&s->tables);
+        lockBlock(&s->window);
+        rc = zInfDecode(z, s);
+        produced = (word)(initialOut - z->avail_out);
+        z->total_out += produced;
+        if (!s->raw && produced) {
+            s->check = adler32(s->check, out, produced);
+            z->adler = s->check;
+        }
+        if (rc == Z_DATA_ERROR) { s->mode = ZI_BAD; goto leave; }
+        if (rc != Z_OK) goto leave;
+        if (s->mode < ZI_TRAILER) {
+            rc = saveHistory(s, out, produced);
+            goto leave;
+        }
+        /* No history is required after the last block. */
+        releaseWork(s);
+    }
+
+    /* Read and check the Adler-32 trailer */
+    if (s->mode == ZI_TRAILER) {
+        while (s->count < 4) {
+            if (!z->avail_in) goto leave;
+            s->expected = (s->expected << 8) | ZI_NEXT(z);
+            ++s->count;
+        }
+        if (!s->skipCheck && s->expected != s->check) { s->syncForbidden = 1; goto bad; }
+        s->mode = ZI_DONE;
+    }
+    if (s->mode == ZI_DONE) rc = Z_STREAM_END;
+    goto leave;
+bad:
+    s->mode = ZI_BAD;
+    z->msg = ziErrorMessage;
+    rc = Z_DATA_ERROR;
+leave:
+    /* Never keep a block locked across the public call. After an error */
+    /* the work blocks are not necessary any more. */
+    if (s->window.locked) unlockBlock(&s->window);
+    if (s->tables.locked) unlockBlock(&s->tables);
+    if (rc == Z_MEM_ERROR) {
+        s->mode = ZI_MEM;
+        releaseWork(s);
+    }
+    if (rc == Z_DATA_ERROR) releaseWork(s);
+    if (rc == Z_OK && (flush == Z_FINISH ||
+        (initialIn == z->avail_in && initialOut == z->avail_out)))
+        rc = Z_BUF_ERROR;
+    return rc;
 }
 
-int ZEXPORT inflateSetDictionary(z, dictionary, dictLength)
-z_streamp z;
-const Bytef *dictionary;
-uInt  dictLength;
+/* Set the preset dictionary after inflate() returned Z_NEED_DICT */
+int ZEXPORT inflateSetDictionary(z_streamp z, const Bytef *dictionary,
+                                 uInt dictLength)
 {
-  uInt length = dictLength;
-
-  if (z == Z_NULL || Z_STATE == Z_NULL || Z_STATE->mode != DICT0)
-    return Z_STREAM_ERROR;
-
-  if (adler32(1L, dictionary, dictLength) != z->adler)
-    return Z_DATA_ERROR;
-  z->adler = 1L;
-
-  if (length >= ((uInt)1<<Z_STATE->wbits))
-  {
-    length = (1<<Z_STATE->wbits)-1;
-    dictionary += dictLength - length;
-  }
-
-  IF_GEOS_LOCK_SLIDING_WINDOW(Z_STATE->blocks);
-
-  inflate_set_dictionary(Z_STATE->blocks, dictionary, length);
-  Z_STATE->mode = BLOCKS;
-
-  IF_GEOS_UNLOCK_SLIDING_WINDOW(Z_STATE->blocks);
-
-  return Z_OK;
+    ZInflate FAR *s;
+    int rc;
+    if (!validState(z) || (dictionary == Z_NULL && dictLength))
+        return Z_STREAM_ERROR;
+    s = ZI_STATE(z);
+    if (s->mode != ZI_NEED_DICT) return Z_STREAM_ERROR;
+    if (adler32(1UL, dictionary, dictLength) != s->expected)
+        return Z_DATA_ERROR;
+    rc = saveHistory(s, dictionary, (word)dictLength);
+    if (s->window.locked) unlockBlock(&s->window);
+    if (rc != Z_OK) return rc;
+    s->check = z->adler = 1;
+    s->mode = ZI_BLOCK;
+    return Z_OK;
 }
 
-
-int ZEXPORT inflateSync(z)
-z_streamp z;
+/* Skip input until the next full flush point (00 00 FF FF) */
+int ZEXPORT inflateSync(z_streamp z)
 {
-  uInt n;       /* number of bytes to look at */
-  Bytef *p;     /* pointer to bytes */
-  uInt m;       /* number of marker bytes found in a row */
-  uLong r, w;   /* temporaries to save total_in and total_out */
+    ZInflate FAR *s;
+    uLong totalIn, totalOut;
+    Byte value;
+    if (!validState(z) || (z->next_in == Z_NULL && z->avail_in))
+        return Z_STREAM_ERROR;
+    s = ZI_STATE(z);
+    if (s->syncForbidden) return Z_DATA_ERROR;
+    /* The first call drops the bits of a partial byte */
+    if (s->mode != ZI_SYNC) {
+        s->hold >>= s->bits & 7;
+        s->bits &= (word)~7U;
+        s->syncMark = 0;
+        s->mode = ZI_SYNC;
+    }
+    if (!z->avail_in && s->bits < 8) return Z_BUF_ERROR;
+    while (s->syncMark < 4 && (s->bits >= 8 || z->avail_in)) {
+        if (s->bits >= 8) {
+            value = (Byte)s->hold;
+            s->hold >>= 8;
+            s->bits -= 8;
+        } else value = ZI_NEXT(z);
+        if (value == (s->syncMark < 2 ? 0 : 255)) ++s->syncMark;
+        else if (value) s->syncMark = 0;
+        else s->syncMark = 4 - s->syncMark;
+    }
+    if (s->syncMark != 4) return Z_DATA_ERROR;
 
-  /* set up */
-  if (z == Z_NULL || Z_STATE == Z_NULL)
-    return Z_STREAM_ERROR;
-  if (Z_STATE->mode != INFL_BAD)
-  {
-    Z_STATE->mode = INFL_BAD;
-    Z_STATE->sub.marker = 0;
-  }
-  if ((n = z->avail_in) == 0)
-    return Z_BUF_ERROR;
-  p = z->next_in;
-  m = Z_STATE->sub.marker;
-
-  /* search */
-  while (n && m < 4)
-  {
-    static const Byte mark[4] = {0, 0, 0xff, 0xff};
-    if (*p == mark[m])
-      m++;
-    else if (*p)
-      m = 0;
-    else
-      m = 4 - m;
-    p++, n--;
-  }
-
-  /* restore */
-  z->total_in += p - z->next_in;
-  z->next_in = p;
-  z->avail_in = n;
-  Z_STATE->sub.marker = m;
-
-  /* return no joy or set up to restart on a new block */
-  if (m != 4)
-    return Z_DATA_ERROR;
-  r = z->total_in;  w = z->total_out;
-  inflateReset(z);
-  z->total_in = r;  z->total_out = w;
-  Z_STATE->mode = BLOCKS;
-  return Z_OK;
+    /* Continue with a new block, but keep the stream counters */
+    totalIn = z->total_in;
+    totalOut = z->total_out;
+    releaseWork(s);
+    resetState(z, s);
+    z->total_in = totalIn;
+    z->total_out = totalOut;
+    s->mode = ZI_BLOCK;
+    /* The checksum of the discarded prefix is no longer verifiable. */
+    s->skipCheck = 1;
+    return Z_OK;
 }
 
-
-/* Returns true if inflate is currently at the end of a block generated
- * by Z_SYNC_FLUSH or Z_FULL_FLUSH. This function is used by one PPP
- * implementation to provide an additional safety check. PPP uses Z_SYNC_FLUSH
- * but removes the length bytes of the resulting empty stored block. When
- * decompressing, PPP checks that at the end of input packet, inflate is
- * waiting for these length bytes.
- */
-int ZEXPORT inflateSyncPoint(z)
-z_streamp z;
+/* Return 1 if inflate stopped at a sync point: in the header of a stored */
+/* block, before its length, with no bits left in hold */
+int ZEXPORT inflateSyncPoint(z_streamp z)
 {
-  if (z == Z_NULL || Z_STATE == Z_NULL || Z_STATE->blocks == Z_NULL)
-    return Z_STREAM_ERROR;
-  return inflate_blocks_sync_point(Z_STATE->blocks);
+    ZInflate FAR *s;
+    if (!validState(z)) return Z_STREAM_ERROR;
+    s = ZI_STATE(z);
+    return s->mode == ZI_STORED_LEN && s->bits == 0;
 }
