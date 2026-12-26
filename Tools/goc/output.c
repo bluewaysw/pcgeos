@@ -628,7 +628,15 @@ OutputObjectData(Symbol *class,
 		}
 		case REG_INSTANCE_SYM : {
 		    if (valueToUse == NullInstanceValue) {
-			Output(OOD_buf);
+			/*
+			 * Without a default, write braces: a structure or array
+			 * would else also take the values that follow it.
+			 */
+			if (iptr->data.symRegInstance.defaultValue == NULL) {
+			    Output("{0}");
+			} else {
+			    Output(OOD_buf);
+			}
 		    } else {
 			if (!strcmp(valueToUse->value, "process"))
 			{
