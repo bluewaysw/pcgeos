@@ -1,0 +1,1377 @@
+/**************************************************************************
+ *
+ * PROJECT:      Tools and Debugging Routines
+ *
+ * PROJECT:      Tools und Debugging Routinen
+ *
+ * FILE:         MEMTOOLS.GOC
+ *               Code for memory allocation with linked lists
+ *
+ *               Code für Speicheranforden mit verketteten Listen
+ *
+ *               Copyright (c) by RABE-Soft 02/2011
+ *
+ * AUTHOR:       Rainer Bettsteller
+ *
+ **************************************************************************/
+
+
+/*  Standard include files */
+@include <stdapp.goh>
+@include "stdlib.h"
+@include "stdio.h"
+@include "string.h"
+@include "sem.h"
+
+@include "rstdl.goh"
+@include "CODE/intern.goh"
+
+@include "CODE/lmacros.goh"
+
+#ifndef DEBUG_TDL
+#error DebugMem.goh: DEBUG_TDL nicht definiert
+#endif
+
+
+#ifndef DEBUG_LOG
+#error DebugMem.goh: DEBUG_LOG nicht definiert
+#endif
+
+
+/* Header for locally used routines
+ * Header lokal verwendeter Routinen
+ */
+Boolean debug_memCheckLMemValid(MemHandle mh, char *info);
+
+extern LibGlobalStruct 	global;
+
+
+
+
+/*#########################################################################
+ * 	$ID HugeArray memory debugging
+ *	When locking, the contents are copied into a memory block
+ *	allocated with DebugMalloc.
+ *		-> overflow checking is possible
+ *		-> data must be copied back when unlocking
+ *
+ * 	$ID HugeArray Speicher-Debugging
+ *	Beim Locken wird der Inhalt in einen Speicherblock kopiert,
+ *	der mit DebugMalloc angelegt wurde
+ *		-> Übertragschecking möglich
+ *		-> Beim Unlocken muss zurückkopiert werden
+ *	| lockedIndex | origPtr | origPtr | size | size | .. data .. |
+ *#########################################################################*/
+
+/* When a HugeArray is locked, I keep track of it.
+ * This lets me find double locks:
+ *
+ * wird eine HugeArray gelockt, so merke ich mir das.
+ * Somit kann ich Doppel-Locks finden:
+ * optr	debugData->haRegisterList */
+
+typedef struct {
+	VMFileHandle	file;
+	VMBlockHandle	block;
+	void 		*unlockPtr;
+	} H_ARegisterListEntry;
+
+
+
+/*------------- Debug_HACheckArrayRegsitered --------------------------------------
+ * Return:	TRUE; if registered
+ *
+ * Return:	TRUE; wenn registert
+ *---------------------------------------------------------------------*/
+Boolean Debug_HACheckArrayRegsitered(DebugData *debugData, VMFileHandle fh, VMBlockHandle block, int *index)
+{
+H_ARegisterListEntry *listPtr;
+int n, count;
+word size;
+Boolean found = FALSE;
+
+	ThreadPSem(global.dataSem);
+
+	MemLock(HandleOf(debugData->haRegisterList));
+	count = ChunkArrayGetCount(debugData->haRegisterList);
+	for ( n = 0; n < count; n++ ) {
+		listPtr = ChunkArrayElementToPtr( debugData->haRegisterList, n, &size);
+		if ( (listPtr->file == fh) && (listPtr->block == block) ) {
+			found = TRUE;
+			if ( index ) *index = n;
+			break;
+			}
+		}
+	MemUnlock(HandleOf(debugData->haRegisterList));
+
+	ThreadVSem(global.dataSem);
+
+	return found;
+}
+
+/*------------- Debug_HARegisterArray --------------------------------------
+ * Task:	Register HugeArrayLock. Report an error for multiple locks.
+ *
+ * Aufgabe:	HugeArrayLock registrieten. Fehlermeldung wenn Mehrfachlocks
+ *---------------------------------------------------------------------*/
+Boolean Debug_HARegisterArray(DebugData *debugData, VMFileHandle fh, VMBlockHandle block)
+{
+H_ARegisterListEntry *listPtr;
+Boolean found = FALSE;
+
+	if ( !global.memBlock ) {
+		DebugLog("*** RegisterArray: no globalMemBlock!",0);
+		return FALSE;
+		}
+
+	ThreadPSem(global.dataSem);
+
+	if ( !debugData->haRegisterList ) {
+		ChunkHandle ch;
+
+		DebugLog("TDL: Create HugeArrayRegisterList", 1);
+		MemLock(global.memBlock);
+		ch = ChunkArrayCreate(global.memBlock, sizeof(H_ARegisterListEntry), 0, 0);
+		MemUnlock(global.memBlock);
+		debugData->haRegisterList = ConstructOptr(global.memBlock, ch);
+		DebugLog2("TDL: HugeArrayRegisterList  ch = %u for %u created", ch, GeodeGetProcessHandle(), -1);
+		}
+
+	ThreadVSem(global.dataSem);
+
+	if ( !fh) ProgError("Debug_HARegisterArray: null file passed");
+	if ( !block) ProgError("Debug_HARegisterArray: null block passed");
+
+
+	found = Debug_HACheckArrayRegsitered(debugData, fh, block, 0);
+	if ( found ) {
+		/* Damn!
+		 * Mist!
+		 */
+		ProgError("Debug_HARegisterArray: attempted to lock an already locked HugeArray");
+		return TRUE;
+		}
+
+	ThreadPSem(global.dataSem);
+
+	MemLock(HandleOf(debugData->haRegisterList));
+	listPtr = ChunkArrayAppend( debugData->haRegisterList, sizeof(H_ARegisterListEntry));
+	listPtr->file = fh;
+	listPtr->block = block;
+	/* in extra routine: listPtr->unlockPtr = unlockPtr; */
+	MemUnlock(HandleOf(debugData->haRegisterList));
+
+	ThreadVSem(global.dataSem);
+
+	return FALSE;
+}
+
+/*------------- Debug_HASetUnlockPtr --------------------------------------
+ * Task:
+ *
+ * Aufgabe:
+ *---------------------------------------------------------------------*/
+void Debug_HASetUnlockPtr(DebugData *debugData, VMFileHandle fh, VMBlockHandle block, void *unlockPtr)
+{
+H_ARegisterListEntry *listPtr;
+Boolean found;
+int index;
+word size;
+
+
+	found = Debug_HACheckArrayRegsitered(debugData, fh, block, &index);
+	if ( !found ) {
+		/* Damn!
+		 * Mist!
+		 */
+		ProgError("Debug_HASetUnlockPtr: array not registered");
+		return;
+		}
+
+	ThreadPSem(global.dataSem);
+
+	MemLock(HandleOf(debugData->haRegisterList));
+	listPtr = ChunkArrayElementToPtr( debugData->haRegisterList, index, &size);
+	listPtr->unlockPtr = unlockPtr;
+	MemUnlock(HandleOf(debugData->haRegisterList));
+
+	ThreadVSem(global.dataSem);
+
+}
+
+/*------------- Debug_HAUnregisterArray --------------------------------------
+ * Task:
+ *
+ * Aufgabe:
+ *---------------------------------------------------------------------*/
+void Debug_HAUnregisterArray(DebugData *debugData, void *unlockPtr, char *info)
+{
+H_ARegisterListEntry *listPtr;
+int n, count;
+word size;
+Boolean found = FALSE;
+
+
+	if ( unlockPtr == 0)
+		TDL_ShowError("Debug_HAUnregisterArray: null pointer passed in ", info);
+
+	ThreadPSem(global.dataSem);
+
+	MemLock(HandleOf(debugData->haRegisterList));
+	count = ChunkArrayGetCount(debugData->haRegisterList);
+	for ( n = 0; n < count; n++ ) {
+		listPtr = ChunkArrayElementToPtr( debugData->haRegisterList, n, &size);
+		if ( (listPtr->unlockPtr == unlockPtr) ) {
+			found = TRUE;
+			break;
+			}
+		}
+	MemUnlock(HandleOf(debugData->haRegisterList));
+
+	ThreadVSem(global.dataSem);
+
+	if ( !found ) {
+		TDL_ShowError("Debug_HAUnregisterArray: array is not locked in ", info);
+		return;
+		}
+
+	/* Delete the entry
+	 * Löschen des Eintrags
+	 */
+	ThreadPSem(global.dataSem);
+	MemLock(HandleOf(debugData->haRegisterList));
+	ChunkArrayDeleteRange(debugData->haRegisterList, n, 1);
+
+	MemUnlock(HandleOf(debugData->haRegisterList));
+	ThreadVSem(global.dataSem);
+
+}
+
+
+/*------------- Debug_HAFreeArrayList --------------------------------------
+ * Task:        Free the array register list. The list must not contain any
+ *		elements, otherwise I still have a HugeArray locked.
+ *
+ * Aufgabe:     Array-RegisterList freigeben. Die Liste darf keine Elemente mehr
+ *		enthalten, sonst habe ich noch ein HugeArray glockt
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT Debug_HAFreeArrayList(DebugData *debugData, char *wo)
+{
+
+	DebugLog("TDL: Free HugeArrayRegisterList", 0);
+
+	ThreadPSem(global.dataSem);
+
+	if ( !debugData->haRegisterList ) {
+		ThreadVSem(global.dataSem);
+		return;	/* Nothing to do.
+					 * nix zu tun.
+					 */
+		}
+
+	DebugLog2("TDL: Free HugeArrayRegisterList: ch = %u gh= %u",
+		OptrToChunk(debugData->haRegisterList), GeodeGetProcessHandle(), 1);
+
+	MemLock(HandleOf(debugData->haRegisterList) );
+	if ( ChunkArrayGetCount(debugData->haRegisterList) ) {
+		TDL_ShowError("Debug_HAFreeArrayList: list is not empty. Some HugeArrays are still locked! : ", wo);
+		}
+
+	LMemFree(debugData->haRegisterList); /* Free the chunk containing the array
+										 * Chunk mit dem Array freigeben
+										 */
+	MemUnlock(HandleOf(debugData->haRegisterList) );
+	debugData->haRegisterList = 0;
+
+	ThreadVSem(global.dataSem);
+
+	DebugLog("TDL: Free HugeArrayRegisterList done", -1);
+}
+/* -------------------------------------------------- */
+byte *Debug_HAResolvePointers(byte *memPtr, byte **origPtr, Boolean *copiesOK,
+		word *size, dword *elemNr)
+{
+dword *cmpPtr, *ptr2;
+word cmpSize, size2;
+Boolean ok = TRUE;
+
+
+    memPtr -= 2;	/* to first size
+					 * auf 1. Size
+					 */
+    cmpSize = *((word*)memPtr);
+    if ( size ) *size = cmpSize;
+    memPtr -= 2;		/* comparison value
+						 * vergleichswert
+						 */
+    size2 = *((word*)memPtr);
+    if ( size2 != cmpSize ) {
+	char t[30];
+	sprintf(t, "sizes %u <-> %u", cmpSize, size2);
+	MessageBox(t);
+	ok = FALSE;
+	}
+
+    memPtr -= 4;	/* to first origPtr
+					 * auf 1. origPtr
+					 */
+    cmpPtr  = *((dword**)memPtr);
+    if (origPtr) *origPtr = (void*)cmpPtr;
+    memPtr -= 4;
+    ptr2 = *((dword**)memPtr);
+    if ( ptr2 != cmpPtr ) {
+	char t[30];
+	sprintf(t, "ptr %lu <-> %lu", cmpPtr, ptr2);
+	MessageBox(t);
+	ok = FALSE;
+	}
+
+    memPtr -= 4;
+    if ( elemNr ) *elemNr =  *((dword*)memPtr);
+
+    if ( copiesOK ) *copiesOK = ok;
+
+    return memPtr;
+}
+
+
+/* -------------------------------------------------- */
+extern dword RS_EXPORT Debug_HALock(DebugData *debugData, VMFileHandle vmFile, VMBlockHandle vmBlock,
+		dword elemNum, void **elemPtr, word *size)
+{
+dword	retVal;
+int n = 0;	/* cpp32 Bug-Bremse */
+word count;
+dword *memPtr;
+byte *bPtr, *haPtr;
+
+      /* Error check. There is no specification for this call yet.
+       * Implement it if there is a problem.
+       *
+       * Fehlercheck. Noch keine Sepzifikation des aufrufs.
+       * Machen wenn es ein Problem gibt */
+      if ( elemNum >= HugeArrayGetCount(vmFile, vmBlock) ) {
+		ProgError("Debug_HALock: element index is too large (index =, count=)");
+		MessageDWordBox(elemNum);
+		MessageDWordBox(HugeArrayGetCount(vmFile, vmBlock));
+		}
+
+      /* Record that I am locking the array
+       * Merken, das ich das Array locke
+       */
+      Debug_HARegisterArray(debugData, vmFile, vmBlock);
+
+      /* Lock Debug_HA; copy the data and original pointer to DebugMalloc memory
+       * Debug_HA locken, Daten und Original-Pointer in DebugMalloc-Speicher kopieren
+       */
+      retVal = HugeArrayLock(vmFile, vmBlock, elemNum, (void**)&haPtr, &count);
+
+      memPtr = DebugMalloc(debugData, count +  16);	/* + space for index, 2x the pointer + size
+														 * + Platz für index, 2x den Pointer + size
+														 */
+      *memPtr = elemNum;
+      memPtr++;
+
+      *memPtr = (dword)haPtr;
+      memPtr++;
+      *memPtr = (dword)haPtr;
+      memPtr++;
+
+      bPtr = (byte*)memPtr;		/* Type conversion
+									 * Typ-Konvertierung
+									 */
+      *((word*)bPtr) = count;    /* Store size
+								 * Größe ablegen
+								 */
+      bPtr += 2;
+      *((word*)bPtr) = count;    /* 2x */
+      bPtr += 2;
+
+      for ( n = 0; n < count; n++ ) bPtr[n] = haPtr[n];
+
+      /* Return value: address after the two pointers
+       * Rückgabewert : Adresse hinter den beiden Pointern
+       */
+      *elemPtr = bPtr;
+      *size = count;
+
+      Debug_HASetUnlockPtr(debugData, vmFile, vmBlock, bPtr);
+      return retVal;
+}
+
+/* -------------------------------------------------- */
+extern void RS_EXPORT Debug_HADirty(void *memPtr, char *info)
+{
+byte *origPtr;
+Boolean copiesOK;
+
+	Debug_HAResolvePointers(memPtr, &origPtr, &copiesOK, 0, 0);
+	if ( !copiesOK ) {
+		TDL_ShowError("Debug_HADirty: OriginalPtr copies do not match in ", info);
+		}
+
+	/* Mark as dirty
+	 * dirty machen
+	 */
+	HugeArrayDirty(origPtr);
+	}
+
+
+/* -------------------------------------------------- */
+extern void RS_EXPORT Debug_HAUnlock(DebugData *debugData, void *memPtr, char *info)
+{
+byte *origPtr, *dataPtr, *freePtr;
+int	n, size;
+Boolean copiesOK;
+
+	freePtr = Debug_HAResolvePointers(memPtr, &origPtr, &copiesOK, (word*)&size, 0);
+
+	if ( !copiesOK ) {
+		TDL_ShowError("Debug_HAUnlock: OriginalPtr copies do not match in ", info);
+		}
+
+	/* Record that the HugeArray is no longer locked
+	 * merken, das das Hugearray nicht mehr gelockt ist
+	 */
+	Debug_HAUnregisterArray(debugData, memPtr, info);
+
+	/* Copy the data back and unlock
+	 * Daten zurückkopieren und unlocken
+	 */
+	dataPtr = memPtr;	/* type conversion
+						 * type konvertierung
+						 */
+	for ( n = 0; n < size; n++ ) origPtr[n] = dataPtr[n];
+	HugeArrayUnlock(origPtr);
+
+	/* Free memory
+	 * Speicher Freigeben
+	 */
+	DebugFree(debugData, freePtr, info);
+	}
+
+/* -------------------------------------------------- */
+extern void RS_EXPORT Debug_HAResize(VMFileHandle vmFile, VMBlockHandle vmBlock, dword index, word newSize)
+{
+
+      /* Error check. There is no specification for this call yet.
+       * Implement it if there is a problem.
+       *
+       * Fehlercheck. Noch keine Sepzifikation des Aufrufs.
+       * Machen wenn es ein Problem gibt */
+      if ( index >= HugeArrayGetCount(vmFile, vmBlock) ) {
+		ProgError("Debug_HAResize: element index is too large (index =, count=)");
+		MessageDWordBox(index);
+		MessageDWordBox(HugeArrayGetCount(vmFile, vmBlock));
+		}
+
+     HugeArrayResize(vmFile, vmBlock, index, newSize);
+
+}
+
+
+/* -------------------------------------------------- */
+
+
+/*#########################################################################
+ * 	$ID Memory block debugging
+ *	When allocating, the handle is registered and extra memory is allocated
+ *	before and after it.
+ *	Unregistered handles are handled "as usual".
+ *	For "registered" handles:
+ *		Extra memory is checked on unlock and free.
+ *		The lock count is checked.
+ *	LMemBlocks are only registered; the original memory is used
+ *	so that the LMem routines continue to work. Additional LMem
+ *	debugging routines are provided for this.
+ *
+ * 	$ID Speicher-Block Debugging
+ *	Beim Alloc wird das Handle registeriert vorne und hinten mehr Speicher angefordert
+ *	Unregistrierte Handels werden "ganz normal" gehandelt
+ *	Für "registrierte" Handles gilt
+ *		Beim Unlock und Free wird der Mehr-Speicher getestet
+ *		Der LockCount wird getestet
+ *	LMemBlocks werden nur registert, aber es wird dem Original-Speicher
+ *	gearbeitet, sonst arbeiten die LMem Routinen nicht. Dafür gibt es
+ *	zusätzliche LMem-Debugging-Routinen
+ *#########################################################################*/
+
+/* "Register list" for memory handles
+ * The list itself is a ChunkArray of MemHandles
+ *
+ * "Register-Liste" für Memory-Handles
+ * Die Liste selbst ist ein ChunkArray aus lauter MemHandles
+ * optr	debugData->mhRegisterList; */
+
+typedef struct {
+	MemHandle	han;
+	byte		*memPtr;        /* Pointer to copied data
+								 * Zeiger auf kopierte Daten */
+	word		count;		/* Size of copied data
+								 * Größe der kopierten Daten */
+	} MHRegisterListEntry;
+
+
+/*------------- debug_memGetLockCount --------------------------------------
+ * Task:	Get lock count
+ *		External helper
+ *
+ * Aufgabe:	Lock-Count holen
+ *		Ausgelagertes Tool
+ *---------------------------------------------------------------------*/
+#define debug_memGetLockCount(mh)	MGI_LOCK_COUNT(MemGetInfo(mh, MGIT_FLAGS_AND_LOCK_COUNT))
+
+
+/*------------- debug_memCheckHandleRegistered --------------------------------------
+ * Task:
+ * Parameter:	Handle of the block
+ *		index: element number in the array; null pointer allowed
+ * Other:
+ * Return:	TRUE: handle is registered
+ *		FALSE: unregistered handle
+ *
+ * Aufgabe:
+ * Parameter:	Handle des Blocks
+ *		index: ElementNummer im Array, Nullptr zulässig
+ * Sonstiges:
+ * Return:	TRUE: Handle ist registriert
+ *		FALSE: unregistriertes Handle
+ *---------------------------------------------------------------------*/
+Boolean debug_memCheckHandleRegistered(DebugData *debugData, MemHandle mh, int *index, byte **memPtr)
+{
+int count, n;
+word size;
+Boolean found = FALSE;
+MHRegisterListEntry *listPtr;
+
+	ThreadPSem(global.dataSem);
+
+	if ( !debugData->mhRegisterList ) {
+		ThreadVSem(global.dataSem);
+		return FALSE;	/* No handles registered yet
+						 * noch keine Handles registeriert
+						 */
+		}
+
+	if ( index ) *index = 0;	/* for safety
+								 * sicherheitshalber
+								 */
+	MemLock(HandleOf(debugData->mhRegisterList));
+	count = ChunkArrayGetCount(debugData->mhRegisterList);
+	if ( count ) {
+	   for ( n = 0; n < count; n++ ) {
+		listPtr = ChunkArrayElementToPtr(debugData->mhRegisterList, n, &size);
+		if ( listPtr->han == mh ) {
+			found = TRUE;
+			if ( index ) *index = n;
+			if ( memPtr ) *memPtr = listPtr->memPtr;
+			break;
+			}
+		}
+	   }
+
+	MemUnlock(HandleOf(debugData->mhRegisterList));
+	ThreadVSem(global.dataSem);
+
+	return found;
+
+}
+
+
+/*------------- debug_memCopyMemData --------------------------------------
+ * Task:	Copy the data of a locked block into memory
+ *		allocated with DebugMalloc -> error check during DebugFree
+ * Return: 	Pointer to the working memory
+ *		count: number of copied bytes (size of the memory block)
+ *
+ * Aufgabe:	Daten eines gelockten Blocks in den Speicher kopieren
+ *		Der mit DebugMalloc angelegt wurde -> Fehlerchek beim DebugFree
+ * Return: 	Pointer auf den Arbeitsspeicher
+ *		count: Anz. kopierte Bytes (Größe des Speicherblocks)
+ *---------------------------------------------------------------------*/
+byte *debug_memCopyMemData(DebugData *debugData, MemHandle mh, word *count)
+{
+byte *retPtr, *dataPtr;
+int size, n = 0;
+word	flags;
+
+	if ( !(debug_memGetLockCount(mh)) ) {
+		ProgError("debug_memCopyMemData: block is not locked!");
+		return 0;
+		}
+
+	dataPtr = MemDeref(mh);
+	size = MemGetInfo(mh, MGIT_SIZE);
+
+	/* Check whether the block is an LMem heap.
+	 * Prüfen, ob der Block ein LMem-Heap ist.
+	 */
+	/* It must not be copied, as it would no longer be resizable.
+	 * Der darf nicht kopiert werden, da er dann nicht mehr resizeable ist
+	 */
+	/* --> Return the original data
+	 * --> Original-Daten zurückgeben
+	 */
+	flags = MGI_TYPE_FLAGS(MemGetInfo(mh, MGIT_FLAGS_AND_LOCK_COUNT));
+	if ( flags & HF_LMEM ) {
+		if ( count ) *count = size;
+		debug_memCheckLMemValid(mh, "debug_memCopyMemData");
+		return dataPtr;
+		}
+
+	retPtr = DebugMalloc(debugData, size);
+	for ( n = 0; n < size; n++ ) retPtr[n] = dataPtr[n];
+
+	if ( count ) *count = size;
+	return retPtr;
+}
+
+/*------------- debug_memRestoreAndFreeMemData --------------------------------------
+ * Task:	Copy the data of a locked block from memory
+ *		back into the memory locked by MemLock
+ *		and free the copy
+ *		Error check during DebugFree, since the memory was allocated by DebugMalloc
+ * Parameter:	index in debugData->mhRegisterList
+ *
+ * Aufgabe:	Kopie der Daten eines gelockten Blocks aus dem Speicher
+ *		Zurück in den von MemLock gelockten Speicher kopieren
+ *		und Kopie freigeben
+ *		Fehlerchek beim DebugFree, da der Speicher von DebugMalloc angelegt wurde
+ * Parameter:	index in der debugData->mhRegisterList
+ * Return:
+ *---------------------------------------------------------------------*/
+void debug_memRestoreAndFreeMemData(DebugData *debugData, int index, char *info)
+{
+MHRegisterListEntry *listPtr;
+int	n;
+word	size, flags, count;
+byte 	*memPtr, *lockPtr;
+MemHandle mh;
+
+	ThreadPSem(global.dataSem);
+
+	MemLock(HandleOf(debugData->mhRegisterList));
+	listPtr = ChunkArrayElementToPtr(debugData->mhRegisterList, index, &size);
+	lockPtr = MemDeref(listPtr->han);
+	memPtr = listPtr->memPtr;
+	mh = listPtr->han;
+	count = listPtr->count;
+	MemUnlock(HandleOf(debugData->mhRegisterList));
+
+	ThreadVSem(global.dataSem);
+
+	/* Check whether the block is an LMem heap.
+	 * Prüfen, ob der Block ein LMem-Heap ist.
+	 */
+	/* It was not copied -> nothing to restore
+	 * Der wurde nicht kopiert -> auch nichts zurückspielen
+	 */
+	flags = MGI_TYPE_FLAGS(MemGetInfo(mh, MGIT_FLAGS_AND_LOCK_COUNT));
+	if ( flags & HF_LMEM ) {
+		debug_memCheckLMemValid(mh, "debug_memRestoreAndFreeMemData" );
+		return;
+		}
+
+
+	/* Restore the data and free the copy
+	 * Daten zurückspielen und Kopie freigeben
+	 */
+	for ( n = 0; n < count; n++ ) lockPtr[n] = memPtr[n];
+	DebugFree(debugData, memPtr, info);
+
+}
+
+/*------------- debug_memRegisterHandle --------------------------------------
+ * Task:
+ * Parameter:
+ * Other:
+ * Return:
+ *
+ * Aufgabe:
+ * Parameter:
+ * Sonstiges:
+ * Return:
+ *---------------------------------------------------------------------*/
+void debug_memRegisterHandle(DebugData *debugData, MemHandle mh, byte *memPtr, int count)
+{
+MHRegisterListEntry *listPtr;
+
+	if ( !global.memBlock ) {
+		DebugLog("*** RegisterHandle: no global.memBlock!",0);
+		return;
+		}
+
+	ThreadPSem(global.dataSem);
+
+	if ( !debugData->mhRegisterList ) {
+		ChunkHandle ch;
+		DebugLog("TDL: Create MemRegisterList", 1);
+
+		MemLock(global.memBlock);
+		ch = ChunkArrayCreate(global.memBlock, sizeof(MHRegisterListEntry), 0, 0);
+		MemUnlock(global.memBlock);
+		debugData->mhRegisterList = ConstructOptr(global.memBlock, ch);
+		DebugLog2("TDL: MemRegisterList ch=%u for %u created", ch, GeodeGetProcessHandle(), -1);
+		}
+
+	ThreadVSem(global.dataSem);
+
+	if ( !mh ) ProgError("Null handle passed to debug_memRegisterHandle.");
+
+	ThreadPSem(global.dataSem);
+
+	MemLock(HandleOf(debugData->mhRegisterList));
+	listPtr = ChunkArrayAppend( debugData->mhRegisterList, sizeof(MHRegisterListEntry));
+	listPtr->han = mh;
+	listPtr->memPtr = memPtr;
+	listPtr->count = count;
+	MemUnlock(HandleOf(debugData->mhRegisterList));
+
+	ThreadVSem(global.dataSem);
+
+}
+
+/*------------- debug_memUnregisterHandle --------------------------------------
+ * Task:
+ * Parameter:
+ * Other:
+ * Return:
+ *
+ * Aufgabe:
+ * Parameter:
+ * Sonstiges:
+ * Return:
+ *---------------------------------------------------------------------*/
+void debug_memUnregisterHandle(DebugData *debugData, MemHandle mh)
+{
+int index;
+
+	if ( !debug_memCheckHandleRegistered(debugData, mh, &index, 0) ) {
+		ProgError("debug_memUnregisterHandle called on an unregistered handle!");
+		return;
+		}
+
+	ThreadPSem(global.dataSem);
+
+	MemLock(HandleOf(debugData->mhRegisterList));
+	ChunkArrayDeleteRange(debugData->mhRegisterList, index, 1);
+	MemUnlock(HandleOf(debugData->mhRegisterList));
+
+	ThreadVSem(global.dataSem);
+
+}
+
+/*------------- debug_memFreeRegisterList --------------------------------------
+ * Task:        Free the register list. The list must not contain any
+ *		elements, otherwise I have not freed a memory block somewhere.
+ * Other:
+ *
+ * Aufgabe:     registerlist freigeben. Die Liste darf keine Elemente mehr
+ *		enthalten, sonst habe ich irgendwo einen Speicherblock nicht
+ *		freigegeben.
+ * Parameter:
+ * Sonstiges:
+ * Return:
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT debug_memFreeRegisterList(DebugData *debugData, char *wo)
+{
+
+	DebugLog("TDL: Free MemRegisterList", 0);
+
+	ThreadPSem(global.dataSem);
+
+	if ( !debugData->mhRegisterList ) {
+		ThreadVSem(global.dataSem);
+		return;	/* Nothing to do.
+					 * nix zu tun.
+					 */
+		}
+
+	DebugLog2("TDL: Free MemRegisterList: ch=%u gh=%u",
+		OptrToChunk(debugData->mhRegisterList), GeodeGetProcessHandle(), 1);
+
+
+	MemLock(HandleOf(debugData->mhRegisterList) );
+	if ( ChunkArrayGetCount(debugData->mhRegisterList) ) {
+		TDL_ShowError("debug_memFreeRegisterList: list is not empty in ", wo);
+		}
+
+	LMemFree(debugData->mhRegisterList);	/* Free the chunk containing the array
+											 * Chunk mit dem Array freigeben
+											 */
+	MemUnlock(HandleOf(debugData->mhRegisterList) );
+	debugData->mhRegisterList = 0;
+
+	ThreadVSem(global.dataSem);
+
+	DebugLog("TDL: Free MemRegisterList done", -1);
+}
+
+
+/*------------- debug_memAlloc --------------------------------------
+ * Task:        MemAlloc with memory debugging
+ *
+ * Other:
+ *
+ * Aufgabe:     MemAlloc mit Speicher-Debugging
+ * Sonstiges:
+ * Return:
+ *---------------------------------------------------------------------*/
+extern MemHandle RS_EXPORT debug_memAlloc(DebugData *debugData, word byteSize, HeapFlags hfFlags, HeapAllocFlags haFlags)
+{
+MemHandle mh;
+
+	mh = MemAlloc(byteSize, hfFlags, haFlags);
+
+	/* If the block was locked: also copy and register the data
+	 * Wenn der Block gelockt worden ist: auch Daten kopieren und registrieren
+	 */
+	if (haFlags & HAF_LOCK ) {
+		byte *memPtr;
+		word count;
+		memPtr = debug_memCopyMemData(debugData, mh, &count);
+		debug_memRegisterHandle(debugData, mh, memPtr, count);
+		}
+
+
+	return mh;
+}
+
+
+/*------------- debug_memReAlloc --------------------------------------
+ * Task:        MemReAlloc with memory debugging
+ *
+ * Other:
+ *
+ * Aufgabe:     MemReAlloc mit Speicher-Debugging
+ * Sonstiges:
+ * Return:
+ *---------------------------------------------------------------------*/
+extern MemHandle RS_EXPORT debug_memReAlloc(DebugData *debugData,
+		MemHandle mh, word byteSize, HeapAllocFlags haFlags)
+{
+int	lockCount, initialNumLocks;
+
+
+	/* First: safely unlock the block, i.e. discard all memory copies
+	 * Zunächst: Block sicher unlocken, d.h alle Speicherkopien vernichten
+	 */
+	lockCount = debug_memGetLockCount(mh);
+	initialNumLocks = lockCount;
+
+	while (lockCount ) {
+		Debug_memUnlock(debugData, mh, "Debug_memReAlloc");
+		lockCount = debug_memGetLockCount(mh);
+		}
+
+	/* Now perform realloc
+	 * Jetzt realloc machen
+	 */
+	mh = MemReAlloc(mh, byteSize, haFlags);
+
+	/* If the block was locked in the process: also copy and register the data
+	 * Wenn der Block dabei gelockt worden ist: auch Daten kopieren und registrieren
+	 */
+	if (haFlags & HAF_LOCK ) {
+		byte *memPtr;
+		word count;
+		memPtr = debug_memCopyMemData(debugData, mh, &count);
+		debug_memRegisterHandle(debugData, mh, memPtr, count);
+		}
+
+	/* Now restore the lock state if needed
+	 * Jetzt ggf Lock-Zustand wieder herstellen
+	 */
+	while (initialNumLocks) {
+		Debug_memLock(debugData, mh);
+		initialNumLocks--;
+		}
+
+	return mh;
+}
+
+
+/*------------- debug_memLock --------------------------------------
+ * Task:        MemLock with memory debugging
+ *		The block is "registered" when it is locked for the first time.
+ *		A pointer to the copy is returned instead of a pointer
+ *		to the locked block.
+ *
+ * Aufgabe:     MemLock mit Speicher-Debugging
+ *		Der Block wird "registstriert", wenn er erstmalig gelockt wird
+ *		Statt des Zeigers auf den gelokten Block wird ein Zeiger
+ *		auf die Kopie zurückgegeben
+ *---------------------------------------------------------------------*/
+extern void* RS_EXPORT debug_memLock(DebugData *debugData, MemHandle mh)
+{
+word	lockCount, count;
+byte *retPtr;
+
+
+	lockCount = debug_memGetLockCount(mh);
+	if ( lockCount > 250 ) {
+			ProgError("debug_memLock: handle has already been locked more than 250 times!");
+			}
+
+	MemLock(mh);
+
+	if ( !debug_memCheckHandleRegistered(debugData, mh, 0, &retPtr) ) {
+		/* Handle not yet registered
+		 * noch nicht registriertes Handle
+		 */
+		retPtr = debug_memCopyMemData(debugData, mh, &count);
+		debug_memRegisterHandle(debugData, mh, retPtr, count);
+		}
+
+	return retPtr;
+}
+
+/*------------- debug_memDeref --------------------------------------
+ * Task:        MemDeref with memory debugging
+ * Parameter:
+ * Other:		A pointer to the copy is returned instead of a
+ *		pointer to the locked block.
+ *
+ * Aufgabe:     MemDeref mit Speicher-Debugging
+ * Parameter:
+ * Sonstiges:	Statt des Zeigers auf den gelockten Block wird ein
+ *		Zeiger auf die Kopie zurückgegeben
+ * Return:
+ *---------------------------------------------------------------------*/
+extern void * RS_EXPORT debug_memDeref(DebugData *debugData, MemHandle mh)
+{
+int lockCount;
+byte *retPtr;
+
+	lockCount = debug_memGetLockCount(mh);
+	if ( lockCount < 1 ) {
+			ProgError("debug_memDeref: handle is not locked!");
+			}
+
+	if ( !debug_memCheckHandleRegistered(debugData, mh, 0, &retPtr) ) {
+		ProgError("debug_memDeref called on an unregistered handle!");
+		retPtr = MemDeref(mh);	/* At least this doesn't break anything
+								 * macht zumindest nichts kaputt
+								 */
+		}
+
+	return retPtr;
+}
+
+/*------------- debug_memUnlock --------------------------------------
+ * Task:	MemUnlock with memory debugging
+ *
+ * Aufgabe:	MemUnlock mit Speicher-Debugging
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT debug_memUnlock(DebugData *debugData, MemHandle mh, char *info)
+{
+int lockCount, index;
+
+	lockCount = debug_memGetLockCount(mh);
+	if ( lockCount < 1 ) {
+			ProgError("debug_memUnlock: handle is not locked!");
+			return;
+			}
+
+	if ( !debug_memCheckHandleRegistered(debugData, mh, &index, 0) ) {
+		ProgError("debug_memUnlock called on an unregistered handle!");
+		}
+	  else  {
+		/* Handle is valid. index was provided. Unregister if needed.
+		 * Handle sauber. index wurde geliefert. Evt. unregistrieren
+		 */
+		if (lockCount == 1) {
+			debug_memRestoreAndFreeMemData(debugData, index, info);
+			debug_memUnregisterHandle(debugData, mh);
+			}
+		}
+
+	MemUnlock(mh);
+}
+
+/*------------- debug_memFree --------------------------------------
+ * Task:        MemFree with memory debugging
+ *
+ * Aufgabe:     MemFree mit Speicher-Debugging
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT debug_memFree(DebugData *debugData, MemHandle mh, char *info)
+{
+int lockCount;
+Boolean registered;
+byte *memPtr;
+	lockCount = debug_memGetLockCount(mh);
+	registered = debug_memCheckHandleRegistered(debugData, mh, 0, &memPtr);
+	if ( lockCount > 0 ) {
+		/* The handle is still locked (which is not a problem),
+		 * das Handle ist noch gelockt (was kein Problem ist),
+		 */
+		/* but it should be registered.
+		 * aber es müsste registriert sein.
+		 */
+		if ( !registered ) {
+			TDL_ShowError("debug_memFree: unregistered but locked handle in ", info);
+			}
+		  else  DebugFree(debugData, memPtr, info); /* Also free the copy in RAM
+													 * Kopie im Ram auch freigeben
+													 */
+		}
+
+	if ( registered ) debug_memUnregisterHandle(debugData, mh);
+	MemFree(mh);
+}
+
+/*------------- debug_LMemCheckBlockLocked --------------------------------------
+ * Task:        Check whether the block is a locked LMemBlock
+ * Return:	TRUE if an error occurred
+ *
+ * Aufgabe:     Prüfen, ob der Block ein gelockter LMemBlock ist
+ * Return:	TRUE, wenn ein Fehler auftrat
+ *---------------------------------------------------------------------*/
+Boolean debug_LMemCheckBlockLocked(MemHandle mh, char *info)
+{
+int lockCount, flags, err = FALSE;
+
+	lockCount = debug_memGetLockCount(mh);
+	if ( lockCount > 250 ) {
+		TDL_ShowError("debug_LMemCheckBlockLocked: block has already been locked more than 250 times in ", info);
+		err = TRUE;
+		}
+
+	if ( lockCount < 1 ) {
+		TDL_ShowError("debug_LMemCheckBlockLocked: block is not locked in ", info);
+		err = TRUE;
+		}
+
+	flags = MGI_TYPE_FLAGS(MemGetInfo(mh, MGIT_FLAGS_AND_LOCK_COUNT));
+	if ( !(flags & HF_LMEM) ) {
+		TDL_ShowError("debug_LMemCheckBlockLocked: block is not an LMem heap in ", info);
+		err = TRUE;
+		}
+
+	return err;
+}
+
+/*------------- debug_LMemCheckLockedChunk --------------------------------------
+ * Task:        Check whether the chunk belongs to the LMem heap
+ *		It is assumed that the block is
+ *		a locked LMemHeap (e.g. using debug_LMemCheckBlockLocked)
+ * Return:	TRUE if an error occurred
+ *
+ * Aufgabe:     Prüfen, ob der Chunk zum LMem Heap passt
+ *		Es wird als sicher angenommen, dass der Block
+ *		ein gelockter LMemHeap ist (z.B. mit debug_LMemCheckBlockLocked)
+ * Return:	TRUE, wenn ein Fehler auftrat
+ *---------------------------------------------------------------------*/
+Boolean debug_LMemCheckLockedChunk(MemHandle mh, ChunkHandle ch, char *info)
+{
+byte *startPtr, *endPtr, *offsetPtr, *dataPtr;
+LMemBlockHeader *header;
+word size, offset, err = FALSE;
+
+	startPtr = MemDeref(mh);
+	header = (LMemBlockHeader *)startPtr;
+	size = MemGetInfo(mh, MGIT_SIZE);
+	if ( size > (word)(32*1024) ) ProgError("Unexpected: size is greater than 32K in debug_LMemCheckLockedChunk");
+	endPtr = startPtr + size;
+
+	/* Check the ChunkHandle itself
+	 * Check ChunkHandle selber
+	 */
+	offset = (word)ch;	/* Offset in the ChunkHandle table
+							 * Offset in ChunkHandle-Tabelle
+							 */
+				/* LMBH_offset is the start of the HandleTable
+				 * LMBH_offset ist Start der HandleTable
+				 */
+	if ( offset < header->LMBH_offset ) {
+		TDL_ShowError("debug_LMemCheckLockedChunk: ChunkHandle points before HandleTable in ", info);
+		err = TRUE;
+		}
+	/* LMBH_nHandles = number of handles
+	 * LMBH_nHandles = Anzhal der Handles
+	 */
+	if ( offset >= header->LMBH_offset + 2*header->LMBH_nHandles) {
+		TDL_ShowError("debug_LMemCheckLockedChunk: ChunkHandle points past HandleTable in ", info);
+		err = TRUE;
+		}
+
+	offsetPtr = startPtr + offset;
+	offset = *((word*)offsetPtr);	/* Offset to the chunk
+									 * Offset zum Chunk
+									 */
+	if ( offset == 0 ) {
+		TDL_ShowError("debug_LMemCheckLockedChunk: ChunkHandle is FREE (null offset) in ", info);
+		err = TRUE;
+		}
+
+
+	/* Check Chunk */
+	dataPtr = LMemDerefHandles(mh, ch);
+	if ( dataPtr != (startPtr + offset ) ) ProgError("Logic error in debug_LMemCheckLockedChunk");
+	if ( dataPtr > endPtr ) {
+		TDL_ShowError("debug_LMemCheckLockedChunk: chunk is outside the block in ", info);
+		err = TRUE;
+		}
+	if ( dataPtr < (startPtr+header->LMBH_offset + 2*header->LMBH_nHandles) ) {
+		TDL_ShowError("debug_LMemCheckLockedChunk: chunk starts before the end of HandleTable in ", info);
+		err = TRUE;
+		}
+
+	/* check Chunk Size */
+	/* The chunk size is located directly before the data (before dataPtr)
+	 * Die Größe des Chunks setht direkt vor den Daten (vor dataPtr)
+	 */
+	dataPtr -= 2;
+	size = *((word*)dataPtr);
+	size -= 2;		/* Value includes its own storage
+					 * Werte enthält eigene Speicherplatz
+					 */
+	dataPtr += 2;
+	if ( (dataPtr + size) > endPtr ) {
+		TDL_ShowError("debug_LMemCheckLockedChunk: chunk extends beyond the block in ", info);
+		err = TRUE;
+		}
+
+
+
+	return err;
+}
+
+/*------------- debug_memCheckLMemValid --------------------------------------
+ * Task:        Check whether the block is a valid, consistent LMemBlock
+ *		Block must be locked!
+ * Return:	TRUE if an error occurred
+ *
+ * Aufgabe:     Prüfen, ob der Blcok ein gültiger konsistenter LMemBlock ist
+ *		Block muss gelockt sein!
+ * Return:	TRUE, wenn ein Fehler auftrat
+ *---------------------------------------------------------------------*/
+Boolean debug_memCheckLMemValid(MemHandle mh, char *info)
+{
+byte *startPtr;
+word *wordPtr, *tablePtr, flags;
+int lockCount, offset, size, chSize, n = 0;
+Boolean retVal = FALSE;
+LMemBlockHeader *header;
+
+	flags = MGI_TYPE_FLAGS(MemGetInfo(mh, MGIT_FLAGS_AND_LOCK_COUNT));
+	if ( !(flags & HF_LMEM) ) {
+		TDL_ShowError("block is not an LMemBlock in ", info);
+		return TRUE;
+		}
+
+	lockCount = debug_memGetLockCount(mh);
+	if ( lockCount < 1 ) {
+			TDL_ShowError("debug_memCheckLMemValid: handle is not locked in ", info);
+			return TRUE;
+			}
+
+	/* Dereference the block
+	 * Block derferenzieren
+	 */
+	/* ! do not lock; this is not allowed for VM-LMem blocks
+	 * ! nicht locken, das ist für VM-LMem-Blocksnict erlaubt
+	 */
+	startPtr = MemDeref(mh);
+	size = MemGetInfo(mh, MGIT_SIZE);
+
+	/* Iterate over the HandleTable and check whether its entries point into the block
+	 * Durchgehen der Handles-Table und prüfen, ob sie in den Block zeigen
+	 */
+	header = (LMemBlockHeader *)startPtr;
+	do {
+	   if ( header->LMBH_offset > size ) {
+		TDL_ShowError("LMem Header invalid in ", info);
+		retVal = TRUE;
+		break;
+		}
+
+	   tablePtr = (word*)(startPtr + header->LMBH_offset);
+
+	   for ( n = 0; n < header->LMBH_nHandles; n++ ) {
+		offset = *tablePtr;
+		if ( offset == 0 ) break;	/* End of table. OK.
+									 * Tabellen-Ende. OK.
+									 */
+		if ( offset > size ) {
+			TDL_ShowError("Invalid ChunkHandleTable (offset) in ", info);
+			retVal = TRUE;
+			break;			/* exit for (n)
+							 * for (n) verlassen
+							 */
+			}
+
+		wordPtr = (word*)(startPtr + offset);	/* to the chunk
+												 * auf den Chunk
+												 */
+		wordPtr--;			/* to ChunkSize
+							 * auf ChunkSize
+							 */
+		chSize = *wordPtr - 2;		/* Space for storing the size is included
+									 * Platz für Speichern der Größe wird mitgezählt
+									 */
+
+		if ( (offset + chSize) > size ) {
+			TDL_ShowError("Invalid Chunk (size) in ", info);
+			retVal = TRUE;
+			break;			/* exit for (n)
+							 * for (n) verlassen
+							 */
+			}
+		tablePtr++;
+		}			/* end of for (n (chuks)) */
+
+	   if ( retVal) break;		/* Exit the while loop in case I add code here
+									 * whilke velassen, falls ich hier noch code anhänge
+									 */
+
+
+	   } while (0);
+
+	if ( retVal ) goto localExit;
+
+	/* Iterate over the free list
+	 * Free-List durchgehen
+	 */
+	offset = header->LMBH_freeList;
+	while ( offset ) {
+	    if ( offset > size ) {
+		TDL_ShowError("Invalid Free-List-Ptr (offset) in ", info);
+		retVal = TRUE;
+		break;
+		}
+
+	    wordPtr = (word*)(startPtr + offset);	/* to the chunk
+												 * auf den Chunk
+												 */
+	    wordPtr--;				/* Also the ChunkSize
+								 * Auch die ChunkSize
+								 */
+	    chSize = *wordPtr - 2;
+	    if ( (offset + chSize) > size ) {
+		TDL_ShowError("Invalid FreeList-Chunk (size) in ", info);
+		retVal = TRUE;
+		break;
+		}
+
+	    wordPtr++;			/* to the chunk
+							 * aud den Chunk
+							 */
+	    offset = *wordPtr;		/* Offset to the next chunk
+								 * Offset zum nächsten Chunk
+								 */
+	    }			/* end of while(offset) */
+
+     localExit:
+	return retVal;
+}
+
+
+/*------------- debug_LMemDeref --------------------------------------
+ * Task:        LMemDeref with chunk check
+ *
+ * Aufgabe:     LMemDeref mit Check des Chunks
+ *---------------------------------------------------------------------*/
+extern void * RS_EXPORT debug_LMemDeref(optr op)
+{
+	debug_LMemCheckBlockLocked(HandleOf(op), "debug_LMemDeref");
+	debug_LMemCheckLockedChunk(HandleOf(op), OptrToChunk(op), "debug_LMemDeref");
+	return LMemDeref(op);
+}
+/*------------- debug_LMemDerefHandles --------------------------------------
+ * Task:        debug_LMemDerefHandles with chunk check
+ *
+ * Aufgabe:     debug_LMemDerefHandles mit Check des Chunks
+ *---------------------------------------------------------------------*/
+extern void * RS_EXPORT debug_LMemDerefHandles(MemHandle mh, ChunkHandle ch)
+{
+	debug_LMemCheckBlockLocked(mh, "debug_LMemDerefHandles");
+	debug_LMemCheckLockedChunk(mh, ch, "debug_LMemDerefHandles");
+	return LMemDerefHandles(mh, ch);
+}
+
+/*------------- debug_vmLock --------------------------------------
+ * Task:        VMLock with memory debugging
+ *		The block is "registered" when it is locked for the first time.
+ *		A pointer to the copy is returned instead of a pointer
+ *		to the locked block.
+ *
+ * Aufgabe:     VMLock mit Speicher-Debugging
+ *		Der Block wird "registstriert", wenn er erstmalig gelockt wird
+ *		Statt des Zeigers auf den gelokten Block wird ein Zeiger
+ *		auf die Kopie zurückgegeben
+ *---------------------------------------------------------------------*/
+extern void * RS_EXPORT debug_vmLock(DebugData *debugData, VMFileHandle file, VMBlockHandle block, MemHandle *mhPtr)
+{
+word	count;
+byte *retPtr;
+
+
+	VMLock(file, block, mhPtr);
+
+	if ( !(*mhPtr) ) ProgError("debug_vmLock: VMLock returned no MemHandle - BAD.");
+
+	if ( !debug_memCheckHandleRegistered(debugData, *mhPtr, 0, &retPtr) ) {
+		/* Handle not yet registered
+		 * noch nicht registriertes Handle
+		 */
+		retPtr = debug_memCopyMemData(debugData, *mhPtr, &count);
+		debug_memRegisterHandle(debugData, *mhPtr, retPtr, count);
+		}
+
+	return retPtr;
+}
+
+
+/*------------- debug_vmUnlock --------------------------------------
+ * Task:	VMUnlock with memory debugging
+ *
+ * Aufgabe:	VMUnlock mit Speicher-Debugging
+ *---------------------------------------------------------------------*/
+extern void RS_EXPORT debug_vmUnlock(DebugData *debugData, MemHandle mh)
+{
+int lockCount, index;
+
+	lockCount = debug_memGetLockCount(mh);
+	if ( lockCount < 1 ) {
+			ProgError("debug_vmUnlock: handle is not locked!");
+			return;
+			}
+	if ( !debug_memCheckHandleRegistered(debugData, mh, &index, 0) ) {
+		ProgError("debug_vmUnlock called on an unregistered handle!");
+		}
+	  else  {
+		/* Handle is valid. index was provided. Unregister if needed.
+		 * Handle sauber. index wurde geliefert. Evt. unregistrieren
+		 */
+		if (lockCount == 1) {
+			debug_memRestoreAndFreeMemData(debugData, index, "debug_vmUnlock");
+			debug_memUnregisterHandle(debugData, mh);
+			}
+		}
+
+	VMUnlock(mh);
+}
+
+
+
+
+/*---------------------  ---------------------
+ *	Task:
+ *	Context:
+ *	Strategy:
+ *	Parameter:
+ *
+ *	Aufgabe:
+ *	Zusammenhang:
+ *	Strategie:
+ *	Parameter:
+ *	Return:
+ ---------------------------------------------------------------------------*/
+
+/* *********** End of file MEMTOOLS.GOC ********************/
+
+
+
+
+

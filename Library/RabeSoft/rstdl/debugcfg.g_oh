@@ -1,0 +1,227 @@
+/**************************************************************************
+ *
+ * PROJECT:      RabeSoft Tools und Debugging Library (RSTDL)
+ *
+ * FILE:         DEBUGCFG.GOH
+ *		 (Original debugcfg.g_h, ins eigene Projektverzeichnis kopieren)
+ *
+ *		 Vorlage fÅr Konfiguration, ob Code aus der RSTDL-Library
+ *		 verwendet werden soll (u.U. extrame langsam) oder "normaler" Code
+ *
+ *		 Alle Debugging-Routinen der Libary erwarten einen (globalen)
+ *		 Pointer auf eine DebugData-Struktur (siehe RSTDL.GOH), in der
+ *		 die zur Verwaltung der Debugging-Daten nîtigen Infos stehen.
+ *
+ * STRATEGIE:	 Die Datei ist als zentrale Stelle geplant, um Debugging-Funktionen
+ *		 ein- oder auszuschalten (nicht nur die der RSTDL-Library)
+ *
+ *               Copyright (c) by RABE-Soft 02/2011
+ *
+ * AUTHOR:       Rainer Bettsteller
+ *
+ **************************************************************************/
+
+
+/**************************************************************************
+ *	Compiler-Schalter zur Verwendung der Tool und Debug Libarry Routinen
+ *	Schalter aktivieren gemeinsam mit den unten definerten Macros, ob
+ *	die Debug-Routinen aus der Library verwendet werden oder nicht
+ **************************************************************************/
+
+#define	DEBUG_HUGE_ARRAY	1	/* Debugging der Huge-Array-Zugriffe */
+
+#define DEBUG_MEM_BLOCKS	1	/* Mem-Block und LMem Debugging */
+
+#define DEBUG_VM_BLOCKS		1	/* VMLock / Unlock Åberwachen */
+
+
+/* Anpassen: Zeiger auf global verfÅgbare DebugData-Struktur */
+#define	DEBUGDATAPTR	&libGlobals.debugData
+
+
+
+#define	DEBUG_LOG		1	/* Fehlertracking-Log verwalten */
+
+/* Anpassen: Zeiger auf global verf¸gbare ErrorLogFileData-Struktur */
+#define ERRORLOGDATAPTR	&libGlobals.errorLogData
+
+
+
+/**************************************************************************
+ *	Compiler-Schalter Applikations-Spezifisch
+ **************************************************************************/
+
+	/* hier eigene Debug Schalter einfÅgen */
+	/* dazu nîtige Macros: unten definieren */
+
+
+/**************************************************************************
+ *	Macros zur Vewendung der DebugMalloc-Routinen
+ *	Identisch in Debug/Nicht-Debug-Version (keine Compierschalter)
+ *	Anpassen: Namen der Routinen, bei Bedarf
+ **************************************************************************/
+
+#define	EMalloc(size)			DebugMalloc(DEBUGDATAPTR, size)
+#define EFree(memPtr, errorText)	DebugFree(DEBUGDATAPTR, memPtr, errorText)
+#define EFreeAll(errorText)		DebugFreeAll(DEBUGDATAPTR, errorText)
+
+/* "normales" malloc und free, wenn debugging-Version nicht anwendbar ist,
+ * aber wegen grepbarkeit nicht malloc() verwendet werden soll */
+#define	NMalloc(x)	malloc(x)	// Wenn EMalloc nicht anwendbar ist
+#define NFree(x)	free(x)		// dito
+
+/**************************************************************************
+ *	Macros zur Vewendung des HugeArray-Debugging
+ *	Anpassen: nichts
+ ****************************************************************************/
+
+#ifndef DEBUG_HUGE_ARRAY
+#error DEBUG_HUGE_ARRAY nicht definiert
+#endif
+
+/* Keine Debug-Behandlung, weil das in der Library nicht implementiert ist
+ * Ursache: wird aktuell im Code selbst abgefangen */
+#define HAInsert(vmFile, listBlock, count, newIndex, initData) HugeArrayInsert(vmFile, listBlock, count, newIndex, initData)
+#define HAReplace(file, vmblock, size, index, initData) HugeArrayReplace(file, vmblock, size, index, initData)
+#define HADelete(vmFile, array, numLines, index) HugeArrayDelete(vmFile, array, numLines, index)
+
+/* Keine Debug-Behandlung nîtig / mîglich */
+#define HACreate(vmFile, elemSize, headerSize) HugeArrayCreate(vmFile, elemSize, headerSize)
+#define HADestroy(vmFile, vmBlock) 	HugeArrayDestroy(vmFile, vmBlock)
+#define HAGetCount(fh, blk) 		HugeArrayGetCount(fh, blk)
+#define HAAppend(file, vmBlock, count, initData)  HugeArrayAppend(file, vmBlock, count, initData)
+
+
+#if DEBUG_HUGE_ARRAY
+
+#define HALock(fh, blk, elem, elemPtr, sizePtr) Debug_HALock(DEBUGDATAPTR, fh, blk, elem, elemPtr, sizePtr)
+#define HADirty(elemPtr, info)	Debug_HADirty(elemPtr, info)
+#define HAUnlock(elemPtr, info) Debug_HAUnlock(DEBUGDATAPTR, elemPtr, info)
+#define HAResize(vmFile, vmBlock, index,  newSize) Debug_HAResize(vmFile, vmBlock, index,  newSize)
+
+#define HAFreeArrayList(wo)	Debug_HAFreeArrayList(DEBUGDATAPTR, wo)
+
+#else
+
+#define HALock(fh, blk, elem, elemPtr, sizePtr) HugeArrayLock(fh, blk, elem, elemPtr, sizePtr)
+#define HADirty(elemPtr, info)	HugeArrayDirty(elemPtr)
+#define HAUnlock(elemPtr, info) HugeArrayUnlock(elemPtr)
+#define HAResize(vmFile, vmBlock, index,  newSize) HugeArrayResize(vmFile, vmBlock, index,  newSize)
+
+#define HAFreeArrayList()
+
+#endif
+
+
+/***************************************************************************
+ *	Macros zur Verwendung des extensiven Speicherdebugging
+ *	Anpassen: nichts
+ ***************************************************************************/
+
+#ifndef DEBUG_MEM_BLOCKS
+#error DEBUG_MEM_BLOCKS nicht definiert
+#endif
+
+// kein Debugging-Code nîtig / mîglich
+#define	XmemGetInfo(mh, type)	MemGetInfo(mh, type)
+
+
+#if DEBUG_MEM_BLOCKS
+
+#define	XmemLock(mh)		Debug_memLock(DEBUGDATAPTR, mh)
+#define	XmemAlloc(byteSize, hfFlags, haFlags)	Debug_memAlloc(DEBUGDATAPTR, byteSize, hfFlags, haFlags)
+#define	XmemDeref(mh)		Debug_memDeref(DEBUGDATAPTR, mh)
+#define	XmemUnlock(mh, info)	Debug_memUnlock(DEBUGDATAPTR, mh, info)
+#define	XmemFree(mh, info)	Debug_memFree(DEBUGDATAPTR, mh, info)
+#define	XmemFreeRegisterList(wo)  Debug_memFreeRegisterList(DEBUGDATAPTR, wo)
+
+#define	XmemReAlloc(mh, byteSize, haFlags)	Debug_memReAlloc(DEBUGDATAPTR, mh, byteSize, haFlags)
+
+// LMemCheking-Routinen
+#define XLMemDeref(op)			Debug_LMemDeref(op)
+#define XLMemDerefHandles(mh, ch)	Debug_LMemDerefHandles(mh, ch)
+
+#else
+
+#define	XmemLock(mh)		MemLock(mh)
+#define	XmemAlloc(byteSize, hfFlags, haFlags)	MemAlloc(byteSize, hfFlags, haFlags)
+#define	XmemDeref(mh)		MemDeref(mh)
+#define	XmemUnlock(mh, info)	MemUnlock(mh)
+#define	XmemFree(mh, info)		MemFree(mh)
+#define	XmemFreeRegisterList()
+
+#define	XmemReAlloc(mh, byteSize, haFlags)	MemReAlloc(mh, byteSize, haFlags)
+
+// LMemCheking-Routinen
+#define XLMemDeref(op)		LMemDeref(op)
+#define XLMemDerefHandles(mh, ch)		LMemDerefHandles(mh, ch)
+
+
+#endif
+
+
+/***************************************************************************
+ *	Macros zur Verwendung der öberwachung von VM Blîcken
+ *	Anpassen: nichts
+ ***************************************************************************/
+
+#ifndef DEBUG_VM_BLOCKS
+#error DEBUG_VM_BLOCKS nicht definiert
+#endif
+
+#if DEBUG_VM_BLOCKS
+
+// VM-Block Checking
+#define X_vmLock(file, block, mhPtr)	Debug_vmLock(DEBUGDATAPTR, file, block, mhPtr)
+#define X_vmUnlock(mh)			Debug_vmUnlock(DEBUGDATAPTR, mh)
+
+
+#else
+
+// VM-Block Checking
+#define X_vmLock(file, block, mhPtr)	VMLock(file, block, mhPtr)
+#define X_vmUnlock(mh)			VMUnlock(mh)
+
+
+#endif
+
+/***************************************************************************
+ *	Macros zur Verwendung des Fehlertracking-Logs
+ *	Anpassen: nichts
+ ***************************************************************************/
+
+#ifndef DEBUG_LOG
+#error DEBUG_LOG nicht definiert
+#endif
+
+#if DEBUG_LOG
+
+#define	ClearLog(fileNameForOldLogFile)	Debug_clearLog(ERRORLOGDATAPTR, fileNameForOldLogFile)
+#define	DebugLog(logText, deltaEinrueck) Debug_writeToLog(ERRORLOGDATAPTR, logText, deltaEinrueck)
+#define	DebugLog1(logText, p1, deltaEinrueck) Debug_writeToLog1(ERRORLOGDATAPTR, logText, p1, deltaEinrueck)
+#define	DebugLog2(logText, p1, p2, deltaEinrueck) Debug_writeToLog2(ERRORLOGDATAPTR, logText, p1, p2, deltaEinrueck)
+#define	DebugLog1DW(logText, p1, deltaEinrueck) Debug_writeToLog1DW(ERRORLOGDATAPTR, logText, p1, deltaEinrueck)
+#define	DebugLog2DW(logText, p1, p2, deltaEinrueck) Debug_writeToLog2DW(ERRORLOGDATAPTR, logText, p1, p2, deltaEinrueck)
+
+#else
+
+#define	ClearLog(fileNameForOldLogFile)
+#define	DebugLog(logText, deltaEinrueck)
+#define	DebugLog1(logText, p1, deltaEinrueck) 
+#define	DebugLog2(logText, p1, p2, deltaEinrueck) 
+#define	DebugLog1DW(logText, p1, deltaEinrueck) 
+#define	DebugLog2DW(logText, p1, p2, deltaEinrueck) 
+
+#endif
+
+/*---------------------  ---------------------
+ *	Aufgabe:
+ *	Zusammenhang:
+ *	Strategie:
+ *	Parameter:
+ *	Return:
+ ---------------------------------------------------------------------------*/
+
+/* *********** End of file DEBUGCFG.GOH ********************/
+
+
