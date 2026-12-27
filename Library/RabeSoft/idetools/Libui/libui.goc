@@ -1,0 +1,2024 @@
+/***********************************************************************
+*
+*	UI file for R-BASIC
+*
+*	UI-File für R-BASIC
+*
+*	Copyright:	(c) by RABE-Soft
+*
+*	Sonstiges:	-
+*
+***********************************************************************/
+@include <stdapp.goh>
+
+@include "Main/rainer.goh"
+@include "idetools.goh"
+
+
+
+
+@start QuickCodeResource1, data;
+
+@chunk char ChunkSearchFailed[] ="Chunk not found";
+
+@chunk char NewSub[] = "\r! -------- Sub %1 --------\r! Purpose:\t\r! Parameters: \r! --------------------------------\rSUB \
+%1 (%2)\rEND SUB\t'%1\r";
+@chunk char NewFunction[] = "\r! -------- Function %1 --------\r! Purpose:\t\r! Parameters: \r! Return:\t\r! --------------------\
+------------\rFUNCTION %1 (%2) AS %3\rEND FUNCTION\t'%1\r";
+
+/* Not localizable 17 bytes - DeclNewSub */
+@chunk char DeclNewSub[] = "\rDECL SUB %1 (%2)";
+/* Not localizable 28 bytes - DeclNewFunction */
+@chunk char DeclNewFunction[] = "\rDECL FUNCTION %1 (%2) AS %3";
+
+
+@chunk char NewIfThen[] = "\r%1IF __ THEN\r\t%1\r%1ELSE\r\r%1END IF\r";
+@chunk char NewOnSwitch[] = "\r%1ON __ SWITCH\
+\r%1CASE __:\r%1  \r%1  END CASE\r\
+\r%1CASE __:\r%1  \r%1  END CASE\r\
+\r%1CASE __:\r%1  \r%1  END CASE\r\
+\r%1DEFAULT:\r%1  \r%1END SWITCH\r";
+@chunk char NewForNext[] = "\r%1FOR __ = __ TO __ 'STEP __\r\t%1\r%1NEXT '__\r";
+@chunk char NewWhileWend[] = "\r%1WHILE __\r\t%1\r%1WEND\r";
+@chunk char NewRepeatUntil[] = "\r%1REPEAT\r\t%1\r%1UNTIL __";
+
+
+
+@chunk char NewButtonAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\t actionData AS \
+Integer\r! --------------------------------\rBUTTONACTION %1\r\rEND ACTION\t' %1\r";
+/* Not localizable 21 bytes - DeclNewButtonAction */
+@chunk char DeclNewButtonAction[] = "\rDECL BUTTONACTION %1";
+
+
+@chunk char NewMouseAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\t xPos, yPos AS \
+Integer\r!\t\t event AS Integer\r!\t\t\tME_LEFT_DOWN, ME_LEFT_UP, ME_LEFT_DOUBLE\r!\t\t\tME_RIGHT_DO\
+WN, ME_RIGHT_UP, ME_RIGHT_DOUBLE\r!\t\t\tME_MOVE, ME_ENTER, ME_LEAVE\r! ----------------------------\
+----\rMOUSEACTION %1\rDIM savedScreen  AS OBJECT\r\r\t' Save current Screen and set our object as Sc\
+reen\r\tsavedScreen = Screen\r\tScreen = sender\r\r\tON event SWITCH\r\tCASE ME_LEFT_DOWN:\t\t' Reac\
+tion to left mouse button\r\t'CASE ME_LEFT_HOLD:\t\t' Left mouse button was hold down\r\r\t\tsender.\
+GrabMouse\t\t' Grab mouse\r\t\t' Not required for VisContent and BitmapContent\r\t\tEnd CASE\r\r\tCA\
+SE ME_LEFT_UP:\t\t \t' Left mouse button was relased\r\r\t\tsender.ReleaseMouse\t' Release the mouse\
+ grab\r\t\t' Not required for VisContent and BitmapContent\r\t\tEnd CASE\r\r\tEnd SWITCH\r\r\t' Impo\
+rtant: Restore Screen to its old value\r\tScreen = savedScreen\r\rEND ACTION\t' %1\r";
+/* Not localizable 20 bytes - DeclNewMouseAction */
+@chunk char DeclNewMouseAction[] = "\rDECL MOUSEACTION %1";
+
+
+@chunk char NewDialogAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\t command AS Int\
+eger\r!\t\t\tIC_CLOSE, IC_APPLY, IC_RESET, IC_OK\r!\t\t\tIC_YES, IC_NO, IC_STOP, IC_HELP\r! --------\
+------------------------\rDIALOGACTION %1\r\rEND ACTION\t' %1\r";
+/* Not localizable 21 bytes - DeclNewDialogAction */
+@chunk char DeclNewDialogAction[] = "\rDECL DIALOGACTION %1";
+
+
+@chunk char NewNumberAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\t value AS Real\
+\r! --------------------------------\rNUMBERACTION %1\r\rEND ACTION\t' %1\r";
+/* Not localizable 21 bytes - DeclNewNumberAction */
+@chunk char DeclNewNumberAction[] = "\rDECL NUMBERACTION %1";
+
+
+@chunk char NewTextAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\t isModified AS \
+Integer (TRUE/FALSE)\r!\t\t textLen, selectionLen AS Word\r! --------------------------------\rTEXTA\
+CTION %1\r\rEND ACTION\t' %1\r";
+/* Not localizable 19 bytes - DeclNewTextAction */
+@chunk char DeclNewTextAction[] = "\rDECL TEXTACTION %1";
+
+
+@chunk char NewListAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\t selection, num\
+Selections AS Word\r!\t\t modified AS Word (TRUE/FALSE)\r! --------------------------------\rLISTACT\
+ION %1\r\rEND ACTION\t' %1\r";
+/* Not localizable 19 bytes - DeclNewListAction */
+@chunk char DeclNewListAction[] = "\rDECL LISTACTION %1";
+
+
+@chunk char NewSystemAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\t flags AS Word\
+\r!\t\t\tAF_FOR_PRINT, AF_RESTORE, AF_DATA_FILE, AF_SHUTDOWN\r!\t\t dataFile$ AS String(250)\r! ----\
+----------------------------\rSYSTEMACTION %1\r\rEND ACTION\t' %1\r";
+/* Not localizable 21 bytes - DeclNewSystemAction */
+@chunk char DeclNewSystemAction[] = "\rDECL SYSTEMACTION %1";
+
+
+@chunk char NewDrawAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object, width, height AS Wor\
+d\r! --------------------------------\rDRAWACTION  %1\r\rEND ACTION\t' %1\r";
+/* Not localizable 19 bytes - DeclNewDrawAction */
+@chunk char DeclNewDrawAction[] = "\rDECL DRAWACTION %1";
+
+
+@chunk char NewKbdAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\t character AS W\
+ord\r!\t\t\tASCII Code. Extended keys: > 256\r!\t\t keyState AS Word\r!\t\t\tKS_RSHIFT, KS_LSHIFT, K\
+S_RCTRL, KS_LCTRL, KS_RALT, KS_LALT\r!\t\t\tKS_CAPS_LOCK (same as KS_SHIFT_LOCK), KS_NUM_LOCK, KS_SC\
+ROLL_LOCK\r!\t\t keyFlags AS Byte\r!\t\t\tKF_FIRST_PRESS, KF_REPEAT_PRESS, KF_RELEASE, KF_EXTENDED, \
+KF_STATE_KEY\r!\t\t scanCode AS Byte\r!\t\t\tZero if generated with the method KbdEvent\r! ---------\
+-----------------------\rKEYBOARDACTION  %1\r\rEND ACTION\t' %1\r";
+
+/* Not localizable 23 bytes - DeclNewKbdAction */
+@chunk char DeclNewKbdAction[] = "\rDECL KEYBOARDACTION %1";
+
+
+@chunk char NewFocusAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\t hasFocus AS In\
+teger\r!\t\t\tTRUE: gained Focus\r!\t\t\tFALSE: Focus lost\r! --------------------------------\rFOCU\
+SACTION %1\r\rEND ACTION\t' %1\r";
+/* Not localizable 20 bytes - DeclNewFocusAction */
+@chunk char DeclNewFocusAction[] = "\rDECL FOCUSACTION %1";
+
+
+@chunk char NewTargetAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\t hasTarget AS I\
+nteger\r!\t\t\tTRUE: gained Target\r!\t\t\tFALSE: Target lost\r! --------------------------------\rT\
+ARGETACTION %1\r\rEND ACTION\t' %1\r";
+/* Not localizable 21 bytes - DeclNewTargetAction */
+@chunk char DeclNewTargetAction[] = "\rDECL TARGETACTION %1";
+
+
+@chunk char NewCustomAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object, actionData AS Intege\
+r\r! --------------------------------\rCUSTOMACTION  %1\r\rEND ACTION\t' %1\r";
+/* Not localizable 21 bytes - DeclNewCustomAction */
+@chunk char DeclNewCustomAction[] = "\rDECL CUSTOMACTION %1";
+
+@chunk char NewColorAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\tcsColor AS DWor\
+d: Index- or RGB- color\r!\t\tcsDrawMask AS Byte: Raster, 25 (100%%) to 89 (0%%)\r!\t\tcsFillPattern\
+ AS Byte: Fill pattern (25, 24, 23, 4, 5, 8 or 9)\r! --------------------------------\rCOLORACTION %\
+1\r\rEND ACTION\t' %1\r";
+/* Not localizable 20 bytes - DeclNewColorAction */
+@chunk char DeclNewColorAction[] = "\rDECL COLORACTION %1";
+
+@chunk char NewTimerAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: (sender AS Object)\r! ----------------\
+----------------\rTIMERACTION %1\r\rEND ACTION\t' %1\r";
+/* Not localizable 20 bytes - DeclNewTimerAction */
+@chunk char DeclNewTimerAction[] = "\rDECL TIMERACTION %1";
+
+
+@chunk char NewApplication[]= "\rApplication %1\
+\r\tChildren = __\r\t'LongName$ = __\r\t'AppToken = __\
+\r\t'userNotes$ = __\r\t'crNote$= __\
+\r\t'OnStartup = __ ' as SystemAction\r\t'OnExit = __ ' as SystemAction\
+\r\tEnd OBJECT\r";
+
+@chunk char NewPrimary[]= "\rPrimary %1\
+\r\tChildren = __\r\t'FileMenuChildren = __\r\t'BreakButton = TRUE\
+\r\t'orientChildren = ORIENT_VERTICALLY ' ORIENT_HORIZONTALLY\
+\r\t'PrimaryFullScreen\r\tSizeWindowAsDesired\
+\r\tEnd OBJECT\r";
+
+@chunk char NewButton[]= "\rButton %1\
+\r\tCaption$ = \"text\"' , 0\r\t'justifyCaption = J_CENTER\r\t'ExpandWidth\
+\r\t'placeObject = REPLY_BAR ' MENU_BAR, TITLE_BAR_LEFT/RIGHT\
+\r\t'ActionHandler = __ ' as ButtonAction\r\t'actionData = __\r\tEnd OBJECT\r";
+
+@chunk char NewGroup[]= "\rGroup %1\
+\r\t'Caption$ = \"text\"\r\t'justifyCaption = J_TOP ' + J_CENTER\
+\r\tChildren = __\r\t'orientChildren = ORIENT_VERTICALLY ' ORIENT_HORIZONTALLY\
+\r\t'justifyChildren = J_CENTER ' J_RIGHT\
+\r\t'ExpandWidth : ExpandHeight\r\t'DrawInBox : MakeToolbox : MakeReplyBar\
+\r\t'fixedSize = 300, 200\r\t'fixedSize = 30 + ST_PCT_OF_SCREEN_WIDTH, 20 + ST_PCT_OF_SCREEN_HEIGHT\
+\r\tEnd OBJECT\r";
+
+@chunk char NewMenu[]= "\rMenu %1\
+\r\tCaption$ = \"text\"' , 0\r\tChildren = __\r\tEnd OBJECT\r";
+
+@chunk char NewDialog_[]= "\rDialog %1\
+\r\tCaption$ = \"dialog\"\r\t'MakeResizable\
+\r\tChildren = __\r\t'orientChildren = ORIENT_VERTICALLY ' ORIENT_HORIZONTALLY\
+\r\t'justifyChildren = J_CENTER ' J_RIGHT\
+\r\t'attrs = DA_HIDDEN_UNTIL_OPENED ' DA_BLOCKING\
+\r\t'dialogType = DT_NOTIFICATION ' DT_QUESTION ' DT_COMMAND ' DT_ ...\
+\r\t'modal = APP_MODAL ' SYS_MODAL ' (NON_MODAL)\
+\r\t'OnOpen = __ : OnClose = __ : OnCommand = __ ' as DialogAction\
+\r\tEnd OBJECT\r";
+
+@chunk char NewNumber[]= "\rNumber %1\
+\r\tCaption$ = \"number\"\r\t'value = __\
+\r\t'minVal = __\r\t'maxVal = __\r\t'incVal = __\r\t'ApplyHandler = __ ' as NumberAction\
+\r\t'displayFormat = DF_DECIMAL ' DF_CENTIMETERS ' DF_ ...\r\t\t'default: DF_INTEGER\
+\r\t'decimal = 2 ' default = 3, max = 4\
+\r\t'look = LOOK_X_SLIDER ' LOOK_ ...\
+\r\t'SliderNoDigitalDisplay : SliderShowMinMax\
+\r\t'sliderShowIntervals = __ ' , __\
+\r\tEnd OBJECT\r";
+
+
+@end QuickCodeResource1;
+
+
+@start QuickCodeResource2, data;
+
+
+@chunk char NewMemo[]= "\rMemo %1\
+\r\t'Caption$ = \"text\"\r\t'justifyCaption = J_TOP ' + J_CENTER\
+\r\t'text$ = \"text\"\r\t'maxLen = __\r\t'readOnly = TRUE ' : TextFrame\
+\r\t'fixedSize = 30 + ST_AVG_CHAR_WIDTH, 15 + ST_LINES_OF_TEXT\
+\r\t'ExpandWidth : ExpandHeight\
+\r\t'justifyText = J_CENTER ' J_LEFT ' J_RIGHT\
+%2\r\tEnd OBJECT\r";
+
+@chunk char NewInputLine[]= "\rInputLine %1\
+\r\t'Caption$ = \"text\"\r\t'justifyCaption = J_TOP ' + J_CENTER\
+\r\tbackColor = WHITE\
+\r\t'text$ = \"text\"\r\t'maxLen = __\
+\r\t'ApplyHandler = __ ' as TextAction\
+\r\t'fixedSize = 30 + ST_AVG_CHAR_WIDTH, 1 + ST_LINES_OF_TEXT\
+\r\t'ExpandWidth\
+%2\r\tEnd OBJECT\r";
+
+@chunk char ExtendedTextInstances[] = "\r\r\t'fontID = __ ' FID_MONO ' FID_UNIVERSITY ' FID_SYMBOLPS ' FID_ ...\
+\r\t'fontSize = __ ' default: 12 \r\t'textStyle = __ ' TS_BOLD ' TS_UNDERLINE ' TS_ITALIC ' TS_ ...\
+\r\t'textColor = __\
+\r\t'textAttrs = TA_INIT_SCROLLING + TA_USE_TAB_FOR_NAVIGATION ' TA_ ...\
+\r\t\t'default: TA_USE_TAB_FOR_NAVIGATION\
+\r\t'textFilter = TF_LEGAL_FILENAMES ' TF_NUMERIC ' TF_ ...\
+\r\r\t'OnSelectionChanged = __ ' as TextAction\
+\r\t'OnFocusChanged = __ ' as FocusAction\
+\r\t'OnModified = __ ' as TextAction\
+\r\r\t'OnKeyPressed = __ ' as KeyboardAction\
+\r\t'inputFlags = __ ' IF_ ...";
+
+
+@chunk char NewOptionGroup[]= "\rOptionGroup %1\
+\r\t'Caption$ = \"optiongroup\"\r\t'justifyCaption = J_TOP\
+\r\tChildren = __\r\t'orientChildren = ORIENT_VERTICALLY ' ORIENT_HORIZONTALLY\
+\r\t'ApplyHandler = __ ' as ListAction\
+\r\tselection = __\
+\r\t'look = LOOK_MINIMIZE_SIZE ' LOOK_TOOLBOX ' LOOK_SCROLLABLE\
+\r\tEnd OBJECT\r";
+
+/* Not localizable 61 bytes - NewOption */
+@chunk char NewOption[]= "\rOption %1\r\tCaption$ = \"option\"\r\tidentifier = __\r\tEnd OBJECT\r";
+
+
+@chunk char NewRadioButtonGroup[]= "\rRadioButtonGroup %1\
+\r\t'Caption$ = \"text\"\r\t'justifyCaption = J_TOP\
+\r\tChildren = __\r\t'orientChildren = ORIENT_VERTICALLY ' ORIENT_HORIZONTALLY\
+\r\t'ApplyHandler = __ ' as ListAction\
+\r\tselection = __\r\t'DisplayCurrentSelection\
+\r\t'look = LOOK_MINIMIZE_SIZE ' LOOK_TOOLBOX ' LOOK_SCROLLABLE\
+\r\t'behavior = LB_EXTENDED_SELECTION ' default = LB_EXCLUSIVE\
+\r\t\t'LB_EXCLUSIVE_NONE , LB_NON_EXCLUSIVE\
+\r\tEnd OBJECT\r";
+
+/* Not localizable 65 bytes - NewRadioButton */
+@chunk char NewRadioButton[]= "\rRadioButton %1\r\tCaption$ = \"radio\"\r\tidentifier = __\r\tEnd OBJECT\r";
+
+@chunk char NewDynamicList[]= "\rDynamicList %1\
+\r\t'Caption$ = \"text\"\r\t'justifyCaption = J_TOP\
+\r\t'orientChildren =  ORIENT_HORIZONTALLY ' ORIENT_VERTICALLY\
+\r\t'ApplyHandler = __ ' as ListAction\
+\r\tQueryHandler = __ ' as ListAction\
+\r\tselection = 0\r\t'DisplayCurrentSelection\
+\r\t'numItems = __\
+\r\t'look = LOOK_MINIMIZE_SIZE ' LOOK_TOOLBOX ' LOOK_SCROLLABLE\
+\r\t'behavior = LB_EXTENDED_SELECTION ' default = LB_EXCLUSIVE\
+\r\t\t'LB_EXCLUSIVE_NONE , LB_NON_EXCLUSIVE\
+\r\t'fixedSize = 30 + ST_AVG_CHAR_WIDTH, _anzLines + ST_LINES_OF_TEXT, _anzLines\
+\r\t'fixedSize = 300 + ST_PIXELS, _height + ST_PIXELS, _anzItems\
+\r\tEnd OBJECT\r";
+
+@chunk char NewView[]= "\rView %1\
+\r\tContent = __\
+\r\t'hControl = HVC_NO_LARGER_THAN_CONTENT + HVC_NO_SMALLER_THAN_CONTENT\
+\r\t'vControl = HVC_NO_LARGER_THAN_CONTENT + HVC_NO_SMALLER_THAN_CONTENT\
+\r\t'HideScrollersWhenNotScrollable\
+\r\t'viewColor = DARK_GRAY\
+\r\t'viewAttrs = VA_CONTROLLED, 0\
+\r\t'defaultTarget	' required for VA_CONTROLLED\
+\r\t\t'VA_SAME_COLOR_AS_PARENT_WIN\
+\r\t\t'VA_NO_WIN_FRAME  'VA_SCALE_TO_FIT\
+\r\t'scaleToFitOptions = SFO_BOTH_DIMENSIONS\
+%2\r\tEnd OBJECT\r";
+
+@chunk char ExtendedViewInstances[] = "\r\r\t' Some other View stuff\r\t'viewAttrs = VA_DRAG_SCROLLING \r\t\t'VA_VIEW_FOLLOWS_CONTENT_GEOME\
+TRY ' VA_ADJUST_FOR_ASPECT_RATIO\r\t'scaleToFitOptions = SFO_BASED_ON_X  'SFO_PAGE_SIZE xSize, ySize\
+\r\t'inputOptions = VIO_DONT_SEND_MOUSE_EVENTS + VIO_DONT_SEND_KBD_RELEASES\r\t'OnKeyPressed = __ ' \
+as KeyboardAction";
+
+@chunk char NewBitmapContent[]= "\rBitmapContent %1\
+\r\tbitmapFormat = _x, _y , _colors ', _flags ' 640, 480, 8 [, BF_PALETTE OR BF_MASK ]  \
+\r\t'DefaultScreen\r\
+\t'defaultColor = YELLOW, LIGHT_BLUE\
+%2\r\tEnd OBJECT\r";
+
+/*
+@chunk char ExtendedBitmapInstances[] = "\r\r\t' Diverses Bitmap-Zeugs\
+\r\t'Keyboard Handler\r\t'MausHandler\r";*/
+
+@chunk char NewCanvas[]= "\rCanvas %1\
+\r\tOnDraw = __	' as DrawAction\r\
+\tbuffered = TRUE	' is recommended\r\
+\t'bufferedDataSize = __ ' default: DS_TINY\r\
+\t\t\t' DS_TINY, DS_SMALL, DS_MEDIUM, DS_LARGE, DS_HUGE\r\
+\t'fixedSize = _x, _y\r\
+\t'ExpandWidth : ExpandHeight\r\
+\t'defaultColor = _v, _b\r\
+%2\r\tEnd OBJECT\r";
+
+@chunk char MouseInstances[] = "\r\r\t'sendMouseEvents = ME_LEFT_DOWN + ME_LEFT_UP ' + ME_LEFT_DOUBLE\r\t'Default: all bits are set \
+(on)\r\t\t'ME_RIGHT_DOWN, ME_RIGHT_UP, ME_RIGHT_DOUBLE\r\t\t'ME_MOVE, ME_ENTER, ME_LEAVE\r\t'OnMouse\
+Button = __ ' as MouseAction\r\t'OnMouseMove = __ ' as MouseAction\r\t'OnMouseOver = __ ' as MouseAc\
+tion";
+
+@chunk char MouseAndKeyboardInstances[] = "\r\
+\r\t'sendMouseEvents = ME_LEFT_DOWN + ME_LEFT_UP ' + ME_LEFT_DOUBLE\
+\r\t\t'ME_RIGHT_DOWN, ME_RIGHT_UP, ME_RIGHT_DOUBLE\
+\r\t\t'ME_MOVE, ME_ENTER, ME_LEAVE\
+\r\t'OnMouseButton = __ ' as MouseAction\
+\r\t'OnMouseMove = __ ' as MouseAction\
+\r\t'OnMouseOver = __ ' as MouseAction\r\
+\r\t'OnKeyPressed = __ ' as KeyboardAction\
+\r\t'inputFlags = __ ' IF_ ...";
+
+@chunk char NewColorSelector[]= "\rColorSelector %1\
+\r\t'Caption$ = \"text\"' , 0\r\t'justifyCaption = J_TOP + J_CENTER\
+\r\t'ColorChangedHandler = __ ' as ColorAction\r\
+\t'csFeatures = CSF_INDEX + CSF_MORE_COLORS ' + CSF_RGB + CSF_DRAW_MASK + CSF_FILL_PATTERN\r\
+\t'csColor = __ ' Index- or RGB Color\r\t'csFillPattern = __ ' allowed: 25, 24, 23, 4, 5, 8, 9\r\
+\t'csDrawMask = __ ' allowed: 25 (100%%) to 89 (0%%)\r\
+\tEnd OBJECT\r";
+
+
+/* Not localizable 28 bytes - NewViewControl */
+@chunk char NewViewControl[]= "\rViewControl %1\r\tEnd OBJECT\r";
+
+@chunk char NewGenContent[]= "\rGenContent %1\
+\r\tChildren = __\
+\r\t'contentAttrs = CA_SAME_WIDTH_AS_VIEW + CA_SAME_HEIGHT_AS_VIEW, 0\
+\r\t'KeepFocusVisible\
+\r\tEnd OBJECT\r";
+
+@chunk char NewImage[]= "\rImage %1\r\tImageFile = SP_xx, \"filename\"\r\tfixedSize = 200, 200\r\tautoSize = TRUE\t\t' this s\
+ets an vale for fixedSize\r\tdrawPos = 5,5\r\tborderColor = WHITE, BLACK\r\t'minimumSize = 100, 100\
+\r\t'maximumSize = 200, 200\r\t'autoStart = TRUE\r\tEnd OBJECT\r";
+
+@chunk char NewDisplay[]= "\rDisplay %1\r\tCaption$ = \"___\"' , 0\r\tChildren = ___\r\t'WindowPositionFromParent = 60, 60\t' i\
+nitial position\r\t'WindowSizeFromParent = 50, 50\t\t' initial size\r\tEnd OBJECT\r";
+
+@chunk char NewDisplayGroup[]= "\rDisplayGroup %1\r\tChildren = ___\r\tDefaultTarget\t\t\t\t' HAS TO BE set (for exactly one Display\
+Group)\r\tSizeIndependentlyOfDisplays\t' should be set always\r\tfullSizeState = FALSE\r\tinitialSiz\
+e = 800, 400\r\t'ExpandWidth:ExpandHeight\r\t'TileVertically\t\t\t'default is horizontally\r\tEnd OB\
+JECT\r";
+
+/* Not localizable 70 bytes - NewDisplayControl */
+@chunk char NewDisplayControl[]= "\rDisplayControl %1\r\
+\tnameOnPrimaryIfMaximized = TRUE\r\
+\tEnd OBJECT\r";
+
+
+@chunk char NewPrintControl[]= "\rPrintControl %1\r\
+\tkbdShortcut = ASC(\"p\") + KSM_CTRL + KSM_PHYSICAL\t\r\
+\tOnPrint = __  ' as DrawAction\r\
+\t'pcAttrs = PC_DEFAULT_ATTRS ' OR PCA_PROGRESS_PAGE ' OR PCA_PROGRESS_PERCENT\r\
+\t'pcAttrs = PC_DEFAULT_ATTRS AND ( NOT PCA_PAGE_CONTROLS)\r\
+\t\t' default: PCA_SEE_IF_DOC_WILL_FIT, PCA_SHOW_PROGRESS, PCA_COPY_CONTROLS\r\
+\t\t' \tPCA_PAGE_CONTROLS, PCA_QUALITY_CONTROLS, PCA_USES_DIALOG_BOX, \r\
+\t\t' \tPCA_GRAPHICS_MODE, PCA_TEXT_MODE\r\
+\t\t' weitere Flags PCA_NO_PRINTER_CONTROLS, PCA_MARK_APP_BUSY, PCA_VERIFY_PRINT\r\
+\t\t' \tPCA_PROGRESS_PERCENT, PCA_PROGRESS_PAGE,PCA_FORCE_ROTATION\r\
+\t'pcDocSize = _w_, _h_	' 1 cm = 28,35 pt\r\
+\t'pcDocMargins = _l_,_t_, _r_, _b_\r\
+\tEnd OBJECT\r";
+@chunk char NewPageSizeControl[]= "\rPageSizeControl %1\r\tCaption$ = \"Page Size\"', 0\r\t'pscFeatures = PSC_DEFAULT_FEATURES OR PSCF_\
+MARGINS\r\t'pscFeatures = PSC_DEFAULT_FEATURES AND ( NOT PSCF_LAYOUT)\r\tEnd OBJECT\r";
+/* Not localizable 32 bytes - NewDocumentControl */
+@chunk char NewDocumentControl[]= "\rDocumentControl %1\r\tEnd OBJECT\r";
+
+/* Not localizable 28 bytes - NewEditControl */
+@chunk char NewEditControl[]= "\rEditControl %1\r\tEnd OBJECT\r";
+/* Not localizable 28 bytes - NewPageControl */
+@chunk char NewPageControl[]= "\rPageControl %1\r\tEnd OBJECT\r";
+
+
+
+@end QuickCodeResource2;
+
+
+@start QuickCodeResource3, data;
+
+/* Chunks for a new UI sequence. This always includes a chunk containing
+* the top object of the corresponding tree (for the linkage assistant).
+*
+* Chunks für neue UI-Sequenz. Dazu gehört immer ein Chunk, der
+* das Top-Objekt des zugehörigen Trees enthält (für Verlinkungs-Assistent)
+*/
+
+
+@chunk char CrBoxTop[] = "%1CRBox";	/* -- Do not change the top object name!
+		    * -- Name des Top-Objekts nicht ändern!
+		    */
+@chunk char ChunkCrBox[] = "\r\r! --- Copyright-Box ---\rDialog %1CRBox\r\tCaption$ = \"Information\", 0\r\tdialogType = DT_NOTIFICATION\r\
+\tchildren = %1InfoSpacer,%1InfoIcon,%1InfoTextGroup\r\
+\torientChildren = ORIENT_HORIZONTALLY\r\tjustifyChildren = J_CENTER\r\tEnd OBJECT\r\
+Group %1InfoSpacer\r\tCaption$ = \"  \"\r\t\tEnd OBJECT\r\
+Group %1InfoIcon\r\tCaptionIcon = \"RBas\",16480\r\t\tEnd OBJECT\r\
+Group %1InfoTextGroup\r\
+\tchildren = %1InfoText1, %1InfoText2\r\tEnd OBJECT\r  Memo %1InfoText1\r\treadOnly = TRUE\r\
+\tExpandWidth\r\tjustifyText = J_CENTER\r\ttext$ = \"_ProgramName_\\rVersion _Version_\"\r\tEnd OBJECT\r\
+Memo %1InfoText2\r\treadOnly = TRUE\r\tjustifyText = J_CENTER\r\ttext$ = \"\xA9 by _Name_\"\r\tExpandWidth\r\tEnd OBJECT\r\
+! --- End of CR Box ---\r";
+
+@chunk char ViewBitmapTop[] = "%1View";
+@chunk char ChunkViewBitmap[] = "\rView %1View\r\tContent = %1Content\r\thControl = HVC_NO_LARGER_THAN_CONTENT + HVC_NO_SMALLER_THAN_\
+CONTENT\r\tvControl = HVC_NO_LARGER_THAN_CONTENT + HVC_NO_SMALLER_THAN_CONTENT\r\r\t'viewAttrs = VA_\
+CONTROLLED, 0\r\t'defaultTarget\t' required for VA_CONTROLLED\r\tEnd OBJECT\r\rBitmapContent %1Conte\
+nt\r\tbitmapFormat = 640, 480, 8\r\t'DefaultScreen\r\t'defaultColor = YELLOW, LIGHT_BLUE\r\tEnd OBJE\
+CT\r";
+
+
+@chunk char ViewLargeTextTop[] = "%1LTView";
+@chunk char ChunkViewLargeText[] = "\rView %1LTView ' LargeTextView\r\tContent = %1LTContent\r\tholdsLargeText=true\t' MUST be set\r\tvC\
+ontrol = HVC_scrollable\t' Geometry-Setup\r\tinitialsize = 600, 250\r\texpandwidth\r\texpandheight\r\
+\r\t'viewAttrs = VA_CONTROLLED, 0\r\t'defaultTarget\t' required for VA_CONTROLLED\r\tdefaultfocus\t'\
+ Default Setup (often used)\r\ttargetable = true\r\r\tEnd Object\r\rVisContent %1LTContent\r\tholdsL\
+argeText=TRUE\t' MUST be set\r\tChildren = %1LargeText\r\tEnd Object\r\rLargeText %1LargeText\t' Set\
+up similar to a Memo \r\ttext$ = \"Large Text\"\r\tfontid = FID_SANS\t' FID_MONO 'FID_CRANBROOK 'FID\
+_ \r\tfontsize = 14\r\t'textStyle = __ ' TS_BOLD ' TS_UNDERLINE ' TS_ITALIC ' TS_ ...\r\t'textColor \
+= __\r\t'backColor = __\r\t'justifyText = J_CENTER ' J_LEFT ' J_RIGHT\r\tEnd Object\r";
+
+@chunk char ViewVisContentTop1[] = "%1VCView";
+@chunk char ChunkViewVisContent1[] = "\rView %1VCView \r\tContent = %1Content\t' fixed size\r\thControl = HVC_SCROLLABLE + HVC_NO_LARGER_T\
+HAN_CONTENT\r\tvControl = HVC_SCROLLABLE + HVC_NO_LARGER_THAN_CONTENT \r\tinitialSize = 200, 200\t\t\
+' for example\r\t'viewAttrs = VA_CONTROLLED, 0\r\t'defaultTarget\t' required for VA_CONTROLLED\r\tEx\
+pandWidth\r\tExpandHeight\r\tEnd Object\r\rVisContent %1Content\t' fixed size\r\tChildren = %1DemoVi\
+sObj\r\tvisSizeOptions = VSO_FIXED_SIZE\r\tvisSize = 400, 330\t\t\t\t' for example\r\r\t'customManag\
+eChildren = TRUE\r\r\t'allowChildrenToWrap = TRUE\r\t'visOrientvertically = TRUE\r\t'visChildSpacing\
+ = 10, 10\r\t'visSpacingIncludeEnds = TRUE\r\t'visMargins =left, top, bottom, right\r\t'visChildJust\
+ification = J_CENTER, J_CENTER\r\t\t'J_LEFT, J_RIGHT, J_FULL\r\t\t'J_TOP, J_BOTTOM, J_FULL\r\r\t'OnD\
+raw = __ ' as DrawAction\r\t'buffered = TRUE\r\tEnd OBJECT\r\rVisObj %1DemoVisObj\r\tvisSize = 80, 4\
+0\r\tOnDraw = __ ' as DrawAction\r\t'buffered = TRUE\r\tEnd OBJECT\r";
+
+
+@chunk char ViewVisContentTop2[] = "%1VCView";
+@chunk char ChunkViewVisContent2[] = "\rView %1VCView \r\tContent = %1Content\t' variable size\r\tvControl = HVC_SCROLLABLE\r\tinitialSize\
+ = 400, 250\r\tExpandWidth\r\tExpandHeight\r\t'viewAttrs = VA_CONTROLLED, 0\r\t'defaultTarget\t' req\
+uired for VA_CONTROLLED\r\tEnd Object\r\rVisContent %1Content\t' variable Size\r\tChildren = %1DemoV\
+isObj\r\tallowChildrenToWrap = TRUE\r\t' The content object should always be as wide as the associat\
+ed view.\r\tcontentAttrs = CA_SAME_WIDTH_AS_VIEW , 0\r\tvisSizeFlags = VSF_EXPAND_WIDTH\r\r\t'visOri\
+entvertically = TRUE\r\t'visChildSpacing = 10, 10\r\t'visSpacingIncludeEnds = TRUE\r\t'visMargins =l\
+eft, top, bottom, right\r\tEnd OBJECT\r\rVisObj %1DemoVisObj\r\tvisSize = 80, 40\r\tOnDraw = __ ' as\
+ DrawAction\r\t'buffered = TRUE\r\tEnd OBJECT\r";
+
+
+@chunk char InputDialogTop[] = "%1Dialog";
+@chunk char ChunkInputDialog[] = "\r!\t%1BlockingDialog: Info and Input Text\r!\tSyntax: numVar = OpenBlockingDialog(%1BlockingDialog)\
+\r!\tReturn: IC_OK or IC_CANCEL\rDialog %1BlockingDialog\r\tCaption$ = \"dialog\"\r\tChildren = %1In\
+foText, %1InputText, %1CancelButton\r\t'orientChildren = ORIENT_VERTICALLY ' ORIENT_HORIZONTALLY\r\t\
+attrs = DA_BLOCKING\r\tdialogType = DT_NOTIFICATION ' DT_QUESTION ' DT_COMMAND ' DT_ ...\r\tmodal = \
+APP_MODAL ' SYS_MODAL ' (NON_MODAL)\r  End OBJECT\r  Memo %1InfoText\r\ttext$ = \"Information Text\"\
+\r\treadOnly = TRUE ' : TextFrame\r\tExpandWidth : ExpandHeight\r  End OBJECT\r  InputLine %1InputTe\
+xt\r\tCaption$ = \"Enter Text:\"\r\tjustifyCaption = J_TOP ' + J_CENTER\r\tbackColor = WHITE\r\tdefa\
+ultFocus\r\t'text$ = \"text\"\r\t'maxLen = __\r\t'fixedSize = 30 + ST_AVG_CHAR_WIDTH, 1 + ST_TEXT_LI\
+NES\r\t'textFilter = TF_LEGAL_FILENAMES ' TF_ ...\r\tExpandWidth \r  End OBJECT\r  Button %1CancelBu\
+tton\r\tCaption$ = \"Cancel\"' , 0\r\tinteractionCommand = IC_CLOSE\r\tplaceObject = REPLY_BAR\r  En\
+d OBJECT\r  ! --- End of %1BlockingDialog ---\r";
+
+
+@chunk char QuestionDialogTop[] = "%1Dialog";
+@chunk char ChunkQuestionDialog[] = "\r!\t%1Dialog: Blocking-Dialog for enquiry\r!\tSyntax:\r!\t\tnumVar = OpenBlockingDialog(%1Dialog)\r\
+!\t\t%1Dialog.Close\r!\tReturn: IC_OK or IC_CLOSE\rDialog %1Dialog\r\tCaption$ = \"Note\"\r\tChild\
+ren = %1InfoText, %1OptionGroup, %1AcceptButton, %1RejectButton\r\t'orientChildren = ORIENT_VERTICAL\
+LY ' ORIENT_HORIZONTALLY\r\tattrs = DA_BLOCKING\r\t'dialogType = DT_NOTIFICATION ' DT_QUESTION ' DT_\
+COMMAND ' DT_ ...\r\tmodal = APP_MODAL ' SYS_MODAL ' (NON_MODAL)\r\tEnd OBJECT\r  Memo %1InfoText\r\
+\ttext$ = \"Information Text\"\r\treadOnly = TRUE ' : TextFrame\r\tExpandWidth : ExpandHeight\r\tEnd\
+ OBJECT\r  OptionGroup %1OptionGroup\r\tChildren =  %1Option\r\tselection = 0\r\tEnd OBJECT\r  Optio\
+n %1Option\r\tCaption$ = \"Do Not Ask Me Again\" : identifier = 1\r\tEnd OBJECT\r\r  Button %1Accept\
+Button\r\tCaption$ = \"Accept\"' , 0\r\tinteractionCommand = IC_OK\r\tplaceObject = REPLY_BAR\r\tEnd\
+ OBJECT\r  Button %1RejectButton\r\tCaption$ = \"Reject\"' , 0\r\tinteractionCommand = IC_CLOSE\r\tp\
+laceObject = REPLY_BAR\r\tEnd OBJECT\r  ! --- End of %1Dialog ---\r";
+
+
+@chunk char OptionsDialogTop[] = "%1Dialog";
+@chunk char ChunkOptionsDialog[] = "\r\r!\t%1Dialog: InfoText and OptionGroup\rDialog %1Dialog\r\tCaption$ = \"%1dialog\"\r\tChildren = \
+%1InfoText, %1OptionsSelector\r\t'orientChildren = ORIENT_VERTICALLY ' ORIENT_HORIZONTALLY\r\t'attrs\
+ = DA_HIDDEN_UNTIL_OPENED ' DA_BLOCKING\r\tdialogType = DT_NOTIFICATION ' DT_QUESTION ' DT_COMMAND '\
+ DT_ ...\r\t'modal = APP_MODAL ' SYS_MODAL ' (NON_MODAL)\r\tEnd OBJECT\r  Memo %1InfoText\r\ttext$ =\
+ \"Information Text\"\r\treadOnly = TRUE ' : TextFrame\r\tExpandWidth : ExpandHeight\r\tEnd OBJECT\r\
+  OptionGroup %1OptionsSelector\r\tCaption$ = \"%1Options:\"\r\t'justifyCaption = J_TOP\r\tChildren \
+=  %1Option1,  %1Option2,  %1Option3\r\torientChildren = ORIENT_VERTICALLY ' ORIENT_HORIZONTALLY\r\t\
+'ApplyHandler = __ ' as ListAction\r\tselection = 3\r\tEnd OBJECT\r\r  Option %1Option1\r\tCaption$ \
+= \"Option1\" : identifier = 1\r\tEnd OBJECT\r  Option %1Option2\r\tCaption$ = \"Option2\" : identif\
+ier = 2\r\tEnd OBJECT\r  Option %1Option3\r\tCaption$ = \"Option3\" : identifier = 4\r\tEnd OBJECT\r\
+  ! --- End of %1Dialog ---\r";
+
+
+@end QuickCodeResource3;
+
+@start QuickCodeResource4, data;
+
+
+@chunk char NewDocGuardian[] = "\rDocumentGuardian %1\r\t! Use OnStartup Handler for initializing\r\t! Document support description \
+see \"Special Topics\", chapter 15, as well as\r\t! Objects Manual 4.13 \"DocumentGuardian\" and man\
+ual of the \"DocumentTools\" Library\r\tEnd OBJECT\r\r";
+
+
+@chunk char NewVisContent[]= "\rVisContent %1\
+\r\tChildren = __\
+\r\r\t'allowChildrenToWrap = TRUE\
+\r\t'visWrapCount = __\
+\r\r\tcontentAttrs = CA_SAME_WIDTH_AS_VIEW + CA_SAME_HEIGHT_AS_VIEW, 0\
+\r\tvisSizeFlags = VSF_EXPAND_WIDTH + VSF_EXPAND_HEIGHT\
+\r\t\t'VSF_DIVIDE_WIDTH_EQUALLY, VSF_DIVIDE_HEIGHT_EQUALLY\
+\r\r\t'customManageChildren = TRUE\
+\r\r\t'visOrientvertically = TRUE\
+\r\t'visChildSpacing = 10, 10\
+\r\t'visSpacingIncludeEnds = TRUE\
+\r\t'visMargins =left, top, bottom, right\
+\r\t'visChildJustification = J_CENTER, J_CENTER\
+\r\t\t'J_LEFT, J_RIGHT, J_FULL\
+\r\t\t'J_TOP, J_BOTTOM, J_FULL\
+\r\r\t'OnDraw = __ ' as DrawAction\
+\r\t'buffered = TRUE\
+%2\r\tEnd OBJECT\r";
+
+@chunk char VisContentExtraChunk[]= "\
+\r\r\t'visMinimumSize = minX, minY\
+\r\t'visSizeOptions = VSO_FIXED_SIZE\
+\r\t\t'VSO_AUTO_SIZE, VSO_VARIABLE_SIZE, VSO_FIXED_WIDTH, VSO_FIXED_HEIGHT\
+\r\t'visSize = 320, 480\
+\r\r\t'OnKeyPressed = __ ' as KeyboardAction\
+\r\t'inputFlags = __ ' IF_ ...\
+\r\t'OnFocusChanged = __ ' as FocusAction\
+\r\t'OnTargetChanged = __ ' as TargetAction";
+
+@chunk char NewVisObj[]= "\rVisObj %1\
+\r\tOnDraw = __ ' as DrawAction\
+\r\t'buffered = TRUE\
+\r\t'clipDrawing = TRUE\
+\r\tvisSize = 60, 40\
+\r\t'visPosition = __, __\
+\r\tvisDataValue = __\
+\r\r\t'sendMouseEvents = ME_LEFT_DOWN + ME_LEFT_UP ' + ME_LEFT_DOUBLE\
+\r\t\t'ME_RIGHT_DOWN, ME_RIGHT_UP, ME_RIGHT_DOUBLE\
+\r\t\t'ME_MOVE, ME_ENTER, ME_LEAVE\
+\r\tOnMouseButton = __ ' as MouseAction\
+\r\t'OnMouseMove = __ ' as MouseAction\
+\r\t'OnMouseOver = __ ' as MouseAction\
+%2\r\tEnd OBJECT\r";
+
+@chunk char VisObjExtraChunk[]= "\
+\r\r\t'visSizeOptions = VSO_VARIABLE_SIZE\
+\r\t\t'VSO_AUTO_SIZE, VSO_FIXED_SIZE, VSO_FIXED_WIDTH, VSO_FIXED_HEIGHT\
+\r\t'visSizeFlags = VSF_EXPAND_WIDTH\
+\r\t\t'VSF_EXPAND_HEIGHT, VSF_DIVIDE_WIDTH_EQUALLY, VSF_DIVIDE_HEIGHT_EQUALLY\
+\r\r\t'OnKeyPressed = __ ' as KeyboardAction\
+\r\t'inputFlags = __ ' IF_ ...\
+\r\t'OnFocusChanged = __ ' as FocusAction\
+\r\t'OnTargetChanged = __ ' as TargetAction\
+\r\r\t'drawable = FALSE\
+\r\t'detectable = FALSE";
+
+@chunk char NewVisText[]= "\rVisText %1\
+\r\tvisSize = __, __\
+\r\t'visPosition = __, __\
+\r\t'text$ = \"text\"\r\t'maxLen = __\r\
+\t'fontID = FID_SANS ' FID_MONO ' FID_UNIVERSITY ' FID_SYMBOLPS ' FID_ ...\
+\r\t'fontSize = __ ' default: 12 \r\t'textStyle = __ ' TS_BOLD ' TS_UNDERLINE ' TS_ITALIC ' TS_ ...\
+\r\t'visTextFrame = 1	' width [, color [, distance [, lineStyle ]]] \
+\r\t'detectable = FALSE\
+%2\r\tEnd OBJECT\r";
+
+@chunk char NewVLText[]= "\rLargeText %1\
+\r\t'text$ = \"text\"\r\
+\t'fontID = FID_SANS ' FID_MONO ' FID_UNIVERSITY ' FID_SYMBOLPS ' FID_ ...\
+\r\t'fontSize = __ ' default: 12 \r\
+%2\r\tEnd OBJECT\r";
+
+@chunk char ExtendedVisTextInstances[] = "\r\
+\r\t'textColor = __\
+\r\t'backColor = __\
+\r\t'textAttrs = TA_USE_TAB_FOR_NAVIGATION\
+\r\t'textFilter = TF_DOS_CHARACTER_SET ' TF_NUMERIC ' TF_ ...\
+\r\r\t'OnSelectionChanged = __ ' as TextAction\
+\r\t'OnFocusChanged = __ ' as FocusAction\
+\r\t'OnModified = __ ' as TextAction\
+\r\r\t'OnKeyPressed = __ ' as KeyboardAction\
+\r\t'inputFlags = __ ' IF_ ...";
+
+
+
+@chunk char RadioButtonDialogTop[] = "%1Dialog";
+@chunk char ChunkRadioButtonDialog[] = "\r \r!\t%1Dialog: InfoText and RadioButtonGroup\rDialog %1Dialog\r\tCaption$ = \"%1dialog\"\r\tChild\
+ren = %1InfoText, %1OptionsSelector\r\t'orientChildren = ORIENT_VERTICALLY ' ORIENT_HORIZONTALLY\r\t\
+'attrs = DA_HIDDEN_UNTIL_OPENED ' DA_BLOCKING\r\tdialogType = DT_NOTIFICATION ' DT_QUESTION ' DT_COM\
+MAND ' DT_ ...\r\t'modal = APP_MODAL ' SYS_MODAL ' (NON_MODAL)\r\tEnd OBJECT\r  Memo %1InfoText\r\tt\
+ext$ = \"Information Text\"\r\treadOnly = TRUE ' : TextFrame\r\tExpandWidth : ExpandHeight\r\tEnd OB\
+JECT\r  RadioButtonGroup %1OptionsSelector\r\tCaption$ = \"%1Optionen:\"\r\t'justifyCaption = J_TOP\
+\r\tChildren = %1Option1, %1Option2, %1Option3\r\torientChildren = ORIENT_VERTICALLY ' ORIENT_HORIZO\
+NTALLY\r\t'ApplyHandler = __ ' as ListAction\r\tselection = 3\r\t'DisplayCurrentSelection\r\t'look =\
+ LOOK_MINIMIZE_SIZE ' LOOK_TOOLBOX ' LOOK_SCROLLABLE\r\t'behavior = LB_EXTENDED_SELECTION ' default \
+= LB_EXCLUSIVE\r\t\t'LB_EXCLUSIVE_NONE , LB_NON_EXCLUSIVE\r\tEnd OBJECT\r\r  RadioButton %1Option1\r\
+\tCaption$ = \"Opt1\" : identifier = 1\r\tEnd OBJECT\r  RadioButton %1Option2\r\tCaption$ = \"Opt2\"\
+ : identifier = 2\r\tEnd OBJECT\r  RadioButton %1Option3\r\tCaption$ = \"Opt3\" : identifier = 3\r\t\
+End OBJECT\r! --- End of %1Dialog --- \r";
+
+
+@chunk char RadioButtonGroupTop[] = "%1Selector";
+@chunk char ChunkRadioButtonGroup[] = "\r\r!\t%1Selector: RadioButtonGroup with 3 Options\r  RadioButtonGroup %1Selector\r\tCaption$ = \"%1\
+Options:\"\r\t'justifyCaption = J_TOP\r\tChildren = %1Sel1, %1Sel2, %1Sel3\r\torientChildren = ORIEN\
+T_VERTICALLY ' ORIENT_HORIZONTALLY\r\t'ApplyHandler = __ ' as ListAction\r\tselection = 3\r\t'Displa\
+yCurrentSelection\r\t'look = LOOK_MINIMIZE_SIZE ' LOOK_TOOLBOX ' LOOK_SCROLLABLE\r\t'behavior = LB_E\
+XTENDED_SELECTION ' default = LB_EXCLUSIVE\r\t\t'LB_EXCLUSIVE_NONE , LB_NON_EXCLUSIVE\r\tEnd OBJECT\
+\r\r  RadioButton %1Sel1\r\tCaption$ = \"Opt1\" : identifier = 1\r\tEnd OBJECT\r  RadioButton %1Sel2\
+\r\tCaption$ = \"Opt2\" : identifier = 2\r\tEnd OBJECT\r  RadioButton %1Sel3\r\tCaption$ = \"Opt3\" \
+: identifier = 3\r\tEnd OBJECT\r  ! --- End of %1Selector ---\r";
+
+
+
+@chunk char OptionGroupTop[] = "%1Options";
+@chunk char ChunkOptionGroup[] = "\r\r!\t%1Options: OptionGroup with 3 Options\r  OptionGroup %1Options\r\tCaption$ = \"%1Options:\"\r\
+\t'justifyCaption = J_TOP\r\tChildren =  %1Option1,  %1Option2,  %1Option3\r\torientChildren = ORIEN\
+T_VERTICALLY ' ORIENT_HORIZONTALLY\r\t'ApplyHandler = __ ' as ListAction\r\tselection = 3\r  End OBJ\
+ECT\r\r  Option %1Option1\r\tCaption$ = \"Option1\" : identifier = 1\r\tEnd OBJECT\r  Option %1Optio\
+n2\r\tCaption$ = \"Option2\" : identifier = 2\r\tEnd OBJECT\r  Option %1Option3\r\tCaption$ = \"Opti\
+on3\" : identifier = 4\r\tEnd OBJECT\r  ! --- End of %1Options ---\r";
+
+@chunk char SingleOptionTop[] = "%1OptionGroup";
+@chunk char ChunkSingleOption[] = "\r\r!\t%1Selector: OptionGroup with 1 Option\r  OptionGroup %1Selector\r\t'Caption$ = \"text\"\r\t'j\
+ustifyCaption = J_TOP\r\tChildren =  %1Option\r\t'orientChildren = ORIENT_VERTICALLY ' ORIENT_HORIZO\
+NTALLY\r\t'ApplyHandler = __ ' as ListAction\r\tselection = 0\r  \tEnd OBJECT\r  Option %1Option\r\t\
+Caption$ = \"Don't Show This Again\" : identifier = 1\r\tEnd OBJECT\r  ! --- End of %1Selector ---\r";
+
+
+
+@chunk char NewFileSelector[]= "\rFileSelector %1\r\t'Caption$ = \"Select a File\"\r\t'justifyCaption = J_TOP\r\tinitialPath = SP_D\
+OCUMENT, \"\"\r\tNotificationHandler = __ ' as FileAction\r\tnumFilesToShow = 10\r\t'matchCreator = \
+\"RBas\", 16480\r\t'matchToken = \"DBas\", 16480\r\t'matchMask$ = \"*.PCX\"\r\t'matchCriteria = FMC_\
+DIRS + FMC_DOS_FILES\r\t  'FMC_DIRS, FMC_DOS_FILES, FMC_GEOS_EXEC, FMC_GEOS_DATA\r\t  'FMC_ALL_FILES\
+, FMC_MASK_CASE_INSENSITIVE,FMC_USE_MASK_FOR_DIRS\r\tEnd OBJECT\r";
+
+
+@chunk char NewFileAction[] = "\r! -------- Handler %1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\t entryFlags AS \
+Word\r!\t\t   FEF_SUBDIR, FEF_OPEN, FEF_PARENT_DIR\r!\t\t   FEF_TEMPLATE, FEF_READ_ONLY, FEF_ERROR, \
+FEF_NO_ENTRIES\r!\t\t selection$ as String\r! --------------------------------\rFILEACTION  %1\rDIM \
+fh as FILE\r\r\tIF entryflags AND FEF_SUBDIR THEN\r\t\t'OpenButton.enabled = FALSE\r\t\treturn\r\t'E\
+LSE \r\t'\tOpenButton.enabled = TRUE\r\tEnd IF\r\r\tif entryflags AND FEF_OPEN then \r\t\tSetCurrent\
+Path sender.path$\r\t\tfh = fileopen selection$\r\t\tIF  fh <> NullFile() THEN\r\t\t\tMsgBox selecti\
+on$\r\t\t\tFileClose fh\r\t\t'ELSE\r\t\t'\tMsgBox ErrorText$(fileError)\r\t\tEnd IF \t' fh<>NullHand\
+le()\r\tEnd IF \t\t' entryFlags\rEND ACTION\t' %1\r";
+
+/* Not localizable 19 bytes - DeclNewFileAction */
+@chunk char DeclNewFileAction[] = "\rDECL FILEACTION %1";
+
+
+@end QuickCodeResource4;
+
+
+
+@start QuickDocumentCodeResource1, data;
+
+@chunk char DocDeclCommon[] = "!****************************************************\r!  \tR-BASIC Document Support: \r!\tSee manua\
+l \"Special Topics\", chapter 15 for a full description\r!\tSee also the \"DocumentGuardian\" object\
+ manual and the manual of the \"DocumentTools\" library\r!******************************************\
+**********\r\r ' Always to change\rDECL SUB DoInitDocumentGuardian(guardian as object)\rDECL SUB DoU\
+pdateDocButtons ()\rDECL SUB DoEnterDocumentPath (forNew As Integer)\rDECL SUB DoReadDataFromDoc ()\
+\r \r ' common routines, perhaps to change\rDECL BUTTONACTION DocumentAndToolButtonHandler\r\r ' Com\
+mon: Open, Close\rDECL SUB BasicOpenDoc ()\rDECL FUNCTION BasicCloseDoc (saveData as INTEGER) AS REA\
+L\r%2\r ' System connection\rDECL SYSTEMACTION DocStartupHandler\rDECL SYSTEMACTION DocConnectionHan\
+dler\rDECL SYSTEMACTION DocExitHandler\rDECL SUB DoSaveCachedData (docObj as Object)\rDECL SUB DoRea\
+dCachedData (docObj as Object)\rDECL SUB OpenExternalFile (file$ as string(235))\r%6%7%3%5%4\r\r";
+
+
+/* '%2 */
+@chunk char DocDeclNonViewer[] = " \r ' Routinen, which are not needed for a viewer\r ' New, modify, save, save as\rDECL SUB DoSaveDat\
+aToDoc (fh as FILE)\rDECL SUB DoSetDocModified (modi as INTEGER)\rDECL SUB DoRevertDoc ()\rDECL SUB \
+BasicCreateNewDoc ()\rDECL SUB BasicSaveDoc ()\rDECL FUNCTION BasicSaveAsDoc () AS REAL\rDECL FUNCTI\
+ON InternalSaveAs (ret as DialogReturnStruct) AS Real\r";
+
+/* '%3', */
+@chunk char DocDeclRevert[] = "\r ' Optional: Laste saved state\rDECL SUB BasicRevertDoc ()\r";
+
+
+/* '%5', */
+@chunk char DocDeclQuickBackup[] = "\
+\r\
+' Optional: QuickBackup Support\r\
+DECL SUB BasicQuickBackup ()\r\
+DECL SUB BasicRestoreFromBackup ()\r";
+
+
+/* '%4', */
+@chunk char DocDeclTemplate[] = "\
+\r\
+' Optional: Template Support\r\
+DECL SUB BasicOpenTemplate ()\r\
+DECL SUB BasicSaveAsTemplate ()\r";
+
+
+/* '%6', */
+@chunk char DocDeclFileOps[] = "\r ' Optional: Extended file operations\rDECL SUB BasicCopyToDoc ()\rDECL SUB BasicMoveToDoc ()\rDEC\
+L SUB BasicRenameDoc ()\r";
+
+
+/* '%7', */
+/* Not localizable 41 bytes - DocDeclUserNotes */
+@chunk char DocDeclUserNotes[] = "\
+\r\
+DECL SUB BasicChangeUsernotes () \r";
+
+
+
+
+@chunk char DocCodeDocButtons[] = "!****************************************************\r!  \tR-BASIC Document Support: Basic routines\
+, always to change\r!****************************************************\r\r ! -------- Sub DoUpdat\
+eDocButtons --------\r ! Purpose:\tUpdate UI, depending on the document state\r ! Parameters: -\r ! \
+--------------------------------\rSUB DoUpdateDocButtons ()\rdim docObj as Object\rDIM docState\r\r\
+\tdocObj = ConvertObjForSDK(DocumentObj)\r\t\r\t! New/Open dialog\r\tMenuNewOpenButton.enabled = DTF\
+indEnabled(docObj, ID_NEW_OPEN_DIALOG)\r\t\r\t! Standard file operations\r\tMenuOpenButton.enabled =\
+ DTFindEnabled(docObj, ID_OPEN_DOC)\r\tMenuCloseButton.enabled = DTFindEnabled(docObj, ID_CLOSE_DOC)\
+\r%1%2%3%4%5%6%7%8%9%A\r\t'-X- use the name of your own Primary object\r\tDemoPrimary.Caption2$ = Do\
+cumentObj.documentName$\r\r\t'-X- enable/disable your own UI here\r\t\t\rEND SUB\t'DoUpdateDocButton\
+s\r";
+
+/* %1 .. %A */
+/* Not localizable 134 bytes - EnableNonViewer */
+@chunk char EnableNonViewer[] = "\tMenuSaveAsButton.enabled = DTFindEnabled(docObj, ID_SAVE_AS_DOC)\r\
+    \tMenuSaveButton.enabled = DTFindEnabled(docObj, ID_SAVE_DOC)\r";
+/* Not localizable 131 bytes - EnableStandardTools */
+@chunk char EnableStandardTools[] = "\tToolOpenButton.enabled = DTFindEnabled(docObj, ID_OPEN_DOC)\r\
+    \tToolCloseButton.enabled = DTFindEnabled(docObj, ID_CLOSE_DOC)\r";
+/* Not localizable 127 bytes - EnableNonViewerTools */
+@chunk char EnableNonViewerTools[] = "\tToolNewButton.enabled = DTFindEnabled(docObj, ID_NEW_DOC)\r\
+    \tToolSaveButton.enabled = DTFindEnabled(docObj, ID_SAVE_DOC)\r";
+/* Not localizable 73 bytes - EnableRevert */
+@chunk char EnableRevert[] = "\r\
+    \tMenuRevertButton.enabled = DTFindEnabled(docObj, ID_REVERT_DOC)\r";
+/* Not localizable 80 bytes - EnableChnageNotes */
+@chunk char EnableChnageNotes[] = "\r\
+    \tMenuChangeNotesButton.enabled = DTFindEnabled(docObj, ID_CHANGE_NOTES)\r";
+@chunk char EnableExtFileOps[] = "\r   \t! Extended file operations\r   \tMenuCopyToButton.enabled = DTFindEnabled(docObj, ID_COPY_TO)\
+\r   \tMenuMoveToButton.enabled = DTFindEnabled(docObj, ID_MOVE_TO)\r   \tMenuRenameButton .enabled \
+= DTFindEnabled(docObj, ID_RENAME)\r";
+@chunk char EnableBackup[] = "\r\
+    \t! Quick Backup Support\t\r\
+    \tMenuBackupButton.enabled = DTFindEnabled(docObj, ID_QUICK_BACKUP)\r\
+    \tMenuRestoreBackupButton.enabled = DTFindEnabled(docObj, ID_RESTORE_FROM_BACKUP)\r";
+/* Not localizable 67 bytes - EnableBackupTools */
+@chunk char EnableBackupTools[] = "\tToolBackupButton.enabled = DTFindEnabled(docObj, ID_QUICK_BACKUP)\r";
+@chunk char EnableTemplate[] = "\r\
+    \t! Template Support\t\r\
+    \tMenuSaveAsTemplateButton.enabled = DTFindEnabled(docObj, ID_SAVE_AS_TEMPLATE)\r\
+    \tMenuOpenTemplateButton.enabled = DTFindEnabled(docObj, ID_OPEN_TEMPLATE)\r";
+/* Not localizable 70 bytes - EnableTemplateTools */
+@chunk char EnableTemplateTools[] = "\tToolTemplateButton.enabled = DTFindEnabled(docObj, ID_OPEN_TEMPLATE)\r";
+
+
+
+@chunk char DocCodeCommon[] = "\r ! -------- Sub DoInitDocumentGuardian --------\r ! Purpose:\tInitialize the DocumentGuardian obje\
+ct\r ! --------------------------------\rSUB DoInitDocumentGuardian(guardian as object)\rdim dc as D\
+ocumentConfigStruct\r\r\t'-X- set up your own values here!\r\tMsgBox \"DoInitDocumentGuardian: You h\
+ave to use your own values here!\"\r\r\tguardian.buttonhandler = DocumentAndToolButtonHandler\r\r\td\
+c.noDocumentString$ = \"no document\"\r\tdc.templateFolder$ = \"DemoTemplates\"\r%1\r\tguardian.Conf\
+igData = dc\r\rEND SUB\r\r ! -------- Sub DoEnterDocumentPath --------\r ! Purpose:\tEnter paths whe\
+re documents are stored\r ! Parameters: TRUE: untitled documents\r !\t\t\tFALSE: normal documents\r \
+! --------------------------------\rSUB DoEnterDocumentPath (forNew as Integer)\r\r   ' -X- Use path\
+s as you wish\r   IF forNew THEN\r   \t' Folder for untitled documents\r\tSetStandardPath SP_TOP\r  \
+ ELSE\r   \t' Folder for named documents\r\tSetStandardPath SP_DOCUMENT\r\t'-X- enter sub folder her\
+e, if appropriate\r\t CreateDir \"Subfolder\"\t\t' Ensure existence\r\t SetCurrentPath \"Subfolder\"\
+ \r   END IF\rEND SUB\t'DoEnterDocumentPath\r\r ! -------- Sub DoReadDataFromDoc --------\r ! Purpos\
+e:\tDisplay content of the currently open \r !\t\tdocument file or show information \"no file open\"\
+.\r ! Parameters: -\r ! --------------------------------\rSUB DoReadDataFromDoc ()\r\r\tIF DocumentO\
+bj.documentHandle == NullFile() THEN\r\t\t' -X-\r\t\tMsgBox \"DoReadDataFromDoc: No file open. Updat\
+e UI.\"\r\tELSE\r\t\t' -X-\r\t\tMsgBox \"DoReadDataFromDoc: Read data from file and update UI.\"\r\t\
+End IF\r\rEND SUB\t'DoReadDataFromDoc\r\r";
+
+
+@chunk char InitCodeDOS[] = "\tdc.nameForNew$ = \"EMPTY*.EXT\"\r\t\r\tdc.fileType = GFT_NOT_GEOS_FILE\r\t' not used: token, creat\
+orToken\r\t\r\tdc.matchMask$ = \"*.EXT\"\r\tdc.matchFlags = DOC_MATCH_MASK + DOC_MATCH_TYPE\r";
+
+
+@chunk char InitCodeGEOS[] = "\tdc.nameForNew$ = \"unnamed \"\r\t\r\tdc.fileType = GFT_DATA\r '-X-\tcreatorToken has to be the sam\
+e as the AppToken of the Application object!\r\tdc.creatorToken.tokenChars = \"PHON\"\r\tdc.creatorT\
+oken.manufid = 5\r\tdc.token.tokenChars = \"PHO2\"\r\tdc.token.manufid = 5\r\t\r\t' not used: matchM\
+ask$\r\tdc.matchFlags = DOC_MATCH_TOKEN' + DOC_MATCH_CREATOR + DOC_MATCH_MASK + DOC_MATCH_TYPE\r";
+
+
+@chunk char InitCodeVM[] = "\tdc.nameForNew$ = \"unnamed \"\r\t\r\tdc.fileType = GFT_VM\r '-X-\tcreatorToken has to be the same \
+as the AppToken of the Application object!\r\tdc.creatorToken.tokenChars = \"PHON\"\r\tdc.creatorTok\
+en.manufid = 5\r\tdc.token.tokenChars = \"PHO2\"\r\tdc.token.manufid = 5\r\t\r\t' not used: matchMas\
+k$\r\tdc.matchFlags = DOC_MATCH_TOKEN' + DOC_MATCH_CREATOR + DOC_MATCH_MASK + DOC_MATCH_TYPE\r";
+
+
+
+@end QuickDocumentCodeResource1;
+
+@start QuickDocumentCodeResource2, data;
+
+@chunk char DocCodeOpen[] = "!****************************************************\r!  \tR-BASIC Document Support: New/Open, Save\
+, SaveAs, Close\r!****************************************************\r\r ! -------- Sub BasicOpenD\
+oc --------\r ! Purpose:\t Open a document file.\r ! Parameters: -\r ! -----------------------------\
+---\rSUB BasicOpenDoc ()\rDIM ret as DialogReturnStruct\rdim err\r\r\tDoEnterDocumentPath(FALSE)\r\t\
+ret = DTOpenDialog(ConvertObjForSDK(DocumentObj), \"\")\r\tIF ret.retInfo = DRI_CANCEL THEN RETURN\r\
+\r\terr = BasicCloseDoc(TRUE) \t! Close file, if open. Ask user for save changes\r\tIF err THEN RETU\
+RN\r\t\r\tIF ret.retInfo = DRI_OK THEN\r\t\tDocumentObj.OpenDocument ret.fileName$\r\tELSE\r\t\t' DR\
+I_READ_ONLY: open read-only\r\t\tDocumentObj.OpenDocument ret.fileName$, TRUE\r\tEnd IF\t\t\r\t\r\tI\
+F fileError THEN \r\t\tMsgBox \"Error opening the file \"+ret.fileName$+\". Error code: \"+ ErrorTex\
+t$(fileError)\r%1\tEnd IF\r\t\t\t\t\r\tDoReadDataFromDoc\r\tDoUpdateDocButtons\t\t\r\rEND SUB\t'Basi\
+cOpenDoc\r\r";
+
+@chunk char DocCodeOpenVM[] = "\tELSE\r\t\tIF DocumentObj.documentState AND DOCS_MODIFIED THEN\r\t\t\t' inform UI. Be sure that\r\t\
+\t\t' DoSetDocModified detcts a change\r\t\t\tDocumentObj.SetDocumentState 0, DOCS_MODIFIED ' => not\
+ modified\r\t\t\tDoSetDocModified (TRUE) ' => modified again\r\t\t\tMsgBox \"The file contains modif\
+ications that have not been permanently saved. Save the document to make the changes permanent.\"\r\
+\t\tEND IF\r";
+
+@chunk char DocCodeNew[] = " ! -------- Sub BasicCreateNewDoc --------\r ! Purpose:\tCreate a new, empty document\r ! ----------\
+----------------------\rSUB BasicCreateNewDoc ()\rDIM err\r\r\terr = BasicCloseDoc(TRUE) ! Close fil\
+e, if open. Ask user for save changes\r\tIF err THEN RETURN\r\r\tDoEnterDocumentPath(TRUE)\r\tDocume\
+ntObj.CreatenewDocument\r\tIF fileError THEN \r\t\tMsgBox \"Error creating the new file. Error code:\
+ \" + errorText$(fileerror)\r\t\tRETURN\r\tEnd IF\r\r\t! Initialize the new file\r\t' -X-\r\tMsgBox \
+\"BasicCreateNewDoc: Initialize the new file here.\"\r%1\r\tDoReadDataFromDoc\t\t' read and display \
+initialized data\r\tDoUpdateDocButtons\t\t\r\t\rEND SUB\t'BasicCreateNewDoc\r\r";
+
+@chunk char DocCodeNewVM[] = "\r\t' Very often: set and initialize a map block. Example:\r\t' DIM mydata AS MyDataStruct : DIM blk\
+ AS Handle\r\t' blk = VMAlloc(DocumentObj.documentHandle, sizeof(MyDataStruct))\r\t' VMSetMapBlock(D\
+ocumentObj.documentHandle, blk)\r\t' mydata = ... < inittialize map block data >\r\t' VMWrite(Docume\
+ntObj.documentHandle, blk, mydata)\r\tVMSave(DocumentObj.documentHandle)\t' Important! Make the chan\
+ges permanent!\r";
+
+
+
+@chunk char DocCodeClose[] = " ! -------- Function BasicCloseDoc --------\r ! Purpose:\t Close current document file.\r ! Paramete\
+rs: saveData: TRUE: try to save data before closing\r !\t\t\t\tFALSE: discard all changes\r ! Return\
+:\tFALSE: Anything is OK\r !\t\tTRUE: Error, operation was canceld\r ! -----------------------------\
+---\rFUNCTION  BasicCloseDoc (saveData as INTEGER) AS REAL\rDIM cmd, err\r\r\tIF savedata THEN\r\t\t\
+cmd = DTConfirmClose(ConvertObjForSDK(DocumentObj), TRUE)\r\tELSE\r\t\tcmd = CLOSE_DISCARD\r\tEND IF\
+\r\r\tON cmd SWITCH\r\tCASE CLOSE_CANCEL:\t' Cancel\r\t\tRETURN TRUE\r\tCASE CLOSE_NO_FILE: \t' No o\
+pen file\r\t\tRETURN FALSE\r\tCASE CLOSE_DISCARD: \t' Don't save changes\r\t\tDoRevertDoc\r\t\tEND C\
+ASE\r\tCASE CLOSE_SAVE:\t\t' Save changes\r\t\tBasicSaveDoc\r\t\tEND CASE\r\tCASE CLOSE_SAVE_AS:\r\t\
+\terr = BasicSaveAsDoc()\r\t\tIF err THEN RETURN TRUE\r\tEND SWITCH\r\r   DocumentObj.CloseDocument\
+\r   \r   RETURN FALSE\r   \rEND FUNCTION \t'BasicCloseDoc\r\r";
+
+@chunk char DocCodeCloseViewer[] = " ! -------- Function BasicCloseDoc --------\r ! Purpose:\t Close document file.\r ! Parameters: save\
+Data: unused for viewers\r ! Return:\tFALSE: Anything is OK\r ! --------------------------------\rFU\
+NCTION  BasicCloseDoc (saveData as INTEGER) AS REAL\r   DocumentObj.CloseDocument\r   RETURN FALSE\r\
+END FUNCTION \t'BasicCloseDoc\r\r";
+
+@chunk char DocCodeSaveSaveAs[] = " ! -------- Sub BasicSaveDoc --------\r ! Purpose:\tSave changed data to document file\r ! ---------\
+-----------------------\rSUB BasicSaveDoc ()\rdim docState, ans\r\r\tdocState = DocumentObj.document\
+State \r\tIF (docState AND DOCS_MODIFIED)=0 THEN RETURN\t' noting to save\r\r\tIF docState AND DOCS_\
+UNTITLED THEN \r\t\tBasicSaveAsDoc()\r\t\tRETURN\r\t\tEND IF\r\t\r\tIF docState AND DOCS_READ_ONLY  \
+THEN\r\t\tans = QuestionBox (\"The file is write-protected. Do you wish to save it with a new name?\
+\")\r\t\tIF ans = YES THEN \r\t\t\tBasicSaveAsDoc()\r\t\tEnd IF\r\t\tRETURN\r\tEnd IF\r\t\r\tDoSaveD\
+ataToDoc(DocumentObj.documentHandle)\r\tDoSetDocModified(FALSE)\r\tDoUpdateDocButtons\r\t\rEND SUB\t\
+'BasicSaveDoc\r\r ! -------- Function BasicSaveAsDoc --------\r ! Purpose:\t  Save document file wit\
+h a new name\r !\t\t  Close current file whitout saving the changes\r ! Return: \tTRUE if error\r !\
+\t\tFALSE if OK\r ! --------------------------------\rFUNCTION BasicSaveAsDoc () AS REAL\rDim err\rd\
+im ret as DialogReturnStruct\r\r\tDoEnterDocumentPath(FALSE)\r\r\tret = DTSaveAsDialog(ConvertObjFor\
+SDK(DocumentObj), \"\", FALSE)\r\tIF ret.retInfo = DRI_CANCEL THEN RETURN TRUE\r\r\terr = InternalSa\
+veAs(ret)\r\tRETURN err\r\t\t\t\rEND FUNCTION\t'BasicSaveAsDoc\r\r ! -------- Function InternalSaveA\
+s --------\r ! Purpose:\t  Execute Save-As.\r !\t\t  Routine is used more than once.\r ! Parameters:\
+ \r ! Return:\t\r ! --------------------------------\rFUNCTION InternalSaveAs (ret as DialogReturnSt\
+ruct) AS Real\rDIM err, modi\r\r\terr = DTConfirmAndDelete(ret.fileName$)\r\tIF err THEN RETURN true\
+\r\r\t' Create a copy of the file\r\tDTCloneFile(ConvertObjForSDK(DocumentObj), ret.fileName$)\r\tIF\
+ fileError THEN RETURN TRUE\r\r\t' Old file: discard changes and close it\r\tmodi = DocumentObj.docu\
+mentState AND DOCS_MODIFIED\r\tDoRevertDoc\r\tDocumentObj.CloseDocument\r\r\t' Open new file and upd\
+ate it\r\tDocumentObj.OpenDocument ret.fileName$\r\tif modi THEN\r\t\tDocumentObj.SetDocumentState D\
+OCS_MODIFIED, 0\r\t\tDoSaveDataToDoc(DocumentObj.documentHandle)\r\t\tDoSetDocModified(FALSE)\r\tEND\
+ IF\r\r\tDoUpdateDocButtons\t\r\tRETURN FALSE\t\t' OK\r\rEND FUNCTION\t'InternalSaveAs\r\r";
+
+@end QuickDocumentCodeResource2;
+
+
+
+@start QuickDocumentCodeResource3, data;
+
+
+@chunk char DocCodeExtFileOp[] = "!****************************************************\r!  \tR-BASIC Document Support: Extended file \
+operations\r!****************************************************\r\r ! -------- Sub BasicCopyToDoc \
+--------\r ! Purpose:\tCopy the current document to another place\r ! ------------------------------\
+--\rSUB BasicCopyToDoc ()\rdim ret as DialogReturnStruct\rDIM err\rDIM newFile AS FILE\r\r\tDoEnterD\
+ocumentPath(FALSE)\r\r\tret = DTMoveCopyDialog(ConvertObjForSDK(DocumentObj), \"\", FALSE)\r\tIF ret\
+.retInfo = DRI_CANCEL THEN RETURN\r\r\t' if file exists: delete it\r\terr = DTConfirmAndDelete(ret.f\
+ileName$)\r\tIF err THEN RETURN\r\r\t' Create a 1:1 copy\r\tnewFile = DTCloneAndOpenFile(ConvertObjF\
+orSDK(DocumentObj), ret.fileName$)\r\tIF fileError THEN RETURN\r\t\r\t' Update copy to current state\
+ and close it\r%1\tDTCloseClone(newFile)\r\rEND SUB\t'BasicCopyToDoc\r\r ! -------- Sub BasicMoveToD\
+oc --------\r ! Purpose:\tMove the document to anoter place\r ! --------------------------------\rSU\
+B BasicMoveToDoc ()\rdim ret as DialogReturnStruct\rDIM err, oldState\rDIM oldFile$ as STRING(230)\r\
+\r\tDoEnterDocumentPath(FALSE)\r\tret = DTMoveCopyDialog(ConvertObjForSDK(DocumentObj), \"\", TRUE)\
+\r\tIF ret.retInfo = DRI_CANCEL THEN RETURN\r\t\r\t' if file exists: delete it\r\terr = DTConfirmAnd\
+Delete(ret.fileName$)\r\tIF err THEN RETURN\r\r\t' Create a 1:1 copy\r\tDTCloneFile(ConvertObjForSDK\
+(DocumentObj), ret.fileName$)\r\tIF fileError THEN RETURN\r\t\r\t' Close and delete current document\
+. Open new document\r\toldFile$ = DocumentObj.documentPath$ + \"\\\\\" + DocumentObj.documentname$\r\
+\toldState = DocumentObj.documentState AND (DOCS_MODIFIED OR DOCS_EDIT_TEMPLATE)\r\tDocumentObj.Clos\
+eDocument ( FALSE)\r\tDocumentObj.OpenDocument(ret.FileName$)\r\tif ( DocumentObj.documentState ) TH\
+EN\r\t\t' Only if operation was successful\r\t\tDocumentObj.SetDocumentState oldState, 0\r\t\tFileDe\
+lete oldFile$\r\tEND IF\r\t\t\r\tDoUpdateDocButtons\r\t\rEND SUB\t'BasicMoveToDoc\r\r ! -------- Sub\
+ BasicRenameDoc --------\r ! Purpose:\tRename the current document file\r ! ------------------------\
+--------\rSUB BasicRenameDoc ()\rdim ret as DialogReturnStruct\rDIM err, oldState\rDIM oldFile$ as S\
+TRING(32)\r\r\tSetCurrentPath(DocumentObj.documentPath$)\r\tret = DTRenameDialog(ConvertObjForSDK(Do\
+cumentObj), \"\")\r\tIF ret.retInfo = DRI_CANCEL THEN RETURN\r\r\t' if file exists: delete it\r\terr\
+ = DTConfirmAndDelete(ret.fileName$)\r\tIF err THEN RETURN\r\r\t'Close file, rename and re-open it\r\
+\toldFile$ = DocumentObj.documentName$\r\toldState = DocumentObj.documentState AND (DOCS_MODIFIED OR\
+ DOCS_EDIT_TEMPLATE)\r\tDocumentObj.CloseDocument FALSE\r\tFileRename oldFile$, ret.fileName$, \"m\"\
+\r\tif fileError then \r\t\tDocumentObj.OpenDocument(oldFile$)\r\tELSE\r\t\tDocumentObj.OpenDocument\
+(ret.FileName$)\r\tEND IF\r\r\tDocumentObj.SetDocumentState oldState, 0\r\tDoUpdateDocButtons\r\t\rE\
+ND SUB\t'BasicRenameDoc\r\r";
+
+@chunk char DocCodeExtFileOpNonViewer[] = "\tDoSaveDataToDoc(newFile)\r";
+
+
+@chunk char DocCodeUserNotes[] =" ! -------- Sub BasicChangeUsernotes --------\r ! Purpose:\tChange document's user notes\r ! -------\
+-------------------------\rSUB BasicChangeUsernotes ()\r\tDTChangeUsernotes(ConvertObjForSDK(Documen\
+tObj))\rEND SUB\t'BasicChangeUsernotes\r\r";
+
+
+@chunk char DocCodeRevert[] = "!****************************************************\r!  \tR-BASIC Document Support: Last saved sta\
+te\r!****************************************************\r\r ! -------- Sub BasicRevertDoc --------\
+\r ! Purpose:\tAsk user and revert document to last \r !\t\t\tsaved state. Update UI.\r ! Parameters\
+: \r ! --------------------------------\rSUB BasicRevertDoc ()\rDIM ans, docState\r\r\tdocState = Do\
+cumentObj.documentState\r\tIF (docState AND DOCS_MODIFIED) = 0 THEN RETURN\r\t\r\tans = QuestionBox \
+(\"Are you sure to discard all changes since the file was last saved?\")\r\tIF ans <> YES THEN RETUR\
+N\r\t\r\tDoRevertDoc\r\t\r\tDoSetDocModified (FALSE)\r\tDoReadDataFromDoc\r\tDoUpdateDocButtons\r\t\
+\rEND SUB\t'BasicRevertDoc\r\r\r";
+
+@chunk char DocCodeQuickBackup[] = "!****************************************************\r!  \tR-BASIC Document Support: QuickBackup Su\
+pport\r!****************************************************\r\r ! -------- Sub BasicQuickBackup ---\
+-----\r ! Purpose:\t Create a backup copy in backup folder\r ! --------------------------------\rSUB\
+ BasicQuickBackup ()\rDIM fileName$ \rdim docPath$ as string(200)\rDIM backupFile as FILE\r\r\tfileN\
+ame$ = DocumentObj.documentName$\r\tSetStandardPath SP_BACKUP\r\t\r\t' delete existing backup, creat\
+e new backup\r\tFileDelete fileName$\r\tbackupFile = DTCloneAndOpenFile(ConvertObjForSDK(DocumentObj\
+), fileName$)\r\t\r\tIF fileError THEN\r\t\tMsgBox \"Could not create a backup copy. Error code: \" \
++ ErrorText$(fileError)\r\tELSE\t\r\t\tDoSaveDataToDoc(backupFile)\r\t\tDTCloseClone(backupFile)\r\t\
+End IF\r\t\r\tDoUpdateDocButtons\r\rEND SUB\t'BasicQuickBackup\r\r\r ! -------- Sub BasicRestoreFrom\
+Backup --------\r ! Purpose:\t Restore file from backup copy\r ! --------------------------------\rS\
+UB BasicRestoreFromBackup ()\rdim docPath$ as string(200)\rDIM fileName$, err\r\r\tfileName$ = Docum\
+entObj.documentname$\r\tdocPath$ = DocumentObj.documentPath$\r\t\r\tSetStandardpath SP_BACKUP\r\terr\
+ = DTCheckFileType(ConvertObjForSDK(DocumentObj), fileName$, \"*\")\r\tIF err THEN\r\t\tMsgBox \"Cou\
+ld not restore file from backup. Error code: \"+errorTExt$(err)\r\t\tRETURN\r\tEnd IF\r\t\t\r\tDocum\
+entObj.CloseDocument\r\tFileCopy fileName$, docPath$ + \"\\\\\" + fileName$\r\tSetCurrentPath docPat\
+h$\r\tDocumentObj.OpenDocument fileName$\r\r\tDoReadDataFromDoc\r\tDoUpdateDocButtons\r\rEND SUB\t'D\
+oRestoreFromBackup\r\r";
+
+@end QuickDocumentCodeResource3;
+
+
+
+@start QuickDocumentCodeResource4, data;
+
+@chunk char DocUIGuardian[] = "!****************************************************\r!  \tR-BASIC Document Support:\r!\tSee manual\
+ \"Special Topics\", chapter 15 for a full description\r!\tSee also the \"DocumentGuardian\" object \
+manual and the manual of the \"DocumentTools\" library\r!*******************************************\
+*********\r'-X- Recommendation: Include DocumentObj into Generic Tree\rDocumentGuardian DocumentObj\
+\r\tEnd object\r\r";
+
+@chunk char DocUIMenuButtons[] = "!*********************************************************\r!\tDocumentMenuButtons\r!***************\
+******************************************\r\r-X- DocumentMenuButtons has to be included into the ge\
+neric tree\r-X- In Primary object:\r-X- FileMenuChildren = DocumentMenuButtons, ...\r\rGroup Documen\
+tMenuButtons\r\tChildren = MenuNewOpenButton, MenuOpenButton, MenuCloseButton%1%2%3%4\r\tEnd OBJECT\
+\r\rButton MenuNewOpenButton\r\tCaption$ = \"New/Open \",  0\r\tActionHandler = DocumentAndToolButto\
+nHandler\r\tactionData = ID_NEW_OPEN_DIALOG\r\tBringsUpWindow\r\tEnd OBJECT\rButton MenuOpenButton\r\
+\tCaption$ = \"Open \" , 0\r\tActionHandler = DocumentAndToolButtonHandler\r\tactionData = ID_OPEN_D\
+OC\r\tBringsUpWindow\r\tEnd OBJECT\rButton MenuCloseButton\r\tCaption$ = \"Close\" , 0\r\tActionHand\
+ler = DocumentAndToolButtonHandler\r\tactionData = ID_CLOSE_DOC\r\tenabled = FALSE\r\tEnd OBJECT\r%9\
+%A%B%C%D%E%F%G\r";
+
+
+/* %1 .. %8 */
+@chunk char MenuSaveChild[] =", MenuSaveButton";
+@chunk char MenuSaveAsChild[] =", MenuSaveAsButton";
+@chunk char MenubackupChild[] =", MenuBackupGroup";
+@chunk char MenuOtherChild[] =", MenuOtherGroup";
+/* Not localizable 26 bytes - MenuExtFileChild */
+@chunk char MenuExtFileChild[] ="\tChildren = MenuFileGroup\r";
+/* Not localizable 29 bytes - MenuRevertChild */
+@chunk char MenuRevertChild[] ="\tChildren = MenuRevertButton\r";
+/* Not localizable 27 bytes - MenuNotesChild */
+@chunk char MenuNotesChild[] ="\tChildren = MenuNotesGroup\r";
+/* Not localizable 30 bytes - MenuTemplateChild */
+@chunk char MenuTemplateChild[] ="\tChildren = MenuTemplateGroup\r";
+
+/* %9, %A ... %G */
+/* Not localizable 220 bytes - MenuSaveObjects */
+@chunk char MenuSaveObjects[] ="Button MenuSaveButton\r\tCaption$ = \"Save\" , 0\r\tActionHandler = DocumentAndToolButtonHandler\r\t\
+actionData = ID_SAVE_DOC\r\tenabled = FALSE\r\tkbdShortcut = ASC(\"s\") + KSM_CTRL + KSM_PHYSICAL\t\
+\r\tEnd OBJECT\r";
+/* Not localizable 198 bytes - MenuSaveAsObjects */
+@chunk char MenuSaveAsObjects[] ="Button MenuSaveAsButton\r\tCaption$ = \"Save As\", 5\r\tActionHandler = DocumentAndToolButtonHandl\
+er\r\tactionData = ID_SAVE_AS_DOC\r\tenabled = FALSE\r\tBringsUpWindow\r\tEnd OBJECT\r";
+
+@chunk char MenubackupObjects[] ="\r! Backup Support\rMenu MenuBackupGroup\r\tCaption$ = \"Backup\" , 0\r\tChildren = MenuBackupButton\
+, MenuRestoreBackupButton\r\tEnd OBJECT\rButton MenuBackupButton\r\tCaption$ = \"Create Backup\" , 0\
+\r\tActionHandler = DocumentAndToolButtonHandler\r\tactionData = ID_QUICK_BACKUP\r\tenabled = FALSE\
+\r\tEnd OBJECT\rButton MenuRestoreBackupButton\r\tCaption$ = \"Revert From Backup\", 0\r\tActionHan\
+dler = DocumentAndToolButtonHandler\r\tactionData = ID_RESTORE_FROM_BACKUP\r\tenabled = FALSE\r\tEnd\
+ OBJECT\r\r";
+/* Not localizable 81 bytes - MenuOtherObjects */
+@chunk char MenuOtherObjects[] ="\rMenu MenuOtherGroup\r\tCaption$ = \"Other\" , 0\r%8%7%6%5\tEnd OBJECT\r";
+
+@chunk char MenuExtFileObjects[] ="\r' Extended file oprations\rGroup MenuFileGroup\r\tChildren = MenuCopyToButton, MenuMoveToButton, M\
+enuRenameButton \r\tEnd OBJECT\rButton MenuCopyToButton\r\tCaption$ = \"Copy To\", 0\r\tActionHand\
+ler = DocumentAndToolButtonHandler\r\tactionData = ID_COPY_TO\r\tenabled = FALSE\r\tBringsUpWindow\r\
+\tEnd OBJECT\r\rButton MenuMoveToButton\r\tCaption$ = \"Move To \" , 0\r\tActionHandler = DocumentAn\
+dToolButtonHandler\r\tactionData = ID_MOVE_TO\r\tenabled = FALSE\r\tBringsUpWindow\r\tEnd OBJECT\r\r\
+Button MenuRenameButton\r\tCaption$ = \"Rename \" , 0\r\tActionHandler = DocumentAndToolButtonHandle\
+r\r\tactionData = ID_RENAME\r\tenabled = FALSE\r\tBringsUpWindow\r\tEnd OBJECT\r";
+
+@chunk char MenuRevertObjects[] ="\r! Last saved state\rButton MenuRevertButton\r\tCaption$ = \"Discard Changes\" , 0\r\tActionHandler\
+ = DocumentAndToolButtonHandler\r\tactionData = ID_REVERT_DOC\r\tenabled = FALSE\r\tEnd OBJECT\r";
+
+@chunk char MenuNotesObjects[] ="\r! Change user notes\rGroup MenuNotesGroup\r\tChildren = MenuChangeNotesButton\r\tEnd OBJECT\rButto\
+n MenuChangeNotesButton\r\tCaption$ = \"Change User Notes\", 12\r\tActionHandler = DocumentAndTool\
+ButtonHandler\r\tactionData = ID_CHANGE_NOTES\r\tenabled = FALSE\r\tBringsUpWindow\r\tEnd OBJECT\r";
+
+@chunk char MenuTemplateObjects[] ="\r! Template Support\rGroup MenuTemplateGroup\r\tChildren = MenuSaveAsTemplateButton, MenuOpenTempla\
+teButton\r\tEnd OBJECT\rButton MenuSaveAsTemplateButton\r\tCaption$ = \"Save as Template \" , 4\r\tA\
+ctionHandler = DocumentAndToolButtonHandler\r\tactionData = ID_SAVE_AS_TEMPLATE\r\tenabled = FALSE\r\
+\tBringsUpWindow\r\tEnd OBJECT\rButton MenuOpenTemplateButton\r\tCaption$ = \"Open Template \" , 1\r\
+\tActionHandler = DocumentAndToolButtonHandler\r\tactionData = ID_OPEN_TEMPLATE\r\tenabled = FALSE\r\
+\tBringsUpWindow\r\tEnd OBJECT\r";
+
+
+
+
+@chunk char DocUIToolButtons[] = "!*********************************************************\r!\tDocumentToolButtons\r!***************\
+******************************************\r\r-X- DocumentToolGroup has to be included into the gene\
+ric tree\r-X- In Primary object:\r-X- Children = DocumentToolGroup\rGroup DocumentToolGroup\r\tChild\
+ren = DocumentToolButtons\r\tExpandWidth\r\tEnd OBJECT\rGroup DocumentToolButtons\r\tChildren = %1To\
+olOpenButton%2, ToolCloseButton%3%4\r\tOrientChildren = ORIENT_HORIZONTALLY\r\tMakeToolbox\r\tExpand\
+Height\r\tEnd OBJECT\r\r%5Button ToolOpenButton\r\tCaptionImage = \"Icon Tool Graphics\\\\Document\\\
+\\OPEN.GIF\"\r\tActionHandler = DocumentAndToolButtonHandler\r\tactionData = ID_OPEN_DOC\r\tExpandHe\
+ight\r\tEnd OBJECT\r%6Button ToolCloseButton\r\tCaptionImage = \"Icon Tool Graphics\\\\Document\\\\C\
+LOSE.GIF\"\r\tActionHandler = DocumentAndToolButtonHandler\r\tactionData = ID_CLOSE_DOC\r\tenabled =\
+ FALSE\r\tExpandHeight\r\tEnd OBJECT\r%7%8\r";
+
+/* %1 - %4 */
+@chunk char ToolNewChild[] ="ToolNewButton, ";
+@chunk char ToolTemplateChild[] =", ToolTemplateButton";
+@chunk char ToolSaveChild[] =", ToolSaveButton";
+@chunk char ToolBackChild[] =", ToolBackupButton";
+
+/* %5 - %8 */
+/* Not localizable 189 bytes - ToolNewButton */
+@chunk char ToolNewButton[] ="Button ToolNewButton\r\
+\tCaptionImage = \"Icon Tool Graphics\\\\Document\\\\NEW.GIF\"\r\
+\tActionHandler = DocumentAndToolButtonHandler\r\
+\tactionData = ID_NEW_DOC\r\
+\tExpandHeight\r\
+\tEnd OBJECT\r";
+/* Not localizable 205 bytes - ToolTemplateButton */
+@chunk char ToolTemplateButton[] ="Button ToolTemplateButton\r\
+\tCaptionImage = \"Icon Tool Graphics\\\\Document\\\\TEMPLATE.GIF\"\r\
+\tActionHandler = DocumentAndToolButtonHandler\r\
+\tactionData = ID_OPEN_TEMPLATE\r\
+\tExpandHeight\r\
+\tEnd OBJECT\r";
+/* Not localizable 212 bytes - ToolSaveButton */
+@chunk char ToolSaveButton[] ="Button ToolSaveButton\r\
+\tCaptionImage = \"Icon Tool Graphics\\\\Document\\\\SAVE.GIF\"\r\
+\tActionHandler = DocumentAndToolButtonHandler\r\
+\tactionData = ID_SAVE_DOC\r\
+\tenabled = FALSE\r\
+\tExpandHeight\r\
+\tEnd OBJECT\r";
+/* Not localizable 226 bytes - ToolBackupButton */
+@chunk char ToolBackupButton[] ="Button ToolBackupButton\r\
+\tCaptionImage = \"Icon Tool Graphics\\\\Document\\\\QIBACKUP.GIF\"\r\
+\tActionHandler = DocumentAndToolButtonHandler\r\
+\tactionData = ID_QUICK_BACKUP\r\
+\tenabled = FALSE\r\
+\tExpandHeight\r\
+\tEnd OBJECT\r\
+\r";
+
+@end QuickDocumentCodeResource4;
+
+
+
+@start QuickDocumentCodeResource5, data;
+
+@chunk char BasicManualsFolder[] = "R-BASIC\\Documents";
+
+/* List all manuals
+* Almost all of them are GeoWrite files; only the last two are GeoDraw files.
+* If changed, adjust RunManual(int item)!
+*
+* New manual?: also adjust NUM_MANUALS_IN_LIST, ManualGetManualOptr and
+* MSG_RBAS_APPLY_MANUALS.
+*
+* Liste alle Handbücher
+* Fast alles sind GeoWrite-Dateien, nur die letzten beiden sind GeoDraw-Dateien
+* Bei Änderungen: RunManual(int item) anpassen!
+*
+* Neues Handbuch?: auch NUM_MANUALS_IN_LIST, ManualGetManualOptr und
+* MSG_RBAS_APPLY_MANUALS ändern!
+*/
+@chunk char UserMan1[] = "User Manual, Vol. 1";
+@chunk char UserMan2[] = "User Manual, Vol. 2";
+@chunk char ProgMan1[] = "Programming Manual, Vol. 1";
+@chunk char ProgMan2[] = "Programming Manual, Vol. 2";
+@chunk char ProgMan3[] = "Programming Manual, Vol. 3";
+@chunk char ProgMan4[] = "Programming Manual, Vol. 4";
+@chunk char ProgMan5[] = "Programming Manual, Vol. 5";
+@chunk char ObjMan1[] = "Objects Manual, Vol. 1";
+@chunk char ObjMan2[] = "Objects Manual, Vol. 2";
+@chunk char ObjMan3[] = "Objects Manual, Vol. 3";
+@chunk char ObjMan4[] = "Objects Manual, Vol. 4";
+@chunk char ObjMan5[] = "Objects Manual, Vol. 5";
+@chunk char ObjMan6[] = "Objects Manual, Vol. 6";
+@chunk char ObjMan7[] = "Objects Manual, Vol. 7";
+@chunk char ObjMan8[] = "Objects Manual, Vol. 8";
+@chunk char ObjMan9[] = "Objects Manual, Vol. 9";
+@chunk char ObjMan10[] = "Objects Manual, Vol. 10";
+@chunk char STopics1[] = "Special Topics, Vol. 1";
+@chunk char STopics2[] = "Special Topics, Vol. 2";
+@chunk char STopics3[] = "Special Topics, Vol. 3";
+@chunk char Extensions[] = "R-BASIC Extensions";
+@chunk char Appendix[] = "R-BASIC Appendix";
+@chunk char Quickref[] = "Quick Reference Objects";
+@chunk char Commands[] = "R-BASIC Command Overview";
+@chunk char Objects[] = "R-BASIC Objects Overview";
+
+/* Inhaltsverzeichnisse */
+@chunk char TOCUserMan1[] = "\r1 Introduction to R-BASIC\r\t1.1 What is R-BASIC\r\t1.2 Where to Start?\r\t1.3 Important Paths and\
+ Folders\r\r2 The R-BASIC IDE\r\t2.1 The Structure of the IDE\r\t2.2 The Menus\r\r3 Create Stand Alo\
+ne Programs\r\t3.1 Internal Organization\r\t3.2 The \"Create Stand Alone Program\" Dialog\r\t3.3 How\
+ to use your own Icon\r\t3.4 About the Manufacturer ID\r";
+
+@chunk char TOCUserMan2[] = "\r4 How to Translate R-BASIC Programs\r\r5 Error Checking and Debugging\r\t5.1 \tDebugging Methods\r\
+\t5.2 \tThe Error-Checking Version\r\t5.3 \tThe R-BASIC Debugger\r\t\t5.3.1 How to use the Debugger\
+\r\t\t5.3.2 Debugging Library Code\r\t\t5.3.3 Internal Organization\r";
+
+@chunk char TOCProgMan1[] = "\r1 A Beginners Tutorial\r\r2 The BASIC Programming Language\r\r2.1 Fundamental Concepts \r\t2.1.1 T\
+he Structure of a BASIC Program\r\t2.1.2 Terms and Facts \r\r2.2 Variables and Types \r\t2.2.1 What \
+are Variables? \r\t2.2.2 Numeric Data Types and\r\t\tNumeric Expressions \r\t2.2.3 String Types and \
+String Expressions \r\t2.2.4 Other Data Types \r\t\tFILE, HANDLE, OBJECT, Structure Types \r\t2.2.5 \
+Arrays \r\t2.2.6 Global and Local Variables\r\t2.2.7 Internal Handling of  Variables,\r\t\tHUGE Vari\
+ables\r\t2.2.8 Structures, AnyStruct \r\t2.2.9 The Function SizeOf \r\t2.2.10 The CONST Statement \r\
+\r";
+
+@chunk char TOCProgMan2[] = "\r2.3 Working with Numeric Expressions \r\t2.3.1 Fundamental Facts and Overview \r\t2.3.2 Mathematic\
+al Functions\r\t2.3.3 Mathematical and Relational Operators \r\t2.3.4 Bits, Bytes, Binary and\r\t\tH\
+exadecimal Numbers \r\t2.3.5 Logical and Bit Operations\r\t\tLogical Operators,\r\t\tBit Shift Opera\
+tions, Binary Flags \r\t2.3.6 Fast Mathematics With WWFixed \r\t2.3.7 Excursus: Relational Operation\
+s\r\t\tin Numeric Expressions \r\r2.4 Working with Strings \r\t2.4.1 Simple String Functions \r\t2.4\
+.2 Relational Operations with Strings\r\t2.4.3 Conversion Functions \r\r2.5 Program Flow Control \r\
+\t2.5.1 Conditional Statements \r\t2.5.2 Loops \r\t2.5.3 Pause and Delay \r\t2.5.4 Unconditional Jum\
+ps \r\t2.5.5 Canceling Program Execution\r";
+
+@chunk char TOCProgMan3[] = "\r2.6 Subroutines\r\r2.7 User Input\r\t2.7.1 How to Enter Text and Numbers\r\t2.7.2 Direct Keyboard \
+Access \r\t2.7.3 Message Boxes \r\r2.8 Graphics \r\t2.8.1 The Coordinate System \r\t2.8.2 Colors\r\t\
+2.8.3 Lines, Points and Figures \r\t2.8.4 The System Variable \"graphic\":\r\t\tMix Modes and more \
+\r\t2.8.5 Working with Graphic Strings \r\t2.8.6 Drawing Images\r\t\tIcons, \"Picture-List\", Image \
+Files \r\t\tBitmaps and Bitmap Handles\r";
+
+@chunk char TOCProgMan4[] = "\r2.9 Writing Text \r\t2.9.1 Overview \r\t2.9.2 The PRINT-Command \r\t2.9.3 The Text Screen \r\t\tSt\
+ructure, Cursor Postion\r\t2.9.4 Control Codes: Scroll Mode, \r\t\tPage Mode and Layout Mode \r\t2.9\
+.5 Colors and Fonts \r\t2.9.6 Number Formatting\r\r2.10 Sound \r\t2.10.1 Simple Sounds\r\t2.10.2 Pla\
+ying WAV Files\r\t2.10.3 Playing FM-Sounds\r\t\t2.10.3.1 Describing Instruments and Notes\r\t\t2.10.\
+3.2 Playing Single Notes\r\t\t2.10.3.3 Playing FM Music\r\t2.10.4 Configure the Sound Library\r";
+
+@chunk char TOCProgMan5[] = "\r2.11 Other Functions \r\t2.11.1 Version Numbers \r\t2.11.2 Accessing Date and Time\r\t2.11.3 Memor\
+y Access \r\t2.11.4 DATA Lines \r\t2.11.5 System Services \r\r2.12 Using Libraries\r\t2.12.1 Concept\
+s\r\t2.12.2 UI Objects in Libraries\r";
+
+@chunk char TOCObjMan1[] = "\r1 Overview\r\t1.1 An Example at Start\r\t1.2 Basic Terms\r\t1.3 Definitions for this Manual\r\t1.4\
+ Syntax for Working with Objects\r\t1.5 Declaring Action Handlers\r\r2 Fundamental Concepts\r\r2.1 W\
+orking With Object Trees\r\t2.1.1 Overview\r\t2.1.2 Working with Objects\r\t2.1.3 Object Block Manag\
+ement (*)\r\t2.1.4 How to Control Object Blocks \r\t\tin UI Code (*)\r\t2.1.5 Create and Destroy Obj\
+ects \r\t\tat Runtime (*)\r\t(*) Advanced topics, for experienced programmers only\r\r2.2 Drawing Gr\
+aphics\r\t2.2.1 Objects that can Draw Graphics\r\t2.2.2 Concepts for Graphic Output\r\r2.3 Working W\
+ith Screens\r\t2.3.1 The Screen Variable\r\t2.3.2 Clipping\r\t2.3.3 Save and Restore the Screen Stat\
+e\r\t2.3.4 Simple Coordinate Transformations\r\t2.3.5 Complicated Manipulations\r\t\tof the Coordina\
+te System\r";
+
+@chunk char TOCObjMan2[] = "\r3 The Generic Class\r\r3.1 Object Caption\r\t3.1.1 Textual Captions\r\t3.1.2 Graphic Captions\r\t3\
+.1.3 Caption Justification\r\t3.1.4 Keyboard Shortcuts\r\r3.2 Object States\r\r3.3 Managing UI Geome\
+try\r\t3.3.1 Overview\r\t3.3.2 Describing Size, Position \r\t\tand Distances\r\t3.3.3 Arranging Obje\
+cts\r\t\tOrientation, Justification, Child Spacing\r\t3.3.4 Object Size\r\t3.3.5 Object Positioning\
+\r\t3.3.6 Special Attributes\r\t3.3.7 Special Hints and Methods \r\t\tfor Window Objects:\r\t\tLook \
+and Feel, Size, Position\r\t\tWindow Management\r\t3.3.8 Programmers Back Door\r\r3.4 The \"Apply\"-\
+Message\r\t3.4.1 Triggering the Apply Message Manually\r\t3.4.2 Delayed Mode and Status Message\r";
+
+@chunk char TOCObjMan3[] = "\r4 Generic Object Classes\r\r4.1  Application\r\t4.1.1 LongName, User Notes and Tokens\r\t4.1.2 Act\
+ionhandler of the Application Object\r\t4.1.3 Startup and Exit a Program\r\t4.1.4 Working With Docum\
+ents\r\t4.1.5 Monitoring the Clipboard\r\t4.1.6 The Busy State\r\r4.2 Primary\r\r4.3 Button\r\r4.4 G\
+roup\r\r4.5 Menu  \r";
+
+@chunk char TOCObjMan4[] = "\r4.6 Dialog\r\t4.6.1 Overview\r\t4.6.2 Common Properties\r\t4.6.3 Opening And Closing Dialog Boxes\
+\r\t4.6.4 Handling Messages\r\t\t4.6.4.1 Messages From UI-Objects\r\t\t4.6.4.2 InteractionCommand\r\
+\t\t4.6.4.3 Messages From the Dialog Object\r\t4.6.5 Self-Defined Dialogs\r\t4.6.6 Standard Dialogs\
+\r\t\t4.6.6.1 Command Dialogs\r\t\t4.6.6.2 Notification Dialogs\r\t\t4.6.6.3 Question Dialogs\r\t\t4\
+.6.6.4 Progress Dialogs\r\t\t4.6.6.5 Dialogs in Delayed Mode\r\t\t4.6.6.6 New Buttons In Standard Di\
+alogs\r\t4.6.7  Working With Blocking Dialogs\r\r4.7 Number\r\t4.7.1 Essential Properties\r\t4.7.2 D\
+isplay-Format\r\t4.7.3 Modified Look and Sliders\r\t4.7.4 Other Comments \r\t4.7.5 Number Objects In\
+ Delayed Mode\r";
+
+@chunk char TOCObjMan5[] = "\r4.8 List Objects\r\t4.8.1 Overview\r\t4.8.2 Option and OptionGroup\r\t4.8.3 RadioButton and RadioB\
+uttonGroup\r\t4.8.4 DynamicList\r\t4.8.5 List Objects in Delayed Mode\r\r4.9 View and Content\r\t4.9\
+.1 Overview\r\t4.9.2 The View\r\t\t4.9.2.1 The Content of a View\r\t\t4.9.2.2 View Geometry\r\t\t4.9\
+.2.3 The View Attributes\r\t\t4.9.2.4 Scaling and Scrolling\r\t\t4.9.2.5 Drag Scrolling\r\t\t4.9.2.6\
+ Set a New Mouse Pointer Image\r\t\t4.9.2.7 Linked Views\r\t\t4.9.2.8 More Configuration Options\r\t\
+4.9.3 VisContent\r\t4.9.4 BitmapContent\r\t4.9.5 GenContent\r \t4.9.6 ViewControl\r";
+
+@end QuickDocumentCodeResource5;
+
+
+@start QuickDocumentCodeResource6, data;
+
+@chunk char TOCObjMan6[] = "\r4.10 Text-Objects\r\t4.10.1 Overview\r\t4.10.2 Working With the Text\r\t4.10.3 Character Attribute\
+s\r\t4.10.4 Paragraph Attributes\r\t4.10.5 Text Filter\r\t4.10.6 Text Object Actions\r\t4.10.7 Look \
+and Feel of Text Objects\r\t4.10.8 Text Objects in Delayed Mode\r\t4.10.9 VisText and LargeText\r\t4\
+.10.10 Save Texts to File\r\r4.11 FileSelector\r\t4.11.1 Overview\r\t4.11.2 FileSelector Configurati\
+on\r\t4.11.3 Use Token and Creator\r\t4.11.4 Handling the Notification Message\r\t4.11.5 Additional \
+Methods\r\r";
+
+@chunk char TOCObjMan7[] = "\r4.12 ColorSelector \r\r4.13 DocumentGuardian\r\t4.13.1 Configuration\r\t4.13.2 Document Management\
+\r\t4.13.3 Services\r\r4.14 PrintControl\r\t4.14.1 Overview About Printing\r\t4.14.2 Set up the Inst\
+ance Variables\r\t4.14.3 Configure the\r\t\tPrintControl Object\r\t4.14.4 Preparing for Print\r\t\tD\
+ocument Size and Document Margins\r\t\tAn Example\r\t4.14.5 The Printing Process\r\t4.14.6 Printing \
+Text\r\t4.14.7 Printing Special Objects\r\t4.14.8 Supporting the Document Interface\r\t4.14.9 Tipps \
+and Tricks\r\r4.15 PageSizeControl\r\r";
+
+/*
+    4.14.4.1
+    4.14.4.2 Mehrseitiger Druck\r\
+    4.14.4.3 Nutzereigaben verifizieren\r\
+    4.14.4.4 Starten des Ausdrucks\r\
+    4.14.4.5 Ein Beispiel\r\*/
+/*
+    4.14.5.1 Die Standardprozedur\r\
+    4.14.5.2 Die Papiergr\x9A\xA7\x65 verwenden\r\
+    4.14.5.3 Mehrere Seiten drucken\r\
+    4.14.5.4 Hintergrundinformationen zum Thema Layout\r\*/
+
+@chunk char TOCObjMan8[] = "\r4.16 Canvas\r\r4.17 Image\r\t4.17.1 Overview\r\t4.17.2 Display Images\r\t4.17.3 Special Attributes\
+\r\t4.17.4 Animations\r";
+
+@chunk char TOCObjMan9[] = "5 Visual Object Classes\r\r5.1 The Visual Class\r\r5.2 BitmapContent\r\t5.2.1 Overview\r\t5.2.2 Basi\
+c Functions\r\t5.2.3 Extended Functions\r\t5.2.4 Working With Transparent Bitmaps\r\t5.2.5 Working w\
+ith Palettes\r\t5.2.6  Direct Access to Bitmap Data\r\r5.3 VisGroup \r\t5.3.1 Drawing Graphics \r\t5\
+.3.2 Arrange Children Manually \r\t5.3.3 Arrange Children Automatically\r\t\tSize, Orientation, Spac\
+ing, Wrapping\r";
+
+@chunk char TOCObjMan10[] = "\r5.4 VisContent\r\t5.4.1 Basic Capabilities\r\t5.4.2 View-Content Configuration\r\t5.4.3 Create and\
+ Destroy Objects\r\r5.5 VisObj\r\t5.5.1 Overview\r\t5.5.2 Basic Capabilities\r\t5.5.3 Mouse- and Key\
+board-Input\r\t5.5.4 Special Features and Tools\r\r5.6 Support for SDK-Programmers";
+
+
+@chunk char TOCSTopics1[] = "\r1 Number Formatting \r\t1.1 Standard Number Formats \r\t1.2 Working With the numberFormat Variable\
+ \r\t\tSetting the Number of Digits,\r\t\tNumbers in Exponential Representation\r\t1.3 Complex Examp\
+les \r\r2 Using Fonts \r\t2.1 Overview \r\t2.2 Accessing GEOS Fonts \r\t2.3 The Fixed Font Mode \r\t\
+2.4 The Geos Font Mode \r\t2.5 The Block Font Mode (Block Graphics)\r\t2.6 Text Styles \r\t2.7 Direc\
+t Access to the \r\t\tSystem Variable printFont \r\r3 Using the Block Graphic Mode\r\t3.1 Overview\r\
+\t3.2 Internal Structure of a Character \r\t\tin Block Graphic Mode \r\t3.3 Activate the Block Graph\
+ic Mode \r\t3.4 Direct Access to Character Generator \r\t3.5 Accessing RBF Files\r\r4 How to use Hel\
+p Files\r\t4.1 Overview \r\t4.2 Use the Help in R-BASIC \r\t4.3 Support for \"Virtual Desktop\" \r\t\
+4.4 Creating Help Files \r\r5 The Clipboard \r\t5.1 Overview \r\t5.2 Clipboard Operations \r\t5.3 Mo\
+nitoring the Clipboard \r\t5.4 Use your own Formats\r\t5.5 Bitmaps and GStrings \r\r6 The File Syste\
+m \r\t6.1 File Types \r\t6.2 Error Handling, the Variable fileError \r\t6.3 Working With FILE Variab\
+les \r\r7 Working With Paths and Folders \r\t7.1 Describing Paths \r\t7.2 How to Create or Delete Fo\
+lders\r\t\tand Paths\r\t7.3 The Current Directory \r\t7.4 GEOS Standard Paths \r";
+
+@chunk char TOCSTopics2[] = "\r8 File Management \r\t8.1 Copy, Move and Delete \r\t8.2 Flag Strings for FileCopy, FileMove \r\t\t\
+and FileDelete \r\t8.3 Working with File Names\r\t8.4 Search for Files\r\r9 Working With Files \r\t9\
+.1 Overview \r\t9.2 File Attributes \r\t9.3 Create, Open and Close Files\r\t9.4 Read and Write (Bina\
+ry Files) \r\t9.5 Read and Write (Text Files) \r\t9.6 Sonstige Funktionen \r\r10 Other Functions \r\
+\r11 Accessing Ports \r\r12 Focus and Target \r\t12.1 Overview \r\t12.2 Working With Focus \r\t12.3 \
+Working With Target\r\r13  How to Implement an Edit Menu and Other Menus \r";
+
+@chunk char TOCSTopics3[] = "\r14 Handling Keyboard Input \r\t14.1 Overview About Keyboard Events \r\t14.2 Writing a Keyboard Han\
+dler\r\t14.3 Simulate Keyboard Events \r\t14.4 Complex Example:\r\t\tHow to Filter out Keyboard Even\
+ts \r\r15 How to Implement a Document Interface \r\t15.1 Concepts\r\t15.2 The UI: File Menu and Tool\
+bar \r\t15.3 Core Routines and Tools \r\t15.4 Standard Document Operations \r\t\tCreate, Open, Save,\
+ Closing\r\t15.5 Extended File Operations \r\t15.6 Revert to Last Saved State \r\t15.7 Quick Backup \
+\r\t15.8 Template Support \r\t15.9 The System Interface \r\t15.10 A Simple Example \r\r16 Timer \r\r\
+17 Working With the Mouse \r\t17.1 Overview \r\t17.2 Mouse Grabbing \r\t17.3 Calling the Action Hand\
+lers\r\t17.4 Typical Situations \r\t\tHandling the Mouse Buttons \r\t\tOnMouseMove-, OnMouseOver Han\
+dler \r\t\tAccess to Screen and Keyboard\r\t17.5 Utility Methods \r\r18 Downward Compatibility \r\t1\
+8.1 The Classic BASIC Mode \r\t18.2 Line Numbers \r\t18.3 Compatibility with the KC-85-BASIC \r\r19 \
+Customize Objects\r";
+
+/*
+    17.4.1 Behandlung der Mousebuttons \r\
+    17.4.2 Arbeit mit dem OnMouseMove Handler \r\
+    17.4.3 Zeichnen auf den Bildschirm \r\
+    17.4.4 Behandeln von MouseOver Ereignissen \r\
+    17.4.5 Abfrage der Tastatur \r\*/
+
+@chunk char TOCAppendix[] = "\rA: ASCII Control Codes\r\rB: List of Error Codes\r\rC: R-BASIC Internal Structure Types\r\rD: Incl\
+uded Block Graphic Fonts\r\rE: Table of Numeric Values of UI Instance Variables\r\rF: Domain of the \
+Mathematical Functions\r\rG: Music and Sound Constants\r\rH: Tables and Information for KC-85 Compat\
+ibility\r";
+
+@chunk char TOCQuickref[] = "\r\tThis reference contains all R-BASIC object classes, its instance variables, UI hints and all con\
+stants defined to use with these.\r\tAdditionally, PC/GEOS-SDK programmers may be interested to know\
+ which PC/GEOS-SDK equivalent the R-BASIC features have.\r\rContent (international version!):\r\rGen\
+ericClass & VisualClass Basic Tree Features\rGenericClass & VisualClass Other Common Features\rGener\
+icClass Basic Features\rGenericClass Geometrie-Management\rInput Handling - Keyboard, Focus, Target,\
+ Mouse\r\rIn lexical order: All object classes\r\tApplication, BitmapContent, Button ...\r";
+
+@chunk char TOCExtensions[] = "\r\tThis manual contains the extensions of R-BASIC, which were added after the official release 1.0 \
+and therefore are usually not found in the other manuals.\r\r1 Tab-styled RadioButtonGroups\r2 Advan\
+ced conversion functions for macOS and Linux\r3 Search in text objects\r";
+
+@chunk char TOCCommands[] = "\r\tThis graphical overview contains all R-BASIC commands, sorted by topic.\r";
+
+@chunk char TOCObjects[] = "\r\tThis graphical overview contains all R-BASIC object classes and its instance variables.\r";
+
+@end QuickDocumentCodeResource6;
+
+
+
+@start QuickDocumentCodeResource7, data;
+
+
+
+@chunk char DocCodeButtonHandler[] = "!****************************************************\r!  \tR-BASIC Document Support:\r!\tSee manual\
+ \"Special Topics\", chapter 15 for a full description\r!\tSee also the \"DocumentGuardian\" object \
+manual and the manual of the \"DocumentTools\" library\r!*******************************************\
+*********\r\r ! -------- Handler DocumentAndToolHandler --------\r ! Purpose:\tCentral button handle\
+r which  calls the appropriate routine,\r !\t\tdepending on the button which was pressed\r ! Paramet\
+ers: sender AS Object\r !\t\t actionData AS Integer\r ! --------------------------------\rBUTTONACTI\
+ON DocumentAndToolButtonHandler\rDIM err\r\r    ON ACTIONData SWITCH\r\r\t! New-Open Dialog Support \
+   \r    \tCASE ID_NEW_OPEN_DIALOG: \r\t  DTShowNewOpenDialog(ConvertObjForSDK(DocumentObj), %1, \"\
+\")\r\t  END CASE\t  \r\r\t! Standard file operations\r\tCASE ID_OPEN_DOC:\r\t  BasicOpenDoc\r\t  EN\
+D CASE\r\t  \r\tCASE ID_CLOSE_DOC:\t\t\r\t  err = BasicCloseDoc(TRUE)\t! Save changes\r\t  IF err TH\
+EN RETURN\r\t  DoReadDataFromDoc\t\t' update UI\r\t  DoUpdateDocButtons\t\t\r\t  End CASE\r\t  \r%2%\
+3%4%5%6\tCASE ID_EXIT_PROGRAM: \r\t  EXIT\r\t  END CASE\r\t  \r%7%8\tDEFAULT:\r\t\tMsgBox \"ButtonHa\
+ndler ID \"+ Str$(actionData) + \" not handled.\"\r\tEND SWITCH\rEND ACTION\t' DocumentAndToolHandle\
+r\r\r\r\r";
+
+/* %1: NOF_-Flags -> see code
+* %1: NOF_-Flags -> siehe Code
+*/
+
+/* %2: Non viewer */
+/* Not localizable 196 bytes - DocButtonHandlerNonViewer */
+@chunk char DocButtonHandlerNonViewer[] ="\tCASE ID_NEW_DOC: \r\
+\t  BasicCreateNewDoc\r\
+\t  END CASE\r\
+\t  \r\
+\tCASE ID_SAVE_DOC: \r\
+\t  BasicSaveDoc\r\
+\t  END CASE\r\
+\t  \r\
+\tCASE ID_SAVE_AS_DOC:\r\
+\t  BasicSaveAsDoc()\r\
+\t  END CASE\r\
+\r";
+
+/* %3: Revert */
+@chunk char DocButtonHandlerRevert[] ="\t! Last saved version\r\tCASE ID_REVERT_DOC:  \r\t  BasicRevertDoc\r\t  END CASE\r\r";
+
+/* %4: Template */
+@chunk char DocButtonHandlerTemplate[] ="\t! Template Support\t  \r\
+\tCASE ID_OPEN_TEMPLATE: \r\
+\t  BasicOpenTemplate\r\
+\t  END CASE\r\
+\tCASE ID_SAVE_AS_TEMPLATE: \r\
+\t  BasicSaveAsTemplate\r\
+\t  END CASE\r\
+\r";
+
+/* %5: Quick Backup */
+@chunk char DocButtonHandlerQuickBackup[] ="\t! Quick Backup Support\t\r\
+\tCASE ID_QUICK_BACKUP:\r\
+\t  BasicQuickBackup\r\
+\t  END CASE\r\
+\tCASE ID_RESTORE_FROM_BACKUP:\r\
+\t  BasicRestoreFromBackup\r\
+\t  END CASE\r\
+\r";
+
+/* %6: Ext fileoperations */
+@chunk char DocButtonHandlerFileOps[] ="\t! Extended file operations\r\tCASE ID_COPY_TO:\r\t  BasicCopyToDoc\r\t  END CASE\r\tCASE ID_MOVE_T\
+O:\r\t  BasicMoveToDoc\r\t  END CASE\r\tCASE ID_RENAME:\r\t  BasicRenameDoc\r\t  END CASE\r\r";
+
+/* %7: UserNotes */
+@chunk char DocButtonHandlerUserNotes[] ="\t! Change user notes\r\tCASE ID_CHANGE_NOTES:\r\t  BasicChangeUsernotes\r\t  End CASE\r\r";
+
+/* %8: Import, Config */
+@chunk char DocButtonHandlerConfig[] ="    \t! Import/Config Support - only prepared\r\tCASE ID_IMPORT: MsgBox \"Import\"\t  \r\t  END CASE\
+\r\tCASE ID_CONFIG: MsgBox \"Config\"\t  \r\t  END CASE\r\r";
+
+
+@chunk char DocCodeTemplate[] = "!****************************************************\r!  \tR-BASIC Document Support: Template Suppo\
+rt\r!****************************************************\r\r ! -------- Sub BasicOpenTemplate -----\
+---\r ! Purpose:\tOpen a template file\r ! --------------------------------\rSUB BasicOpenTemplate (\
+)\rdim fileName$ as string(32)\rdim srcFile$ as String(240)\rdim err\rdim ret as DialogReturnStruct\
+\r\r\tret = DTOpenTemplateDialog(ConvertObjForSDK(DocumentObj), \"\")\r\tIF ret.retInfo = DRI_CANCEL\
+ THEN RETURN\r\tsrcFile$ = currentpath$ + \"\\\\\" + ret.fileName$\r\t\r\terr = BasicCloseDoc(TRUE)\
+\r\tIF err THEN RETURN\r\t\r\tIF ret.retInfo = DRI_OK THEN ' => For Editing\r\t\tDocumentObj.OpenDoc\
+ument ret.fileName$\r\t\t' inform DocumentObj that we are working on a template file\r\t\tDocumentOb\
+j.SetDocumentState DOCS_EDIT_TEMPLATE, 0\r\tELSE\r\t\tDoEnterDocumentPath(TRUE)\r\t\tfileName$ = DTF\
+indNameForNew(ConvertObjForSDK(DocumentObj))\r\t\tFileCopy srcFile$, fileName$, \"m\"\r\t\tif fileEr\
+ror = 0 THEN\r\t\t\tDocumentObj.OpenDocument fileName$\r\t\t\tDocumentObj.SetDocumentState DOCS_UNTI\
+TLED, 0\r\t\tEnd IF\t\r\tEnd IF\r\r\t' update UI\r\tDoReadDataFromDoc\r\tDoUpdateDocButtons\t\r\t\rE\
+ND SUB\t'BasicOpenTemplate\r\r ! -------- Sub BasicSaveAsTemplate --------\r ! Purpose:\tSave docume\
+nt as a template\r ! Parameters: \r ! --------------------------------\rSUB BasicSaveAsTemplate ()\r\
+DIM err\rdim ret as DialogReturnStruct\r\r\tret = DTSaveAsTemplateDialog(ConvertObjForSDK(DocumentOb\
+j), \"\", FALSE)\r\tIF ret.retInfo = DRI_CANCEL THEN RETURN\r\r\terr = InternalSaveAs(ret)\r\tIF err\
+ THEN RETURN\r\t\r\t' inform DocumentObj that we are working on a template file\r\tDocumentObj.SetDo\
+cumentState DOCS_EDIT_TEMPLATE, 0\r\t'-X- \t\t\r\tMsgBox(\"BasicSaveAsTemplate: File has been saved.\
+ Perform special actions for \\\"template\\\" files here.\")\r\r\tMsgBox \"The file has been saved a\
+s template and opened for editing.\"\r\tRETURN\r\rEND SUB\t'BasicSaveAsTemplate\r";
+
+
+
+@chunk char DocCodeCommonNonViewer[] = "\r ! -------- Sub DoSaveDataToDoc --------\r ! Purpose:\tSave data to file\r !\t\tDo NOT use Documen\
+tObj.documentHandle!\r !\t\tThe routine is called in different contextes!\r ! Parameters: File to wr\
+ite data to.\r ! --------------------------------\rSUB DoSaveDataToDoc (fh as FILE)\r\t'-X-\r\tMsgBo\
+x \"DoSaveDataToDoc: Save data to file fh here.\"\r%1END SUB\t'DoSaveDataToDoc\r\r ! -------- Sub Do\
+SetDocModified --------\r ! Purpose:\tMark document as \"modified\" or as \"not modified\"\r ! Param\
+eters: TRUE: set modified\r !\t\t  FALSE: set not modified\r ! --------------------------------\rSUB\
+ DoSetDocModified (modi as INTEGER)\r\r\tIF  modi THEN\r\t\t' already \"modified\"? => Return\r\t\ti\
+f DocumentObj.documentState AND DOCS_MODIFIED THEN RETURN\r\t\tDocumentObj.SetDocumentState DOCS_MOD\
+IFIED, 0\r\tELSE\r\t\t' already \"not modified\"? => Return\r\t\tif (DocumentObj.documentState AND D\
+OCS_MODIFIED) = 0 THEN RETURN\r\t\tDocumentObj.SetDocumentState 0, DOCS_MODIFIED\r\tEnd IF\r\r\t' -X\
+- If required: further actions\r\t' -> change the \"modified\" state of Memo and InputLine objects,\
+\r\t'    in rare cases for Number and List objects too\r\t' You should NOT call DoReadDataFromDoc he\
+re\r\r\tDoUpdateDocButtons\r\rEND SUB\t'DoSetDocModified\r\r ! -------- Sub DoRevertDoc --------\r !\
+ Purpose:\tRevert document to last saved state\r !\t\tThis routine performs the job.\r ! -----------\
+---------------------\rSUB DoRevertDoc ()\r%2END SUB\t'DoRevertDoc\r\r";
+
+/*%1-Savedata*/
+@chunk char NonViewerSaveVM[] = "\tVMSave(fh)\t' Save changes permanently\r";
+@chunk char NonViewerSaveNonVM[] = "\t' if rfequired: call FileCommit (fh)\r";
+
+/*%2-Revert-*/
+@chunk char NonViewerRevertVM[] = "\tVMRevert(DocumentObj.documentHandle)\t' that's all we have to do\r";
+@chunk char NonViewerRevertNonVM[] = "\t' -X-\r\tMsgBox \"DoRevertDoc: Revert file to last saved state - if there is anything to do.\"\r\t\
+' In current concept, DoRevertDoc has nothing to do\r\t' You may remove the MsgBox savely.\r\t\r";
+
+
+
+@end QuickDocumentCodeResource7;
+
+
+
+@start QuickDocumentCodeResource8, data;
+
+
+@chunk char DocCodeStartupHandler[] ="!****************************************************\r!  \tR-BASIC Document Support: System connect\
+ion\r!****************************************************\r\r ! -------- Handler DocStartupHandler \
+--------\r ! Purpose:\tIf a file was passed: open it\r ! Parameters: sender AS Object\r !\t\t flags \
+AS Word\r !\t\t\tAF_FOR_PRINT, AF_RESTORE, AF_DATA_FILE, AF_SHUTDOWN\r !\t\t dataFile$ AS String(250\
+)\r ! --------------------------------\r -X- to do: Set handler as Application object handler\r -X- \
+OnStartup = DocStartupHandler\rSYSTEMACTION DocStartupHandler\r\r\tIF flags AND AF_RESTORE THEN\r\t\
+\tDocumentObj.HandleRestart\r\t\tRETURN\r\tEnd IF\r\r\tDoInitDocumentGuardian(DocumentObj)\r\r\tIF f\
+lags AND AF_DATA_FILE THEN\r\t\tOpenExternalFile(dataFile$)\r\tELSE\r\t\tDTShowNewOpenDialog(Convert\
+ObjForSDK(DocumentObj), %1, \"\")\r\tEnd IF\r\rEND ACTION\t' DocStartupHandler\r\r\r\r! -------- Sub\
+ DoReadCachedData --------\r! Purpose:\tWhen GEOS restores from state the data which\r!\t\thas been \
+ saved by DoSaveCachedData must be \r!\t\twritten back to the global variables.\r!\t\tIf you do not \
+cache document data in global \r!\t\tvariables you may delete this routine.\r! Called by:  OnStartup\
+ Handler\r! Parameters: DocumentGuardian object\r! --------------------------------\rSUB DoReadCache\
+dData (docObj as Object)\r\r\t\t' -X-\r\t\t' DoReadCachedData: Restore global variables here.\r\t\t'\
+ The UI should be up to date automatically\r\r\t' You must read back global data from the place wher\
+e\r\t' DoSaveCachedData had saved it.\r\r\t' -X- globalData = docObj.privData\r\r\t' For VM file: If\
+ you read data from VM file here, you have\r\t' to ensure that this code is conform to the\r\t' DoRe\
+adDataFromDoc routine.\r\rEND SUB\t'DoReadCachedData";
+
+/* %1: NOF-Flags -> see code
+* %1: NOF-Flags -> siehe Code
+*/
+
+
+@chunk char DocCodeExitHandler[] =" ! -------- Handler DocExitHandler --------\r ! Purpose:\tClose file and save if necessary,\r ! \t\t\
+when the program ends\r ! Parameters: sender AS Object\r !\t\t flags AS Word\r !\t\t\tAF_FOR_PRINT, \
+AF_RESTORE, AF_DATA_FILE, AF_SHUTDOWN\r !\t\t dataFile$ AS String(250)\r ! -------------------------\
+-------\r to do -X-: Include handler in application object\r -X- OnExit = DocExitHandler\rSYSTEMACTI\
+ON DocExitHandler\rDIM cmd\r\r   IF DocumentObj.documentHandle = NullFile() THEN RETURN\r   IF flags\
+ AND AF_SHUTDOWN THEN\r   \tDoSaveCachedData (DocumentObj)\r   \tDocumentObj.HandleShutdown\r   \tRE\
+TURN\r   End IF\r   \r%1   DocumentObj.CloseDocument\r  \rEND ACTION\t' DocExitHandler\r\r\r! ------\
+-- Sub DoSaveCachedData --------\r! Purpose:\tWhen shutting down GEOS, document data, \r! \t\twhich \
+are buffered in global variables, \r! \t\tbe stored in a safe place.\r!\t\tIf you do not want to sto\
+re document data in global variables\r! \t\tyou can delete this routine.\r! Called by: \tOnExit Hand\
+ler\r! Parameters:\tDocumentGuardian Object\r! --------------------------------\rSUB DoSaveCachedDat\
+a (docObj as Object)\r\r\t\t' -X-\r\t\t' DoSaveCachedData: Save global variables here.\r\t\r\t' A sa\
+fe storage place for global variables are instance variables.\r\t' of objects. These are automatical\
+ly saved by the system.\r\t' If you have exactly one global structure, you may use \r\t' docObj.priv\
+Data to store it.\r\r\t' -X- docObj.privData = globalData, sizeof(GlobalDataStruct)\r\r\t' For VM fi\
+les, you can also transfer data to the\r\t' VM file but WITHOUT calling VMSave().\r\t' Advantage: Th\
+e changes survive a system crash.\r\t' Disadvantage: You have to keep the code conform with DoSaveDa\
+taToDoc\r\rEND SUB\t'DoSaveCachedData\r";
+
+@chunk char DocCodeExitNonViewer[] ="   cmd = DTConfirmClose(ConvertObjForSDK(DocumentObj), FALSE)\r   ON cmd SWITCH\r\tCASE CLOSE_SAVE:\
+\t\t' Save changes\r\t\tBasicSaveDoc\r\t\tEND CASE\r\tCASE CLOSE_SAVE_AS:\r\t\tBasicSaveAsDoc()\r\tE\
+ND SWITCH\r\r";
+
+
+@chunk char DocCodeOtherHandlers[] ="  ! -------- Handler DocConnectionHandler --------\r ! Purpose:\tOpen passed file\r ! Parameters: se\
+nder AS Object\r !\t\t flags AS Word\r !\t\t\tAF_FOR_PRINT, AF_RESTORE, AF_DATA_FILE, AF_SHUTDOWN\r \
+!\t\t dataFile$ AS String(250)\r ! --------------------------------\r -X- to do: Include handler in\
+to application object\r -X-\tOnConnection = DocConnectionHandler\rSYSTEMACTION DocConnectionHandler\
+\r\r  IF flags AND AF_DATA_FILE THEN\r\tOpenExternalFile(dataFile$)\r  End IF\r\t\rEND ACTION\t' Doc\
+ConnectionHandler\r\r ! -------- Sub OpenExternalFile --------\r ! Purpose:\tOpen passed file. Close\
+ existing file after question\r ! Parameters: Full path to file\r ! --------------------------------\
+\rSUB OpenExternalFile (file$ as string(235))\rdim err, n, state\rDIm fileName$ as String(32)\rdim p\
+ath$ as String(235)\r\r\tstate = DocumentObj.documentState\r\tIF state THEN\r\t\t' File is open. Ask\
+ for close\r\t\terr = BasicCloseDoc(True)\r\t\tIF err THEN RETURN\t' File has not been closed\r\tEND\
+ IF\r\t\r\t' Extract file name from ptah\r\tpath$ = file$\r\tn = InStr(\"\\\\\", path$)\r\tWHILE n <\
+> 0\r\t\tpath$ = Right$(path$, len(path$) - n)\r\t\tn = InStr(\"\\\\\", path$)\r\tWEND\r\r\t' Assign\
+ filename and path\r\tfileName$ = path$\r\tpath$ = left$(file$, len(file$) - len(fileName$) - 1)\r\t\
+SetCurrentPath path$\r\tDocumentObj.OpenDocument fileName$\r\t\r\tDoReadDataFromDoc\r\tDoUpdateDocBu\
+ttons\r\t\rEND SUB\t'OpenExternalFile\r\r";
+
+
+@end QuickDocumentCodeResource8;
+
+
+
+
+@start QuickProgUIResource, data;
+
+@chunk char CUIReplyHandlerChunk[] = "\r! -------- Handler %1ReplyHandler1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\t a\
+ctionData AS Integer\r! --------------------------------\rBUTTONACTION %1ReplyHandler1\r\tMsgBox \"%\
+1ReplyHandler1\"\rEND ACTION\t' %1ReplyHandler1\r\r! -------- Handler %1ReplyHandler2 --------\r! Pu\
+rpose:\t\r! Parameters: sender AS Object\r!\t\t actionData AS Integer\r! ---------------------------\
+-----\rBUTTONACTION %1ReplyHandler2\r\tMsgBox \"%1ReplyHandler2\"\rEND ACTION\t' %1ReplyHandler2\r";
+
+@chunk char CUIMenuHandlerChunk[] = "\r! -------- Handler %1MenuHandler1 --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\t ac\
+tionData AS Integer\r! --------------------------------\rBUTTONACTION %1MenuHandler1\r\tMsgBox \"%1M\
+enuHandler1\"\rEND ACTION\t' %1MenuHandler1\r\r! -------- Handler %1MenuHandler2 --------\r! Purpose\
+:\t\r! Parameters: sender AS Object\r!\t\t actionData AS Integer\r! --------------------------------\
+\rBUTTONACTION %1MenuHandler2\r\tMsgBox \"%1MenuHandler2\"\rEND ACTION\t' %1MenuHandler2\r";
+
+@chunk char CUIListQueryHandlerChunk[] = "\r! -------- Handler %1ListQueryHandler --------\r! Purpose:\t\r! Parameters: sender AS Object\r!\t\
+\t selection, numSelections AS Word\r!\t\t modified AS Word (TRUE/FALSE)\r! ------------------------\
+--------\rLISTACTION %1ListQueryHandler\r\tsender.itemtext$(selection) = \"Item \"+str$(selection)\r\
+END ACTION\t' %1ListQueryHandler\r";
+
+
+@chunk char CUIDrawHandlerChunk[] = "\r! -------- Handler %1DrawHandler --------\r! Purpose:\t\r! Parameters: sender AS Object, width, he\
+ight AS Word\r! --------------------------------\rDRAWACTION  %1DrawHandler\r\tFillellipse 10, 10, 1\
+00, 100, light_red\r\tellipse 50, 10, 150, 100, light_Blue\r\tellipse 60, 20, 150, 100, light_Blue\r\
+END ACTION\t' %1DrawHandler\r";
+
+@chunk char CUIApplicationChunk[] = "\
+\rApplication %1Application\
+\r	Children = %1Primary\
+\r	'LongName$ = __\
+\r	'AppToken = __\
+\r	'userNotes$ = __\
+\r	'crNote$= __\
+\r	'OnStartup = __ ' as SystemAction\
+\r	'OnExit = __ ' as SystemAction\
+\r\tEnd OBJECT\
+\r\
+\rPrimary %1Primary\
+\r	%2\
+\r	%3\
+\r	'BreakButton = TRUE\
+\r	'PrimaryFullScreen\
+\r	SizeWindowAsDesired\
+\r\tEnd OBJECT\r";
+
+/*
+\r	Children = %2
+\r	orientChildren = ORIENT_HORIZONTALLY ' ORIENT_VERTICALLY\
+\r	'FileMenuChildren = __\*/
+
+    /* -- Do not change the top object name! --
+    * -- Name des Top-Objekts nicht ändern! ---
+    */
+/* Not localizable 323 bytes - CUIViewChunk */
+@chunk char CUIViewChunk[] = "\
+\rView %1View\
+\r	Content = %1Content\
+\r	hControl = HVC_NO_LARGER_THAN_CONTENT + HVC_NO_SMALLER_THAN_CONTENT\
+\r	vControl = HVC_NO_LARGER_THAN_CONTENT + HVC_NO_SMALLER_THAN_CONTENT\
+\r\tEnd OBJECT\
+\r\
+\rBitmapContent %1Content\
+\r	bitmapFormat = 320, 240, 8\
+\r	DefaultScreen\
+\r	defaultColor = BLACK, 67\
+\r\tEnd OBJECT\r";
+
+    /* -- Do not change the object name! --
+    * -- Name des Objekts nicht ändern! ---
+    */
+@chunk char CUICanvasChunk[] = "\
+\rCanvas %1Canvas\
+\r	OnDraw = %1DrawHandler\
+\r	fixedSize = 120, 80\
+\r	'defaultColor = _v, _b \
+\r\tEnd OBJECT\r";
+
+    /* -- Do not change the object name! --
+    * -- Name des Objekts nicht ändern! ---
+    */
+@chunk char CUIDynamicListChunk[] = "\rDynamicList %1DynamicList\r\t'Caption$ = \"text\"\r\t'justifyCaption = J_TOP\r\t'orientChildren = \
+ ORIENT_HORIZONTALLY ' ORIENT_VERTICALLY\r\t'ApplyHandler = __ ' as ListAction\r\tQueryHandler = %1L\
+istQueryHandler ' as ListAction\r\tselection = 0\r\t'DisplayCurrentSelection\r\tnumItems = 8\r\t'loo\
+k = LOOK_MINIMIZE_SIZE ' LOOK_TOOLBOX ' LOOK_SCROLLABLE\r\t'behavior = LB_EXTENDED_SELECTION ' defau\
+lt = LB_EXCLUSIVE\r\t\t'LB_EXCLUSIVE_NONE , LB_NON_EXCLUSIVE\r\tfixedSize = 30 + ST_AVG_CHAR_WIDTH, \
+20 + ST_LINES_OF_TEXT, 20\r\t' fixedSize = 30 + ST_AVG_CHAR_WIDTH, _anzLines + ST_LINES_OF_TEXT, _an\
+zLines\r\t'fixedSize = 300 + ST_PIXELS, _height + ST_PIXELS, _numItems\r\tEnd OBJECT\r";
+
+    /* -- Do not change the object name! --
+    * -- Name des Objekts nicht ändern! ---
+    */
+@chunk char CUITextObjectChunk[] = "\
+\rMemo %1TextObject\
+\r	Caption$ = \"%1TextObject\"\
+\r	justifyCaption = J_TOP ' + J_CENTER\
+\r	text$ = \"12345 ABCDE fghijk\"\
+\r	'maxLen = __\
+\r	'readOnly = TRUE ' : TextFrame\
+\r	'fixedSize = 30 + ST_AVG_CHAR_WIDTH, 15 + ST_LINES_OF_TEXT\
+\r	ExpandWidth : ExpandHeight\
+\r	'justifyText = J_CENTER ' J_LEFT ' J_RIGHT\
+\r\
+\r	'fontID = __ ' FID_MONO ' FID_UNIVERSITY ' FID_SYMBOLPS ' FID_ ...\
+\r	'fontSize = __ ' default: 12 \
+\r	'textStyle = __ ' TS_BOLD ' TS_UNDERLINE ' TS_ITALIC ' TS_ ...\
+\r	'textColor = __\
+\r	'textAttrs = TA_INIT_SCROLLING + TA_USE_TAB_FOR_NAVIGATION ' TA_ ...\
+\r		'default: TA_USE_TAB_FOR_NAVIGATION\
+\r	'textFilter = TF_LEGAL_FILENAMES ' TF_NUMERIC ' TF_ ...\
+\r\
+\r	'OnSelectionChanged = __ ' as TextAction\
+\r	'OnFocusChanged = __ ' as FocusAction\
+\r	'OnModified = __ ' as TextAction\
+\r\
+\r	'OnKeyPressed = __ ' as KeyboardAction\
+\r	'inputFlags = __ ' IF_ ...\
+\r\tEnd OBJECT\r";
+
+    /* -- Do not change the object name! --
+    * -- Name des Objekts nicht ändern! ---
+    */
+@chunk char CUIRightGroupChunk[] = "\
+\rGroup %1RightGroup\
+\r	Caption$ = \"%1RightGroup\"\
+\r	justifyCaption = J_TOP ' + J_CENTER\
+\r	'Children = __\
+\r	orientChildren = ORIENT_HORIZONTALLY ' ORIENT_VERTICALLY\
+\r	'justifyChildren = J_CENTER ' J_RIGHT\
+\r	ExpandHeight ' : ExpandWidth\
+\r	DrawInBox ': MakeToolbox : MakeReplyBar\
+\r	'fixedSize = 300, 200\
+\r	'fixedSize = 30 + ST_PCT_OF_SCREEN_WIDTH, 20 + ST_PCT_OF_SCREEN_HEIGHT\
+\r\tEnd OBJECT\r";
+
+    /* -- Do not change the object name! --
+    * -- Name des Objekts nicht ändern! ---
+    */
+@chunk char CUILeftGroupChunk[] = "\
+\rGroup %1LeftGroup\
+\r	Caption$ = \"%1LeftGroup\"\
+\r	justifyCaption = J_TOP ' + J_CENTER\
+\r	'Children = __\
+\r	orientChildren = ORIENT_HORIZONTALLY ' ORIENT_VERTICALLY\
+\r	'justifyChildren = J_CENTER ' J_RIGHT\
+\r	ExpandHeight ' : ExpandWidth\
+\r	DrawInBox ': MakeToolbox : MakeReplyBar\
+\r	'fixedSize = 300, 200\
+\r	'fixedSize = 30 + ST_PCT_OF_SCREEN_WIDTH, 20 + ST_PCT_OF_SCREEN_HEIGHT\
+\r\tEnd OBJECT\r";
+
+
+    /* -- Do not change the object name! --
+    * -- Name des Objekts nicht ändern! ---
+    */
+@chunk char CUITopGroupChunk[] = "\
+\rGroup %1TopGroup\
+\r	Caption$ = \"%1TopGroup\"\
+\r	justifyCaption = J_TOP  + J_CENTER\
+\r	'Children = __\
+\r	orientChildren = ORIENT_HORIZONTALLY ' ORIENT_VERTICALLY\
+\r	'justifyChildren = J_CENTER ' J_RIGHT\
+\r	ExpandWidth ' : ExpandHeight\
+\r	DrawInBox ': MakeToolbox : MakeReplyBar\
+\r	'fixedSize = 300, 200\
+\r	'fixedSize = 30 + ST_PCT_OF_SCREEN_WIDTH, 20 + ST_PCT_OF_SCREEN_HEIGHT\
+\r\tEnd OBJECT\r";
+
+
+    /* -- Do not change the object name! --
+    * -- Name des Objekts nicht ändern! ---
+    */
+@chunk char CUIMainGroupChunk[] = "\
+\rGroup %1MainGroup\
+\r	Caption$ = \"%1MainGroup\"\
+\r	justifyCaption = J_TOP  + J_CENTER\
+\r	%2\
+\r	'justifyChildren = J_CENTER ' J_RIGHT\
+\r	ExpandWidth : ExpandHeight\
+\r	DrawInBox ': MakeToolbox : MakeReplyBar\
+\r	'fixedSize = 300, 200\
+\r	'fixedSize = 30 + ST_PCT_OF_SCREEN_WIDTH, 20 + ST_PCT_OF_SCREEN_HEIGHT\
+\r\tEnd OBJECT\r";
+
+
+    /* -- Do not change the top object name! --
+    * -- Name des Top-Objekts nicht ändern! ---
+    */
+@chunk char CUIReplyBarChunk[] = "\
+\rGroup %1ReplyBar\
+\r	Children = %1ReplyButton1, %1ReplyButton2\
+\r	MakeReplyBar\
+\r\tEnd OBJECT\
+\r\
+\rButton %1ReplyButton1\
+\r	Caption$ = \"Reply 1\"' , 0\
+\r	'justifyCaption = J_CENTER\
+\r	'ExpandWidth\
+\r	ActionHandler = %1ReplyHandler1 ' as ButtonAction\
+\r	'actionData = __\
+\r\tEnd OBJECT\
+\r\
+\rButton %1ReplyButton2\
+\r	Caption$ = \"Reply 2\"' , 0\
+\r	'justifyCaption = J_CENTER\
+\r	'ExpandWidth\
+\r	ActionHandler = %1ReplyHandler2 ' as ButtonAction\
+\r	'actionData = __\
+\r\tEnd OBJECT\r";
+
+    /* -- Do not change the top object name! --
+    * -- Name des Top-Objekts nicht ändern! ---
+    */
+@chunk char CUIMainMenuChunk[] = "\
+\rMenu %1MainMenu\
+\r	Caption$ = \"%1MainMenu\" , 0\
+\r	Children = %1MainMenuButton1, %1MainMenuButton2\
+\r\tEnd OBJECT\
+\r\
+\rButton %1MainMenuButton1\
+\r	Caption$ = \"Top 1\" , 4\
+\r	ActionHandler = %1MenuHandler1 ' as ButtonAction\
+\r	'actionData = __\
+\r\tEnd OBJECT\
+\r\
+\rButton %1MainMenuButton2\
+\r	Caption$ = \"Top 2\" , 4\
+\r	ActionHandler = %1MenuHandler2 ' as ButtonAction\
+\r	'actionData = __\
+\r\tEnd OBJECT\r";
+
+@end QuickProgUIResource;
+
+
+@start ErrorMessageResource, data;
+
+    /*
+    CompilerError Texte
+    */
+
+
+/* Compiler error messages
+* Compiler-Fehlermeldungen
+*/
+@chunk char CommonErrorText[] = "\rError in line %u: ";
+@chunk char ErrorCodeText[] = "Error code %u ";
+@chunk char ErrorLineToLong[] = "Line too long";
+@chunk char ErrorDimNotAllowed[] = "DIM not allowed here";
+@chunk char ErrorNotEnoughParams[] = "Not enough parameters";
+@chunk char ErrorToManyParams[] = "Too many parameters";
+@chunk char ErrorSyntaxError[] = "Syntax error";
+@chunk char ErrorUnknownIdentifier[] = "Unknown identifier ";
+@chunk char ErrorIdentifierToLong[] = "Identifier too long";
+@chunk char ErrorDoubleDefinedIdentifier[] = "Identifier multiple defined";
+@chunk char ErrorRedefinedStruct[] = "Identifier refers to a structure type already (may be in an included library).";
+@chunk char ErrorDoubleDefinedIdentifierOrParam[] = "Identifier multiple defined (look at the parameter list and structures)";
+@chunk char ErrorDoubleDefinedLabel[] = "Label: Identifier already used";
+@chunk char ErrorDoubleDefinedLabel2[] = "Label: Identifier already used (look at the parameter list and structures)";
+@chunk char ErrorHandlerTypeMismatch[] = "Handler type contradicts (previous) UI code or DECL statement";
+@chunk char ErrorInvalidIdentifier[] = "BASIC command not allowed here";
+@chunk char ErrorInvalidUIIdentifier[] = "Syntax error. Object.statement expected";
+@chunk char ErrorToManyIdentifier[] = "Too many identifiers in program";
+@chunk char ErrorInvalidFixedString[] = "Syntax error in STRING(n) declaration";
+@chunk char ErrorFixedStringSize[] = "STRING(n) - n too large";
+@chunk char ErrorArrayNotAllowed[] = "Arrays not allowed here";
+@chunk char ErrorArrayRequired[] = "HUGE is only allowed for arrays";
+@chunk char ErrorHugeNotAllowed[] = "HUGE not allowed here";
+@chunk char ErrorProgrammingError[] = "Internal compiler error. Inconsistent data.";
+@chunk char ErrorStringExpression[] = "Error in string expression";
+@chunk char ErrorLocalizableStringTooLong[] = "String longer as specified with TranslateLen";
+@chunk char ErrorStringTooLong[] = "String too long";
+@chunk char ErrorNumericExpression[] = "Error in numeric expression";
+@chunk char ErrorInvalidOperator[] = "Operation not allowed here";
+@chunk char ErrorPrintType[] = "Error in PRINT expression. Cannot find out type.";
+@chunk char ErrorFileWriteType[] = "Error in FileWrite expression. Cannot find out data type.";
+@chunk char ErrorInvalidNumber[] = "Invalid number";
+@chunk char ErrorDimIndex[] = "Invalid index in array declaration";
+@chunk char ErrorOutOfHugeVarSpace[] = "HUGE memory full. Use smaller data types, please.";
+@chunk char ErrorOutOfGlobalVarSpace[] = "Too many global variables. Use DIM .. AS HUGE for some arrays.";
+@chunk char ErrorOutOfStringVarSpace[] = "Too many string variables. Use DIM .. AS HUGE for some string arrays.";
+@chunk char ErrorOutOfLocalVarSpace[] = "Too many local variables. Use smaller data types, for example STRING(50) instead of STRING. Perhaps y\
+ou have mixed up:\rDIM s$(200) ' creates an array\rDIM s$ as STRING(200) ' creates a single variable";
+
+@chunk char ErrorOutOfLibHugeVarSpace[] = "Too many HUGE variables in included libraries.";
+@chunk char ErrorOutOfLibGlobalVarSpace[] = "Too many global variables in included libraries.";
+@chunk char ErrorOutOfLibStringVarSpace[] = "Too many string variables in included libraries.";
+
+@chunk char ErrorNumDimensions[] = "Wrong number of array dimensions";
+@chunk char ErrorToManyDimensions[] = "Too many array dimensions";
+@chunk char ErrorForWithoutTo[] = "FOR statement needs TO";
+@chunk char ErrorNextWithoutFor[] = "NEXT-Statement requires FOR";
+@chunk char ErrorVariableExpected[] = "Variable expected";
+@chunk char ErrorIdentifierExpected[] = "Identifier expected";
+@chunk char ErrorAssignOrEqExpected[] = "'=' expected";
+@chunk char ErrorTypeMismatch[] = "Type mismatch / Mixing incompatible types";
+@chunk char ErrorStructTypeMismatch[] = "Assignment of incompatible structures";
+@chunk char ErrorStructParamTypeMismatch[] = "Type mismatch in structures";
+@chunk char ErrorEmptyData[] = "DATA missing data values";
+@chunk char ErrorIvalidDestination[] = "Invalid destination";
+@chunk char ErrorInvalidLineNr[] = "Line number does not exist";
+@chunk char ErrorStackOverflow[] = "Stack overflow. Too many forward declarations";
+@chunk char ErrorTypeNameExpeceted[] = "Type identifier expected";
+@chunk char ErrorAsExpeceted[] = "AS and type identifier expected";
+@chunk char ErrorFixedStringExpeceted[] = "You must use STRING(n)";
+
+@chunk char ErrorWriteToROVar[] = "Assignment to this variable not allowed";
+@chunk char ErrorWriteToROObj[] = "Assignment to this instance variable (object property) not allowed";
+@chunk char ErrorCannotBeRead[] = "Value cannot be read";
+@chunk char ErrorOnlyInUIAllowed[] = "Instance variable allowed in UI code only";
+@chunk char ErrorNotInUIAllowed[] = "Instance variable not allowed in UI code";
+@chunk char ErrorInstanceExpected[] = "Instance variable (object property) expected";
+@chunk char ErrorKlammer[] = "Parentheses error";
+@chunk char ErrorOpenKlammer[] = "Parentheses error: '(' expected";
+@chunk char ErrorCloseKlammer[] = "Parentheses error: ')' expected";
+@chunk char ErrorNumberExpected[] = "Number or numeric constant expected";
+@chunk char ErrorPosNumberExpected[] = "Positive value required";
+@chunk char ErrorIntegerNumberExpected[] = "Whole number required";
+
+@chunk char ErrorStructPlace[] = "STRUCT not allowed here";
+@chunk char ErrorOpenStruct[] = "STRUCT without END STRUCT found";
+@chunk char ErrorStructToLarge[] = "The structure ist too large";
+@chunk char ErrorStructRecursive[] = "Structure recursively used (not allowed)";
+@chunk char ErrorOutOfTokenBuffer[] = "Line contains too many or too complex commands";
+
+@chunk char ErrorWendNoWhile[] = "WEND requires WHILE";
+@chunk char ErrorEndWhileNoWhile[] = "END WHILE requires WHILE";
+@chunk char ErrorUntilNoRepeat[] = "UNTIL-Statement requires REPEAT";
+@chunk char ErrorBreakNoLoop[] = "BREAK has to be inside of a loop";
+@chunk char ErrorContinueNoLoop[] = "CONTINUE has to be inside of a loop";
+@chunk char ErrorElseNoIf[] = "ELSE requires IF";
+@chunk char ErrorEndifNoIf[] = "END IF requires IF";
+@chunk char ErrorEndsubNoSub[] = "END SUB requires SUB";
+@chunk char ErrorSubNotAllowed[] = "SUB not allowed here";
+@chunk char ErrorEndfuncNoFunc[] = "END FUNCTION requires FUNCTION";
+@chunk char ErrorFuncNotAllowed[] = "FUNCTION not allowed here";
+@chunk char ErrorEndactionNoAction[] = "END ACTION requires Action-Handler";
+@chunk char ErrorActionNotAllowed[] = "Action-Handler not allowed here";
+@chunk char ErrorDeclNotAllowed[] = "DECL not allowed here";
+@chunk char ErrorSubOrFunctionExpected[] = "DECL requires SUB or FUNCTION or Action-Handler";
+@chunk char ErrorDeclMustBeFirst[] = "DECL statement must be placed before the corresponding SUB or FUNCTION statement";
+@chunk char ErrorRedeclSubOrFunction[] = "Declaration contradicts the preceding DECL statement";
+@chunk char ErrorRedeclParameterList[] = "Parameters contradict the preceding DECL statement";
+@chunk char ErrorDeclLonely[] = "SUB, FUNCTION or ACTION Handler declared, but not implemented";
+@chunk char ErrorLabelExported[] = "You may not export labels";
+@chunk char ErrorOpStackOverflow[] = "Numeric expression too complex.";
+
+@chunk char ErrorActionNoParams[] = "Action-Handler declaration needs no (). R-BASIC knows the parameters automatically.";
+@chunk char ErrorActionCall[] = "You cannot call an Action-Handler directly";
+@chunk char ErrorReturnMissingValue[] = "RETURN <return-value> expected";
+@chunk char ErrorReturnMustBeEmpty[] = "RETURN <return-value> not allowed here";
+@chunk char ErrorIncludeNotAllowed[] = "INCLUDE not allowed here";
+@chunk char ErrorToManyIncludes[] = "Too many libraries included";
+@chunk char ErrorIncludesLibNotFound[] = "INCLUDE: Library not found";
+@chunk char ErrorOpenIncludeLib[] = "INCLUDE: Cannot open library";
+@chunk char ErrorisNoIncludeLib[] = "INCLUDE: File is not a BASIC-Library";
+@chunk char ErrorOnExpectsGo[] = "ON x expects GOTO, GOSUB or SWITCH";
+@chunk char ErrorEndSwitchNoSwitch[] = "END SWITCH requires ON .. SWITCH before";
+@chunk char ErrorEndSwitchNotAllowed[] = "END SWITCH not allowed here";
+@chunk char ErrorCaseNoSwitch[] = "CASE / END CASE only allowed between ON .. SWITCH and END SWITCH ";
+@chunk char ErrorDefaultNoSwitch[] = "DEFAULT only allowed between ON .. SWITCH and END SWITCH";
+@chunk char ErrorCaseNotAllowed[] = "CASE / END CASE not allowed here";
+@chunk char ErrorDefaultNotAllowed[] = "DEFAULT not allowed here";
+
+@chunk char ErrorInvalidStatementInSwitch[] = "Statement not allowed here";
+@chunk char ErrorInvalidCompare[] = "Invalid comparison";
+@chunk char ErrorInvalidStructComp[] = "Structure comparison allowed only with NullStruct() ";
+
+
+@chunk char ErrorInvalidInstanceStatement[] = "Statement allowed only inside of object declarations";
+@chunk char ErrorInvalidUIStatement[] = "Statement allowed only in UI code";
+@chunk char ErrorEndObjectExepected[] = "END OBJECT expected";
+@chunk char ErrorObjectIdentifierExepected[] = "Object identifier expected";
+@chunk char ErrorClassIdentifierExepected[] = "Object class expected";
+@chunk char ErrorApplicazionNotAllowed[] = "Application not allowed";
+@chunk char ErrorObjectNotInTree[] = "Object (or one of its parents) not in generic tree. Objects of this class cannot be alone.";
+@chunk char ErrorObjectRequiresChildren[] = "Object must have children";
+@chunk char ErrorMultipleParents[] = "Object already set as child of another object";
+@chunk char ErrorRecursiveTree[] = "Circular linkage not allowed.";
+@chunk char ErrorVisGenMismatch[] = "Mixing of VIS and GEN objects not allowed";
+@chunk char ErrorInvaildParent[] = "Invalid child<->parent combination.";
+@chunk char ErrorRemoveFailed[] = "Strange: Cannot remove child from tree.";
+@chunk char ErrorInvaildChild[] = "Strange: Invalid child object.";
+
+
+
+@chunk char ErrorEndClassExpected[] = "End Class expected";
+@chunk char ErrorCannotDeriveDerivedClass[] = "Cannot derive derived class.";
+/*chunk char ErrorObjectIsNotDerived[] = "Nur abgeleitete Klassen erlaubt";
+*/
+@chunk char ErrorObjectIsNotDerived[] = "CE_OBJECT_IS_NOT_DERIVED: Contact R-BASIC support, please";
+@chunk char ErrorInvaildUICode[] = "Wrong UI code.";
+@chunk char ErrorNoActionNotAllowed[] = "NoAction not allowed in UI Code.";
+@chunk char ErrorInvalidBringupHelp[] ="BringUpHelp allowed only in UI Code and only for Buttons";
+
+
+/* ++++++++ Do not define any further chunks because of the resource size +++++++++
+* ++++++++ keine weiteren Chunks vereinbaren, wegen Resourcegröße +++++++++
+*/
+
+@end ErrorMessageResource;
+
+
+
+
+@start ErrorMessageResource2, data;
+
+
+    /*
+    Compiler-Errors Fortsetzung
+    */
+
+
+@chunk char ErrorNumFunctionsNotAllowed[] = "Function calls not allowed here";
+@chunk char ErrorStringFunctionsNotAllowed[] = "Function calls not allowed here";
+@chunk char ErrorInvalidMnemonic[] = "Invalid keyboard navigation char position";
+@chunk char ErrorNoFileMenu[] = "No Primary object. FileMenu is a part of the Primary object.";
+@chunk char ErrorInvalidInstance[] = "Instance variable not allowed for this object";
+@chunk char ErrorInvalidMethod[] = "Methods not allowed in UI definitions";
+@chunk char ErrorInvalidMethodCall[] = "Invalid method for this object";
+@chunk char ErrorInstanceNotForUI[] = "Instance variable cannot be set";
+@chunk char ErrorCannotHaveActionAndIC[] = "Button cannot have both, interactionCommand AND Action Handler";
+@chunk char ErrorValueOutOfRange[] = "Value out of range";
+@chunk char ErrorConflictiongMinMax[] = "Conflicting minVal and maxVal values";
+@chunk char ErrorValueOutOfMinMax[] = "Value not between minVal and maxVal";
+@chunk char ErrorIncMinOutOfRange[] = "Condition \"minVal - incVal >= -32768\" failed";
+@chunk char ErrorIncMaxOutOfRange[] = "Condition \"maxVal + incVal <= 32767\" failed";
+
+@chunk char ErrorInvalidColorDeepth[] = "Invalid color depth";
+
+@chunk char ErrorNoneSelectedNotAllowed[] = "Value for \"selection\" not set or invalid.";
+
+
+@chunk char ErrorInvalidLibName[] = "Invalid library name.";
+@chunk char ErrorRecursiveInclude[] = "Recursive library includes not allowed.";
+@chunk char ErrorUncompiledLib[] = "Library need to be compiled first.";
+@chunk char ErrorLibNeedsRecompile[] = "Library incompatible. Recompile the library.";
+@chunk char ErrorSysLibNeedsRecompile[] = "System-Library \"BasicSystemTypes\" incompatible. You should compile this library again.\r-----------\
+---\rYou can find it in Userdata\\R-BASIC\\Library\\System";
+@chunk char ErrorInvalidSDKHeader[] = "\rError in Header of a SDK-Library.\r";
+
+@chunk char ErrorInvalidLongNameChars[] = "The LongName contains one of the invalid characters: *?:<>|\"/\\";
+@chunk char ErrorInvalidLongNameLen[] = "The LongName has to be from 1 to 32 characters long.";
+@chunk char ErrorInvalidTokenChars[] = "The token chars has to be 4 characters exactly.";
+@chunk char ErrorInvalidTokenID[] = "The TokenID has to be a word sized value.";
+@chunk char ErrorNoPictureList[] = "There is no Picture-List yet. Use menu Extras -> Picture-List.";
+@chunk char ErrorPictureNotFound[] = "Picture not found in Picture-List";
+@chunk char ErrorImageInvalid[] = "Invalid image format";
+@chunk char ErrorFileNotFound[] = "File not found";
+@chunk char ErrorBigMoniker[] = "The caption graphic ist too large.";
+
+@chunk char ErrorClassicNotAllowed[] = "Code outside of any routine requires the classic BASIC mode. If you really wish to enter the classic\
+ BASIC mode use the statement CLASSICCODE as your first statement.";
+@chunk char ErrorClassicLibrary[] = "The statement CLASSICCODE cannot be used in a library.";
+@chunk char ErrorClassicRoutine[] = "The statement CLASSICCODE cannot be used inside of a routine.";
+@chunk char ErrorRelativePath[] = "There are only absolute paths (with a drive letter) or path relative to a standard path constant all\
+owed in UI code.";
+
+@chunk char ErrorInvalidStructItem[] = "Structure item does not fit the structure";
+@chunk char ErrorSwitchMustBeAlone[] = "No further commands are allowed after ON ... SWITCH or End CASE";
+@chunk char ErrorTooManyCases[] = "Too many CASE statements";
+@chunk char ErrorDuplicateCase[] = "Duplicated CASE condition";
+@chunk char ErrorInvalidParam[] = "Invalid parameter value";
+@chunk char ErrorNoVariablesAllowed[] = "Variables are not allowed here";
+
+
+@chunk char ErrorOutOfMem[] = "Internal error: Not enough memory";
+
+
+
+    /*
+    FlowStack messages
+    * They must all remain in the same resource
+    * Müssen alle in der gleichen Resource bleiben!
+    */
+
+@chunk char ErrorFlowStackNotEmpty[] = "Invalid program structure";
+@chunk char OpenWhileError[] = "open WHILE loop";
+@chunk char OpenIFError[] = "open IF statement";
+@chunk char OpenOnSwitchError[] = "open ON..SWITCH statement";
+@chunk char OpenCaseError[] = "open CASE statement";
+@chunk char OpenSubError[] = "open SUB statement";
+@chunk char OpenFunctionError[] = "open FUNCTION statement";
+@chunk char OpenActionError[] = "open Action-Handler";
+@chunk char OpenRepeatError[] = "open REPEAT loop";
+@chunk char OpenForError[] = "open FOR loop";
+@chunk char FlowStackErrorLine[] = "\rLine %u: ";
+@chunk char CommonFlowStackError[] = "Unknown entry on compile flow stack";
+
+/* -- end of FlowStack messages --
+* -- end of FlowStack Meldungen --
+*/
+
+
+    /*
+    Patch Errors
+    */
+@chunk char ErrorCannotCopyLauncher[] = "Error while copy \"Default R-Basic Launcher\".  If the problem persist, try restart PC/GEOS.";
+@chunk char ErrorCannotOpenLauncher[] = "Could not open the copied launcher.  If the problem persist, try restart PC/GEOS.";
+@chunk char ErrorCannotPatchPath[] = "Error writing the path to BIN file. Probabely, there is a version problem.";
+@chunk char ErrorCannotPatchTextMoniker[] = "Error writing the caption. Probabely, there is a version problem.";
+@chunk char ErrorCannotPatchToken[] = "Error writing the token. Probabely, there is a version problem.";
+@chunk char ErrorPatchTokenError[] = "Error writing the token.";
+@chunk char ErrorCreateFolder[] = "The folder could not be created.\r Error code: ";
+
+@chunk char TestChunk[] = "test text deutsch";
+
+
+@end ErrorMessageResource2;
+
+
