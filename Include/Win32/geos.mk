@@ -632,6 +632,10 @@ CCOMFLAGS += $(.INCLUDES:N*/Include*:S/\//\\/g:S/^-I/-i=/g) \
 # One variant for EC targets, one for NC target
 # Set here to default if not given from the outside (via local.mk)
 WCCNCOPTFLAGS ?= -ox
+# Recent Open Watcom versions turn off all optimization if -d2 is given, even
+# with -ox after it. -d1+ keeps the symbols and allows optimization; it replaces
+# the -d2 from CCOMFLAGS. Put it in front of -ox in WCCECOPTFLAGS as well.
+WCCNCDEBUGFLAGS ?= -d1+
 WCCECOPTFLAGS ?= 
 
 #if $(PRODUCT) == "NDO2000"
@@ -903,11 +907,11 @@ LINK		: .USE
 	$(CCOM) -DDO_ERROR_CHECKING $(CCOMFLAGS) $(WCCECOPTFLAGS) -fo="$(.TARGET)" "$(.IMPSRC)" $(GEOERRFL)
 
 .c.obj		:
-	$(CCOM) $(CCOMFLAGS) $(WCCNCOPTFLAGS) -fo="$(.TARGET)" "$(.IMPSRC)" $(GEOERRFL)
+	$(CCOM) $(CCOMFLAGS) $(WCCNCDEBUGFLAGS) $(WCCNCOPTFLAGS) -fo="$(.TARGET)" "$(.IMPSRC)" $(GEOERRFL)
 
 .goc.obj	:
 	$(GOC) $(GOCFLAGS) -l -o $(.TARGET:R).nc $(.IMPSRC) $(GEOERRFL)
-	$(CCOM) $(CCOMFLAGS) $(WCCNCOPTFLAGS) -fo="$(.TARGET)" "$(.TARGET:R).nc" $(GEOERRFL)
+	$(CCOM) $(CCOMFLAGS) $(WCCNCDEBUGFLAGS) $(WCCNCOPTFLAGS) -fo="$(.TARGET)" "$(.TARGET:R).nc" $(GEOERRFL)
 #if $(DEVEL_DIR:T) == "Installed"
 #if defined(linux)
 	rm $(.TARGET:R).nc
