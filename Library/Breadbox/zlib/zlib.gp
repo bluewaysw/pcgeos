@@ -18,6 +18,8 @@ platform        geos20
 
 library         geos
 library         ansic
+# Copyright strings of deflate and inflate (zlib 1.4), not in the code
+usernotes       "deflate 1.4 (C) 1995-2026 Jean-loup Gailly and Mark Adler\rinflate 1.4 (C) 1995-2026 Mark Adler"
 
 export          ADLER32
 export          COMPRESS
