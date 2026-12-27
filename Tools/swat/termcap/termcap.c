@@ -15,6 +15,12 @@ You should have received a copy of the GNU General Public License
 along with this program; see the file COPYING.  If not, write to
 the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.  */
 
+/* The C runtime of recent Open Watcom versions swaps the arguments of bcopy,
+   so use memcpy as with any other ANSI compiler.  */
+#if defined(__WATCOMC__) && !defined(STDC_HEADERS)
+#define STDC_HEADERS
+#endif
+
 /* Emacs config.h may rename various library functions such as malloc.  */
 #ifdef HAVE_CONFIG_H
 
