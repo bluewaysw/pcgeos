@@ -17,7 +17,7 @@ The SDK requires "sed" (https://en.wikipedia.org/wiki/Sed) and "perl" (https://e
 On Linux if you want to use swat for debugging with good system integration is is required to install xdotools package. It ensures swat receives the keyboard focus once needed. 
 
 ## Install WATCOM and set environment
-- Unzip WATCOM tools from a suitable [release-tar-gz](https://github.com/open-watcom/open-watcom-v2/releases/download/2020-12-01-Build/ow-snapshot.tar.gz) snapshot (currently tested: 2020-12-01) for instance to `C:\WATCOM-V2`
+- Unzip WATCOM tools from a suitable [release-tar-xz](https://github.com/open-watcom/open-watcom-v2/releases/download/2026-12-05-Build/ow-snapshot.tar.xz) snapshot (currently tested: 2026-12-05) for instance to `C:\WATCOM-V2`
 - add WATCOM env variable: `WATCOM=c:\WATCOM-V2`
 - set `BASEBOX=basebox` to use the advanced emulator backend from [pcgeos-basebox](https://github.com/bluewaysw/pcgeos-basebox/tags) if it is on the executable path, alternatively you may provide the full path to the executable as well
 - set `ROOT_DIR` to the root of the checkout
