@@ -570,6 +570,24 @@ FXIP	<	mov	dx, ds				; dx = dgroup	>
 FXIP	<	pop	ds						>
 		mov	bp, offset pathBuffer
 		mov	bx, ss:[openFileDiskHandle]
+
+if _NEWDESK
+	;
+	; Use the drive root in both browsing modes so that child paths
+	; can match standard paths.
+	;
+		cmp	es:[di].FR_desktopInfo.DI_objectType, WOT_DRIVE
+		jne	openFolder
+		push	ds, si, dx
+		mov	ds, dx
+		mov	si, bp
+		mov	dx, bx
+		call	GetDrivesTruePath
+		mov	bx, dx
+		pop	ds, si, dx
+openFolder:
+endif
+
 		call	InheritAndCreateNewFolderWindow
 		jc	done
 
