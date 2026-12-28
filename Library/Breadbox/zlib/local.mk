@@ -11,7 +11,8 @@ XGOCFLAGS = -L zlib
 # of memory             MAX_MEM_LEVEL = 8  and/or MAX_WBITS = 15 will crash
 # see ZCONF.H and deflateInit2_() for more details
 #XCCOMFLAGS = -d -Z -O -1- -2- -3- -DMAX_MEM_LEVEL=7 -DMAX_WBITS=14  -WDE -w-stu
-XCCOMFLAGS = -DMAX_MEM_LEVEL=7 -DMAX_WBITS=14 # -WDE -w-stu -d
+# Watcom: code-local const tables and literals; escaping data is non-const.
+XCCOMFLAGS = -DMAX_MEM_LEVEL=7 -DMAX_WBITS=14 -zc
 
 # Create a Copyrigth-notice
 #LINKFLAGS += -N (c)\20G.-L.G.\20M.A.\20M.G.\20R.B.

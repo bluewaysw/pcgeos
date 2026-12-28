@@ -1,0 +1,319 @@
+/* Zlib Test: minimal function tests and benchmarks for the zlib library. */
+/* Output files, all in the DOCUMENT standard path: */
+/* ZLIBTEST.TXT: log of the last run. ZTRun deletes it at the start of each run. */
+/* ZTLogF appends each line with CR LF; it opens and closes the file per line, so the lines before a crash stay. */
+/* ZTLogF also appends each line to the text object ZTLog; the button "Clear Log" clears only this text object. */
+/* ZTGZ1.GZ, ZTGZ2.GZ, ZTGZ3.GZ, ZTGZ4.TXT: work files of the gz* tests; ZTDoGzTests deletes them at the end. */
+
+@include <stdapp.goh>
+#include "ztinternal.h"
+
+/* Words for the test text; a 2D array keeps relocations out of dgroup. */
+static const char ztWords[16][8] = {
+    "the", "zlib", "GEOS", "data", "stream", "block", "window", "inflate",
+    "deflate", "code", "tree", "bit", "length", "match", "table", "output"
+};
+
+/* Process state: GenProcessClass has no instance data. */
+static word ztPass;
+static word ztFail;
+
+@class ZTProcessClass, GenProcessClass;
+    @message void MSG_ZT_RUN_TESTS();
+    @message void MSG_ZT_RUN_BENCH();
+    @message void MSG_ZT_RUN_MEASURE();
+    @message void MSG_ZT_RUN_EXTENDED();
+    @message void MSG_ZT_RUN_GZIP();
+    @message void MSG_ZT_RUN_MEMORY();
+    @message void MSG_ZT_RUN_PROFILES();
+@endc;
+
+@classdecl ZTProcessClass, neverSaved;
+
+/* ATTENTION: UI and log texts are not localized; this is a developer test app. */
+
+@start AppResource;
+
+@object GenApplicationClass ZTApp = {
+    GI_visMoniker = list { @ZTTextMoniker };
+    GI_comp = @ZTPrimary;
+    gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_WINDOWS) = @ZTPrimary;
+}
+
+@visMoniker ZTTextMoniker = "Zlib Test 11E";
+
+@end AppResource;
+
+@start Interface;
+
+@object GenPrimaryClass ZTPrimary = {
+    GI_comp = @ZTButtons, @ZTLog;
+    HINT_SIZE_WINDOW_AS_RATIO_OF_PARENT = {
+        SWSS_RATIO | PCT_70, SWSS_RATIO | PCT_70
+    };
+}
+
+@object GenInteractionClass ZTButtons = {
+    GI_comp = @ZTButtonsTop, @ZTButtonsMiddle, @ZTButtonsBottom;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+
+@object GenInteractionClass ZTButtonsTop = {
+    GI_comp = @ZTRunProfiles, @ZTRunTests, @ZTRunBench;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+
+@object GenInteractionClass ZTButtonsMiddle = {
+    GI_comp = @ZTRunMeasure, @ZTRunExtended;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+
+@object GenInteractionClass ZTButtonsBottom = {
+    GI_comp = @ZTRunGzip, @ZTRunMemory, @ZTClearLog;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+
+@object GenTriggerClass ZTRunTests = {
+    GI_visMoniker = 'T', "Run Tests";
+    GTI_destination = process;
+    GTI_actionMsg = MSG_ZT_RUN_TESTS;
+}
+
+@object GenTriggerClass ZTRunBench = {
+    GI_visMoniker = 'B', "Run Benchmark";
+    GTI_destination = process;
+    GTI_actionMsg = MSG_ZT_RUN_BENCH;
+}
+
+@object GenTriggerClass ZTRunMeasure = {
+    GI_visMoniker = 'M', "Run Measurements";
+    GTI_destination = process;
+    GTI_actionMsg = MSG_ZT_RUN_MEASURE;
+}
+
+@object GenTriggerClass ZTRunExtended = {
+    GI_visMoniker = 'E', "Extended Tests";
+    GTI_destination = process;
+    GTI_actionMsg = MSG_ZT_RUN_EXTENDED;
+}
+
+@object GenTriggerClass ZTRunGzip = {
+    GI_visMoniker = 'G', "GZIP Tests";
+    GTI_destination = process;
+    GTI_actionMsg = MSG_ZT_RUN_GZIP;
+}
+
+@object GenTriggerClass ZTRunMemory = {
+    GI_visMoniker = 'y', "Memory Tests";
+    GTI_destination = process;
+    GTI_actionMsg = MSG_ZT_RUN_MEMORY;
+}
+
+@object GenTriggerClass ZTRunProfiles = {
+    GI_visMoniker = 'P', "Profiles";
+    GTI_destination = process;
+    GTI_actionMsg = MSG_ZT_RUN_PROFILES;
+}
+
+/* Clear the text object only; ZLIBTEST.TXT stays. */
+@object GenTriggerClass ZTClearLog = {
+    GI_visMoniker = 'C', "Clear Log";
+    GTI_destination = ZTLog;
+    GTI_actionMsg = MSG_VIS_TEXT_DELETE_ALL;
+}
+
+@object GenTextClass ZTLog = {
+    GI_attrs = @default | GA_READ_ONLY | GA_TARGETABLE;
+    GTXI_attrs = @default | GTA_INIT_SCROLLING;
+    GTXI_text = "";
+    ATTR_GEN_TEXT_SELECTABLE;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+}
+
+@end Interface;
+
+/* Append one line to the text object and to DOCUMENT\ZLIBTEST.TXT. */
+void
+ZTLogF(const char *fmt, ...)
+{
+    char        line[ZT_LINE_BUF];
+    va_list     args;
+    FileHandle  fh;
+    word        len;
+
+    va_start(args, fmt);
+    vsprintf(line, fmt, args);
+    va_end(args);
+    len = strlen(line);
+    EC_ERROR_IF(len >= ZT_LINE_MAX - 2, -1);
+    if (len > ZT_LINE_MAX - 3) len = ZT_LINE_MAX - 3;
+    /* Count each FAIL line, also of the modes without ZTCheck */
+    if (strncmp(line, "FAIL", 4) == 0) ztFail++;
+
+    /* Open and close the file for each line, so the lines before a crash stay. */
+    FilePushDir();
+    FileSetStandardPath(SP_DOCUMENT);
+    fh = FileCreate(ZT_LOG_NAME, FILE_CREATE_NO_TRUNCATE | FCF_NATIVE |
+                    FILE_ACCESS_W | FILE_DENY_W, FILE_ATTR_NORMAL);
+    if (fh != NullHandle) {
+        line[len] = '\r';
+        line[len + 1] = '\n';
+        FilePos(fh, 0, FILE_POS_END);
+        FileWrite(fh, line, len + 2, FALSE);
+        FileClose(fh, FALSE);
+    }
+    FilePopDir();
+
+    line[len] = '\r';
+    line[len + 1] = '\0';
+    @call ZTLog::MSG_VIS_TEXT_APPEND_PTR(line, 0);
+}
+
+void
+ZTCheck(const char *nameP, Boolean ok)
+{
+    /* ZTLogF counts the FAIL line */
+    if (ok) ztPass++;
+    ZTLogF("%s  %s", ok ? "pass" : "FAIL", nameP);
+}
+
+void
+ZTReport(void)
+{
+    ZTLogF("%u passed, %u failed", ztPass, ztFail);
+}
+
+/* Fill the buffer with words that a 32-bit LCG selects. */
+static void
+ZTGenText(byte *bufP, word len)
+{
+    dword       seed = 1;
+    const char  *wP;
+    word        n = 0;
+
+    EC(ECCheckBounds(bufP));
+    while (n < len) {
+        seed = seed * 1103515245UL + 12345UL;
+        wP = ztWords[(word)(seed >> 16) & 15];
+        while (*wP != '\0' && n < len) {
+            bufP[n++] = (byte)*wP++;
+        }
+        if (n < len) {
+            bufP[n++] = ' ';
+        }
+    }
+}
+
+/* Inflate a stream and compare the output with the first len bytes of the text. */
+Boolean
+ZTUncompressCmp(byte *bufP, const byte *srcP, word srcLen, word len)
+{
+    uLong   outLen = len;
+
+    if (uncompress(bufP + ZT_OUT_OFS, &outLen, srcP, srcLen) != Z_OK) {
+        return FALSE;
+    }
+    return (outLen == len && memcmp(bufP + ZT_OUT_OFS, bufP, len) == 0);
+}
+
+/* Fill the buffer with bytes of a 32-bit LCG: data that does not compress. */
+void
+ZTGenRandom(byte *bufP, word len)
+{
+    dword   seed = 7;
+    word    n;
+
+    EC(ECCheckBounds(bufP));
+    for (n = 0; n < len; n++) {
+        seed = seed * 1103515245UL + 12345UL;
+        bufP[n] = (byte)(seed >> 16);
+    }
+}
+
+/* Allocate and fill the work block, run the tests, benchmark or measurements, free the block. */
+static void
+ZTRun(word mode)
+{
+    MemHandle   bufH;
+    byte        *bufP;
+
+    /* Start a new log file for each run; an error (no file yet) is not important. */
+    FilePushDir();
+    FileSetStandardPath(SP_DOCUMENT);
+    FileDelete(ZT_LOG_NAME);
+    FilePopDir();
+
+    bufH = MemAlloc(ZT_BUF_LEN, HF_SWAPABLE, HAF_ZERO_INIT | HAF_LOCK);
+    if (bufH == NullHandle) {
+        ZTLogF("FAIL  no memory for the %u byte work block", ZT_BUF_LEN);
+        return;
+    }
+    bufP = (byte *)MemDeref(bufH);
+    ZTGenText(bufP, ZT_PLAIN_LEN);
+    ztPass = 0;
+    ztFail = 0;
+    if (mode == ZT_MODE_BENCH) {
+        ZTDoBench(bufP);
+        ZTLogF("%u failed", ztFail);
+    } else if (mode == ZT_MODE_MEASURE) {
+        ZTDoMeasure(bufP);
+        ZTLogF("%u failed", ztFail);
+    } else if (mode == ZT_MODE_EXTENDED) {
+        ZTDoExtended(bufP);
+    } else if (mode == ZT_MODE_PROFILES) {
+        ZTDoProfiles(bufP);
+        ZTLogF("%u failed", ztFail);
+    } else if (mode == ZT_MODE_GZIP) {
+        ZTDoGzTests(bufP);
+        ZTReport();
+    } else {
+        ZTDoTests(bufP);
+    }
+    /* Separate this run from the next one. */
+    ZTLogF("");
+    MemFree(bufH);
+}
+
+@method ZTProcessClass, MSG_ZT_RUN_TESTS
+{
+    ZTRun(ZT_MODE_TESTS);
+}
+
+@method ZTProcessClass, MSG_ZT_RUN_BENCH
+{
+    ZTRun(ZT_MODE_BENCH);
+}
+
+@method ZTProcessClass, MSG_ZT_RUN_MEASURE
+{
+    ZTRun(ZT_MODE_MEASURE);
+}
+
+@method ZTProcessClass, MSG_ZT_RUN_EXTENDED
+{
+    ZTRun(ZT_MODE_EXTENDED);
+}
+
+@method ZTProcessClass, MSG_ZT_RUN_GZIP
+{
+    ZTRun(ZT_MODE_GZIP);
+}
+
+/* No 25 KiB codec test buffer is needed for memory backend tests. */
+@method ZTProcessClass, MSG_ZT_RUN_MEMORY
+{
+    FilePushDir();
+    FileSetStandardPath(SP_DOCUMENT);
+    FileDelete(ZT_LOG_NAME);
+    FilePopDir();
+    ztPass = 0;
+    ztFail = 0;
+    ZTDoMemoryTests();
+    ZTLogF("");
+}
+
+@method ZTProcessClass, MSG_ZT_RUN_PROFILES
+{
+    ZTRun(ZT_MODE_PROFILES);
+}

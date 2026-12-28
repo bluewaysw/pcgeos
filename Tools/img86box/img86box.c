@@ -1429,7 +1429,7 @@ InstallDosFiles(int created)
 	strcat(config, "DEVICE=C:\\FDOS\\UDVD2.SYS /D:GEOSCD01\r\n");
     }
     strcat(config,
-	   "FILES=60\r\nBUFFERS=20\r\nLASTDRIVE=Z\r\n"
+	   "FILES=120\r\nBUFFERS=20\r\nLASTDRIVE=Z\r\n"
 	   "SHELL=C:\\COMMAND.COM C:\\ /E:1024 /P\r\n");
     WriteImageText("0:/CONFIG.SYS", config);
     /* make sure a template FDCONFIG.SYS cannot take precedence */

@@ -248,24 +248,11 @@ notFax:
 	pop	cx
 
 	;
-	; The EDIT & DELETE are enabled if the printer is a local printer
-	;
-	cmp	cx, GIGS_NONE
-	je	gotSelection
-
-	push	cx
-	mov	cx, PDT_ALL		; get locals only (CX is nonzero)
-	CheckHack <PDT_ALL eq -1>
-	call	SpoolGetNumPrinters
-	pop	cx
-	cmp	cx, ax
-	jb	gotSelection
-	mov	cx, GIGS_NONE
-
-gotSelection:
-	;
-	; Delete & Edit are only available on printer-type devices
-	; if we don't support multiple types of drivers
+	; EDIT & DELETE are enabled for every printer in the list. With
+	; layered INI files the list holds the factory printers and the
+	; local printers, and both can be edited and deleted (a deleted
+	; factory printer goes to "printers.disabled"). The local count
+	; in the primary INI file does not tell which entries are local.
 	;
 	mov	si, offset PrinterUI:PrinterEdit
 	call	PrinterEnableDisable
