@@ -3,32 +3,60 @@
  * For conditions of distribution and use, see copyright notice in zlib.h 
  */
 
-/* @(#) $Id$ */
+/* Modified for PC/GEOS. */
 
 #include "zutil.h"
 
-// struct internal_state      {int dummy;}; /* for buggy compilers */
 
-#ifndef STDC
-extern void exit OF((int));
-#endif
+/* Error texts in fixed data: the returned pointers can escape a movable */
+/* code resource. The texts are characters in one struct, not a table of */
+/* far pointers: the offsets are constants and need no relocations. */
+static struct ZErrorStrings {
+    char dict[sizeof("need dictionary")];
+    char end[sizeof("stream end")];
+    char empty[sizeof("")];
+    char file[sizeof("file error")];
+    char stream[sizeof("stream error")];
+    char data[sizeof("data error")];
+    char memory[sizeof("insufficient memory")];
+    char buffer[sizeof("buffer error")];
+    char version[sizeof("incompatible version")];
+} zmessages = {
+    "need dictionary",
+    "stream end",
+    "",
+    "file error",
+    "stream error",
+    "data error",
+    "insufficient memory",
+    "buffer error",
+    "incompatible version",
+};
 
-const char *z_errmsg[10] = {
-"need dictionary",     /* Z_NEED_DICT       2  */
-"stream end",          /* Z_STREAM_END      1  */
-"",                    /* Z_OK              0  */
-"file error",          /* Z_ERRNO         (-1) */
-"stream error",        /* Z_STREAM_ERROR  (-2) */
-"data error",          /* Z_DATA_ERROR    (-3) */
-"insufficient memory", /* Z_MEM_ERROR     (-4) */
-"buffer error",        /* Z_BUF_ERROR     (-5) */
-"incompatible version",/* Z_VERSION_ERROR (-6) */
-""};
+/* Version string in fixed data, for the same reason */
+static char zversion[] = ZLIB_VERSION;
 
+/* Offset of each error text in zmessages, by index Z_NEED_DICT - err */
+static const unsigned char zmsg_offsets[10] = {
+    offsetof(struct ZErrorStrings, dict),
+    offsetof(struct ZErrorStrings, end),
+    offsetof(struct ZErrorStrings, empty),
+    offsetof(struct ZErrorStrings, file),
+    offsetof(struct ZErrorStrings, stream),
+    offsetof(struct ZErrorStrings, data),
+    offsetof(struct ZErrorStrings, memory),
+    offsetof(struct ZErrorStrings, buffer),
+    offsetof(struct ZErrorStrings, version),
+    offsetof(struct ZErrorStrings, empty)
+};
 
-const char * ZEXPORT zlibVersion()
+/* The offsets must fit in one byte */
+typedef char ZErrorOffsetFits[(sizeof(struct ZErrorStrings) <= 256) ? 1 : -1];
+
+/* Return the zlib version string */
+const char * ZEXPORT zlibVersion(void)
 {
-    return ZLIB_VERSION;
+    return zversion;
 }
 
 #ifdef DEBUG
@@ -38,232 +66,155 @@ const char * ZEXPORT zlibVersion()
 #  endif
 int z_verbose = verbose;
 
-void z_error (m)
-    char *m;
+/* Write a debug message and stop the program (host DEBUG build only) */
+void z_error(char *m)
 {
     fprintf(stderr, "%s\n", m);
     exit(1);
 }
 #endif
 
-/* exported to allow conversion of error code to string for compress() and
- * uncompress()
- */
-const char * ZEXPORT zError(err)
-    int err;
+/* Convert an error code to a text, e.g. for the result of compress() and */
+/* uncompress(). An unknown code gives an empty text. */
+const char * ZEXPORT zError(int err)
 {
-    return ERR_MSG(err);
+    unsigned index;
+    if (err < Z_VERSION_ERROR || err > Z_NEED_DICT) index = 9;
+    else index = Z_NEED_DICT - err;
+    return (const char *)&zmessages + zmsg_offsets[index];
 }
 
 
 #ifndef HAVE_MEMCPY
 
-void zmemcpy(dest, source, len)
-    Bytef* dest;
-    const Bytef* source;
-    uInt  len;
+/* Copy len bytes (only without HAVE_MEMCPY) */
+void zmemcpy(Bytef *dest, const Bytef *source, uInt len)
 {
     if (len == 0) return;
     do {
-        *dest++ = *source++; /* ??? to be unrolled */
+        *dest++ = *source++;
     } while (--len != 0);
 }
 
-int zmemcmp(s1, s2, len)
-    const Bytef* s1;
-    const Bytef* s2;
-    uInt  len;
+/* Compare len bytes: 0 if equal, else -1 or 1 */
+int zmemcmp(const Bytef *s1, const Bytef *s2, uInt len)
 {
     uInt j;
 
-    for (j = 0; j < len; j++) {
+    for (j = 0; j < len; ++j) {
         if (s1[j] != s2[j]) return 2*(s1[j] > s2[j])-1;
     }
     return 0;
 }
 
-void zmemzero(dest, len)
-    Bytef* dest;
-    uInt  len;
+/* Set len bytes to zero */
+void zmemzero(Bytef *dest, uInt len)
 {
     if (len == 0) return;
     do {
-        *dest++ = 0;  /* ??? to be unrolled */
+        *dest++ = 0; 
     } while (--len != 0);
 }
 #endif
 
-#ifdef __TURBOC__
-#ifndef __GEOS__
-#if (defined( __BORLANDC__) || !defined(SMALL_MEDIUM)) && !defined(__32BIT__)
-/* Small and medium model in Turbo C are for now limited to near allocation
- * with reduced MAX_WBITS and MAX_MEM_LEVEL
- */
-#  define MY_ZCALLOC
+/* The default allocation functions zcalloc and zcfree are in ZMEMORY.c */
 
-/* Turbo C malloc() does not allow dynamic allocation of 64K bytes
- * and farmalloc(64K) returns a pointer with an offset of 8, so we
- * must fix the pointer. Warning: the pointer must be put back to its
- * original form in order to free it, use zcfree().
+/* compress.c -- compress a memory buffer
+ * Copyright (C) 1995-1998 Jean-loup Gailly.
+ * For conditions of distribution and use, see copyright notice in zlib.h 
  */
 
-#define MAX_PTR 10
-/* 10*64K = 640K */
+/* Modified for PC/GEOS. */
 
-local int next_ptr = 0;
+/* One-shot API: each buffer of the caller must fit in one segment. */
+/* For larger data, use the streaming API with separate buffers. */
+/* Compress source into dest with the given level. On return, *destLen */
+/* is the compressed size. */
+int ZEXPORT compress2(Bytef *dest, uLongf *destLen,
+                      const Bytef *source, uLong sourceLen, int level)
+{
+    z_stream stream;
+    int err;
 
-typedef struct ptr_table_s {
-    voidpf org_ptr;
-    voidpf new_ptr;
-} ptr_table;
+    if (destLen == Z_NULL)
+        return Z_STREAM_ERROR;
 
-local ptr_table table[MAX_PTR];
-/* This table is used to remember the original form of pointers
- * to large buffers (64K). Such pointers are normalized with a zero offset.
- * Since MSDOS is not a preemptive multitasking OS, this table is not
- * protected from concurrent access. This hack doesn't work anyway on
- * a protected system like OS/2. Use Microsoft C instead.
+    /* Check before accessing or narrowing the buffer lengths. */
+    if ((uLong)(uInt)sourceLen != sourceLen ||
+        (uLong)(uInt)*destLen != *destLen)
+        return Z_BUF_ERROR;
+
+    stream.next_in = (Bytef *)source;
+    stream.avail_in = (uInt)sourceLen;
+    stream.next_out = dest;
+    stream.avail_out = (uInt)*destLen;
+    stream.zalloc = (alloc_func)0;
+    stream.zfree = (free_func)0;
+    stream.opaque = (voidpf)0;
+
+    err = deflateInit(&stream, level);
+    if (err != Z_OK)
+        return err;
+
+    err = deflate(&stream, Z_FINISH);
+    if (err != Z_STREAM_END) {
+        deflateEnd(&stream);
+        return err == Z_OK ? Z_BUF_ERROR : err;
+    }
+
+    *destLen = stream.total_out;
+    return deflateEnd(&stream);
+}
+
+/* Compress with the default level */
+int ZEXPORT compress(Bytef *dest, uLongf *destLen,
+                     const Bytef *source, uLong sourceLen)
+{
+    return compress2(dest, destLen, source, sourceLen, Z_DEFAULT_COMPRESSION);
+}
+
+/* uncompr.c -- decompress a memory buffer
+ * Copyright (C) 1995-1998 Jean-loup Gailly.
+ * For conditions of distribution and use, see copyright notice in zlib.h 
  */
 
-voidpf zcalloc (voidpf opaque, unsigned items, unsigned size)
+/* Modified for PC/GEOS. */
+
+/* One-shot API: each buffer of the caller must fit in one segment. */
+/* For larger data, use the streaming API with separate buffers. */
+/* Decompress source into dest. On return, *destLen is the size of the data. */
+int ZEXPORT uncompress(Bytef *dest, uLongf *destLen,
+                       const Bytef *source, uLong sourceLen)
 {
-    voidpf buf = opaque; /* just to make some compilers happy */
-    ulg bsize = (ulg)items*size;
+    z_stream stream;
+    int err;
 
-    /* If we allocate less than 65520 bytes, we assume that farmalloc
-     * will return a usable pointer which doesn't have to be normalized.
-     */
-    if (bsize < 65520L) {
-        buf = farmalloc(bsize);
-        if (*(ush*)&buf != 0) return buf;
-    } else {
-        buf = farmalloc(bsize + 16L);
-    }
-    if (buf == NULL || next_ptr >= MAX_PTR) return NULL;
-    table[next_ptr].org_ptr = buf;
+    if (destLen == Z_NULL)
+        return Z_STREAM_ERROR;
 
-    /* Normalize the pointer to seg:0 */
-    *((ush*)&buf+1) += ((ush)((uch*)buf-0) + 15) >> 4;
-    *(ush*)&buf = 0;
-    table[next_ptr++].new_ptr = buf;
-    return buf;
-}
+    /* Check before accessing or narrowing the buffer lengths. */
+    if ((uLong)(uInt)sourceLen != sourceLen ||
+        (uLong)(uInt)*destLen != *destLen)
+        return Z_BUF_ERROR;
 
-void  zcfree (voidpf opaque, voidpf ptr)
-{
-    int n;
-    if (*(ush*)&ptr != 0) { /* object < 64K */
-        farfree(ptr);
-        return;
-    }
-    /* Find the original pointer */
-    for (n = 0; n < next_ptr; n++) {
-        if (ptr != table[n].new_ptr) continue;
+    stream.next_in = (Bytef *)source;
+    stream.avail_in = (uInt)sourceLen;
+    stream.next_out = dest;
+    stream.avail_out = (uInt)*destLen;
+    stream.zalloc = (alloc_func)0;
+    stream.zfree = (free_func)0;
+    stream.opaque = (voidpf)0;
 
-        farfree(table[n].org_ptr);
-        while (++n < next_ptr) {
-            table[n-1] = table[n];
-        }
-        next_ptr--;
-        return;
-    }
-    ptr = opaque; /* just to make some compilers happy */
-    Assert(0, "zcfree: ptr not found");
-}
-#endif
-#endif /* __GEOS__ */
-#endif /* __TURBOC__ */
+    err = inflateInit(&stream);
+    if (err != Z_OK)
+        return err;
 
-
-#if defined(M_I86) && !defined(__32BIT__) && !defined(__GEOS__)
-/* Microsoft C in 16-bit mode */
-
-#  define MY_ZCALLOC
-
-#if (!defined(_MSC_VER) || (_MSC_VER <= 600))
-#  define _halloc  halloc
-#  define _hfree   hfree
-#endif
-
-voidpf zcalloc (voidpf opaque, unsigned items, unsigned size)
-{
-    if (opaque) opaque = 0; /* to make compiler happy */
-    return _halloc((long)items, size);
-}
-
-void  zcfree (voidpf opaque, voidpf ptr)
-{
-    if (opaque) opaque = 0; /* to make compiler happy */
-    _hfree(ptr);
-}
-
-#endif /* MSC */
-
-
-/* Special calloc for GEOS.  If calloc fails, sleep for a bit and retry
- * a couple of times before giving up entirely.
- */
-#ifdef __GEOS__
-
-#include <timer.h>
-
-#define MY_ZCALLOC
-
-voidpf zcalloc (opaque, items, size)
-    voidpf opaque;
-    unsigned items;
-    unsigned size;
-{
-    unsigned retries = 10;	/* retry for at most five seconds */
-    voidpf mem;
-
-    if (opaque) items += size - size; /* make compiler happy */
-    while (1)
-    {
-	if ((mem = (voidpf)calloc(items, size)) != NULL)
-	    break;
-	if (--retries)
-	    TimerSleep(30);	/* sleep for half a second */
-	else
-	    break;
+    err = inflate(&stream, Z_FINISH);
+    if (err != Z_STREAM_END) {
+        inflateEnd(&stream);
+        return err == Z_OK ? Z_BUF_ERROR : err;
     }
 
-    return (voidpf)mem;
+    *destLen = stream.total_out;
+    return inflateEnd(&stream);
 }
-
-void  zcfree (opaque, ptr)
-    voidpf opaque;
-    voidpf ptr;
-{
-    free(ptr);
-    if (opaque) return; /* make compiler happy */
-}
-
-#endif /* __GEOS__ */
-
-
-#ifndef MY_ZCALLOC /* Any system without a special alloc function */
-
-#ifndef STDC
-extern voidp  calloc OF((uInt items, uInt size));
-extern void   free   OF((voidpf ptr));
-#endif
-
-voidpf zcalloc (opaque, items, size)
-    voidpf opaque;
-    unsigned items;
-    unsigned size;
-{
-    if (opaque) items += size - size; /* make compiler happy */
-    return (voidpf)calloc(items, size);
-}
-
-void  zcfree (opaque, ptr)
-    voidpf opaque;
-    voidpf ptr;
-{
-    free(ptr);
-    if (opaque) return; /* make compiler happy */
-}
-
-#endif /* MY_ZCALLOC */

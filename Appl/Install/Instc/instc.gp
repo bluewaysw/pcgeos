@@ -3,14 +3,14 @@
 #       (c) by RABE-Soft 10/96 - 05/2023
 #**************************************************************************
 
-# Name der Applikation f?r glue und swat
+# Name of the Applikation for glue and swat
 
 name ICreat.app
 
 # Name for GeoManager
 
 longname "Install Creator"
-usernotes "English FreeGEOS Version 6.1.0"
+usernotes "English FreeGEOS Version 6.1.1"
 # spezifiziert den Applikations-typ
 
 type appl, process, single

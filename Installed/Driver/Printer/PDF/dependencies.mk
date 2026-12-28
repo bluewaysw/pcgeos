@@ -39,4 +39,4 @@ pdfManager.eobj: printcomInclude.def geos.def heap.def geode.def \
                 Color/colorGetFormat.asm Color/colorSetNone.asm \
                 pdfJob.asm pdfPDL.asm pdfInfo.asm pdfDriverInfo.asm
 
-pdfEC.geo pdf.geo : geos.ldf spool.ldf pdf.ldf 
+pdfprnEC.geo pdfprn.geo : geos.ldf spool.ldf pdf.ldf 

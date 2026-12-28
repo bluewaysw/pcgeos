@@ -60,7 +60,8 @@ DESCRIPTION:
 /*
  * Start the process required to open a connection.
  */
-@message void MSG_TCPIP_OPEN_CONNECTION(word connection = cx);
+@message void MSG_TCPIP_OPEN_CONNECTION(word connection = cx,
+					word timeout = dx);
 
 /*
  * Start the process to close a connection.
@@ -144,6 +145,8 @@ DESCRIPTION:
 SYNOPSIS:	Start the process required to open a connection.
 
 PASS:		connection	= handle of connection to open
+		timeout		= time to wait for the peer, in ticks
+				  (-1 for the default)
 
 RETURN:		nothing
 
@@ -180,6 +183,14 @@ REVISION HISTORY:
 	    tcb->iss =  ((dword)tcb ^ (word)TimerGetCount()) & 0x7fffffff;
 	    tcp_sendseqinit(tcb);
 	    tcb->t_timer[TCPT_KEEP] = TCPTV_KEEP_INIT;
+
+	    /*
+	     *  Give up earlier if the caller wants it.  One interval more,
+	     *  because the current interval has already started.
+	     */
+	    if (timeout / TCPIP_TIMEOUT_INTERVAL + 1 < TCPTV_KEEP_INIT)
+		tcb->t_timer[TCPT_KEEP] =
+		    timeout / TCPIP_TIMEOUT_INTERVAL + 1;
 
 	    /*
 	     * Let TcpOutput take over from here.

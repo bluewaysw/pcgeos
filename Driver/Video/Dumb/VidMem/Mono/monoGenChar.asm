@@ -1372,8 +1372,8 @@ CharLarge label near
 	jz	CL_skipClustered	
 	InitDitherIndex bp
 	mov	cs:[CL_ditherBase], bp		
-	mov	bp, bx				
 CL_skipClustered:	
+	mov	bp, bx			; bp <- pattern index for both dither modes
 
 
 BIT <	mov	dl,ch			;line count			>

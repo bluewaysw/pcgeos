@@ -13,7 +13,8 @@ pdfRaster.eobj: geos.h ec.h heap.h graphics.h fontID.h font.h color.h \
 pdfShape.obj \
 pdfShape.eobj: pdfWriter.h geos.h graphics.h fontID.h font.h color.h
 pdfWriter.obj \
-pdfWriter.eobj: pdfWriter.h geos.h pdfFont.h resource.h
+pdfWriter.eobj: pdfWriter.h geos.h pdfFont.h heap.h zlib.h zconf.h file.h \
+                ec.h resource.h
 pdfFont.obj \
 pdfFont.eobj: geos.h heap.h file.h font.h fontID.h graphics.h color.h \
                 Ansi/string.h pdfFont.h pdfWriter.h \
@@ -22,6 +23,7 @@ pdfStream.obj \
 pdfStream.eobj: geos.def resource.def heap.def graphics.def fontID.def \
                 font.def color.def Internal/gstate.def lmem.def \
                 Internal/tmatrix.def Internal/fontDr.def driver.def \
-                file.def char.def ec.def Internal/streamDr.def
+                file.def char.def Internal/threadIn.def ec.def \
+                Internal/streamDr.def
 
-pdfEC.geo pdf.geo : geos.ldf ansic.ldf 
+pdfEC.geo pdf.geo : geos.ldf ansic.ldf zlib.ldf 

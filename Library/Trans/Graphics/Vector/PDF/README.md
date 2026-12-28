@@ -6,6 +6,10 @@ The PDF printer writes PDF 1.5 directly from GEOS GStrings through the
 standard spooler. It uses no PostScript or host converter. Output is streamed;
 there is no page buffer and no seek on the destination.
 
+The backend uses zlib to compress page content, embedded TrueType fonts and
+Unicode maps. This also compresses the ASCIIHex images in the page content.
+The printer reports a job error if it cannot allocate the compressor.
+
 ## Integration
 
 The core under Library/Trans/Graphics/Vector/PDF is a printer backend,
@@ -14,9 +18,9 @@ points and format information required by ImpEx. A future ImpEx export
 adapter can reuse the core but must supply transfer VM GString loading,
 page setup, file/stream output and cleanup.
 
-The backend is pdf.lib in SYSTEM; the driver is pdf.drvr in SYSTEM/PRINTER.
-Both installed files are named pdf.geo (pdfec.geo for EC). Publish the
-backend's pdf.ldf with pmake lib before linking the printer driver.
+The backend is pdf.lib in SYSTEM (pdf.geo or pdfec.geo). The driver is
+pdfprn.drvr in SYSTEM/PRINTER (pdfprn.geo or pdfprnec.geo).
+Publish the backend's pdf.ldf with pmake lib before linking the printer driver.
 The interface is declared in Include/pdf.def:
 
 PDFCREATE starts a job with a stream token/strategy and page dimensions.
@@ -163,4 +167,4 @@ permission combinations, allocation/read/write failures, reuse and limits.
 The test verifies raw embedded bytes, stream lengths and free xref chains,
 then uses Poppler to render and extract text. It removes its temporary output.
 The host fixtures do not measure GEOS runtime memory or before/after PDF sizes.
-Compression, font subsetting and DBCS remain outside this change.
+Font subsetting and DBCS remain outside this change.
