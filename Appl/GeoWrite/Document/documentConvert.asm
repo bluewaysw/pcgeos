@@ -114,14 +114,22 @@ else
 	mov	ax, fileHandle
 	mov	transferParams.CTP_vmFile, ax
 	mov	transferParams.CTP_pasteFrame, 0
+
+	push	si, bp				;save document chunk, locals
 	movdw	bxsi, convertParams.COGWP_mainObj
+	lea	bp, transferParams		;ss:bp = CommonTransferParams
+	mov	dx, size CommonTransferParams
 	mov	ax, MSG_VIS_TEXT_REPLACE_WITH_TEXT_TRANSFER_FORMAT
-	clr	di
+	mov	di, mask MF_FIXUP_DS
 	call	ObjMessage
+	pop	si, bp				;*ds:si = document
+
+	push	bp				;clr bp would lose our locals
 	mov	bx, fileHandle
 	mov	ax, mapBlock
-	clr	bp
+	clr	bp				;ax:bp = VM chain to free
 	call	VMFreeVMChain
+	pop	bp
 	jmp	unsuspendCommon
 
 oldDocument:
