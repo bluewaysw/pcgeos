@@ -401,7 +401,10 @@ drawTab:
 	test	ds:[di].OLBI_specState, mask OLBSS_SELECTED
 	jz	notSelected
 
-	add	al, NUM_TAB_STYLES
+	;
+	; Each state has the same number of entries after the dummy.
+	;
+		add	al, (length folderTabRegionTable - 1) / 2
 
 notSelected:
 	shl	al, 1			; word-sized table entries

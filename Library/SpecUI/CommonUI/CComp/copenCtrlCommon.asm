@@ -837,6 +837,10 @@ if (_MOTIF or _ISUI) and ALLOW_TAB_ITEMS
 	call	ObjVarFindData
 	jnc	noRaisedFrame
 
+	;
+	; Keep the GState handle for the control moniker.
+	;
+		push	bp
 	mov	di, bp					;di <- GState
 	mov	bp, {GenRaisedFrameInfo}ds:[bx]	     ;bp <- GenRaisedFrameInfo
 	;
@@ -844,7 +848,7 @@ if (_MOTIF or _ISUI) and ALLOW_TAB_ITEMS
 	;
 	mov	ax, C_WHITE
 	call	GrSetLineColor
-	call	VisGetBounds
+		call	OpenGetLineBounds
 
 	test	bp, mask GRFI_TOP
 	jz	noTopLine
@@ -901,6 +905,7 @@ elseif _ISUI
 	call	GrDrawVLine
 endif
 noRightLine:
+		pop	bp
 
 	jmp	raisedFrameDone
 

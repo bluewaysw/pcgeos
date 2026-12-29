@@ -1299,7 +1299,7 @@ CreateTableIndex	proc	near
 
 	test	bh, mask OLBSS_SELECTED
 	jz	finishIndex		; item selected ?
-	add	al, NUM_TAB_STYLES
+		add	al, (length outlineTabRegionTable - 1) / 2
 	
 finishIndex:
 	shl	al, 1			; multiply by 2
@@ -1311,7 +1311,7 @@ finishIndex:
 checkIfLast:
 	test	ds:[di].VI_link.chunk, LP_IS_PARENT
 	jz	finishIndex		; last item in item group ?
-	add	al, NUM_TAB_STYLES
+		add	al, (length outlineTabRegionTable - 1) / 2
 	jmp	finishIndex
 
 CreateTableIndex	endp
@@ -1760,7 +1760,10 @@ done::
 	; return values
 	;
 	pop	bx
-	and	bh, mask OLBSS_SELECTED			;bx <- non-zero if sel
+	;
+	; Exclude the geometry flags in BL from the selection result.
+	;
+		and	bx, (mask OLBSS_SELECTED) shl 8	;bx <- non-zero if sel
 	mov	ax, (CF_INDEX shl 8) or C_BLACK
 
 	.leave
