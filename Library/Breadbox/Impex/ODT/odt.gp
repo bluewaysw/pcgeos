@@ -25,10 +25,9 @@ longname "ODT Translator"
 # Token: four characters plus a number identify the geode in the system.
 # TLTX is used by the text translators (like RTF/DOCX).
 tokenchars "TLTX"
-# Token ID 16482 (DOCX translator: 16481): checked against all .gp files in
-# the tree, no collision. As the token ID is the manufacturer ID, the
-# maintainers are asked to confirm these values (see the PR description).
-tokenid 16482
+# Token ID = manufacturer ID of the author (JMGeithain). The DOCX and ODT
+# translators share the token, as RTF and WinWord8 do (TLTX/16431).
+tokenid 16506
 
 # A library with a single instance for all callers. So its state in global
 # variables (zipGlobal, sinkGlobal, style tables) is only safe for one

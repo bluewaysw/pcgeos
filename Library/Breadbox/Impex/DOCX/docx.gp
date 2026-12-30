@@ -24,10 +24,9 @@ name docx.lib
 # system.
 longname "DOCX Translator"
 tokenchars "TLTX"
-# Token ID 16481 (ODT translator: 16482): checked against all .gp files in
-# the tree, no collision. As the token ID is the manufacturer ID, the
-# maintainers are asked to confirm these values (see the PR description).
-tokenid 16481
+# Token ID = manufacturer ID of the author (JMGeithain). The DOCX and ODT
+# translators share the token, as RTF and WinWord8 do (TLTX/16431).
+tokenid 16506
 
 # A library with a single instance: the translator keeps its state in static
 # variables (imptproc.goc) and must not run more than once at a time.
