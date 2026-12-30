@@ -426,11 +426,15 @@ DWP <	push	ax							>
 
 	call	GetFirstArticle		;bxsi = article
 	mov	ax, MSG_VIS_TEXT_CREATE_TRANSFER_FORMAT
-	mov	di, mask MF_CALL or mask MF_STACK
+	mov	di, mask MF_CALL or mask MF_STACK or mask MF_FIXUP_DS
 	call	ObjMessage			;ax = vm block
 	add	sp, size CommonTransferParams
 	pop	si
 	pop	bx				;bx = file
+
+	; Add the header and footer
+
+	call	AddHeaderFooterInfo
 
 	; Lock down the TextTransferBlockHeader, and add a block that contains
 	; the page setup information.
@@ -473,6 +477,10 @@ DWP <	push	ax							>
 	mov	ax, ds:[di].SAE_columnSpacing
 	mov	es:PSI_columnSpacing, ax
 
+	mov	ax, ds:[di].SAE_ruleWidth
+	call	RuleWidthToPoints
+	mov	es:PSI_ruleWidth, ax
+
 	mov	ax, ds:[di].SAE_leftMargin
 	mov	es:PSI_leftMargin, ax
 
@@ -511,6 +519,360 @@ DWP <	call	ReEnableTextTransferLimit				>
 	GOTO	ObjCallSuperNoLock
 
 WriteDocumentExport	endm
+
+COMMENT @----------------------------------------------------------------------
+
+FUNCTION:	RuleWidthToPoints
+
+DESCRIPTION:	Convert a column rule width to the units used by PageSetupInfo
+
+CALLED BY:	WriteDocumentExport, AddHeaderFooterInfo
+
+PASS:
+	ax - rule width (points * 8, 0 for no rules)
+
+RETURN:
+	ax - rule width (points), rounded up so that a thin rule does not vanish
+
+DESTROYED:
+	none
+
+------------------------------------------------------------------------------@
+RuleWidthToPoints	proc	near
+	add	ax, 7
+	shr	ax
+	shr	ax
+	shr	ax
+	ret
+RuleWidthToPoints	endp
+
+COMMENT @----------------------------------------------------------------------
+
+FUNCTION:	AddHeaderFooterInfo
+
+DESCRIPTION:	Add the header and footer to the transfer format that is
+		being exported, so that translation libraries can write them
+
+CALLED BY:	WriteDocumentExport
+
+PASS:
+	*ds:si - document object
+	bx - transfer file
+	ax - vm block of the TextTransferBlockHeader of the main text
+
+RETURN:
+	TTBH_headerFooter - set (left at 0 if there is no header and footer)
+	ds - fixed up
+
+DESTROYED:
+	none
+
+PSEUDO CODE/STRATEGY:
+	A document can have several sections, each with its own header and
+	footer.  We pass on those of the section with most of the text; the
+	first section is often just a title page without any.
+
+	The header and footer are GrObj text objects on the master page of
+	the section.  They create their transfer format just like the main
+	text does.
+
+------------------------------------------------------------------------------@
+AddHeaderFooterInfo	proc	near
+transferBlock	local	word	push	ax
+transferFile	local	word	push	bx
+masterPage	local	word
+headerObj	local	optr
+footerObj	local	optr
+info		local	HeaderFooterInfo
+	uses	ax, bx, cx, dx, si, di, es
+	.enter
+
+	; start out with an empty HeaderFooterInfo on the stack
+
+	segmov	es, ss
+	lea	di, info
+	mov	cx, size HeaderFooterInfo
+	clr	al
+	rep	stosb
+	mov	info.HFI_meta.VMCT_meta.VMCL_next, VM_CHAIN_TREE
+	mov	info.HFI_meta.VMCT_offset, offset HFI_header
+	mov	info.HFI_meta.VMCT_count, 2
+
+	; get the page setup of the main section
+
+	call	FindMainSection			;ax = section
+	mov	info.HFI_section, ax
+	call	LockMapBlockES
+	movdw	info.HFI_pageSetup.PSI_pageSize, es:MBH_pageSize, cx
+	mov	cx, es:MBH_pageInfo
+	mov	info.HFI_pageSetup.PSI_layout, cx
+	call	SectionArrayEToP_ES		;es:di = SectionArrayElement
+	mov	ax, es:[di].SAE_numColumns
+	mov	info.HFI_pageSetup.PSI_numColumns, ax
+	mov	ax, es:[di].SAE_columnSpacing
+	mov	info.HFI_pageSetup.PSI_columnSpacing, ax
+	mov	ax, es:[di].SAE_ruleWidth
+	call	RuleWidthToPoints
+	mov	info.HFI_pageSetup.PSI_ruleWidth, ax
+	mov	ax, es:[di].SAE_leftMargin
+	mov	info.HFI_pageSetup.PSI_leftMargin, ax
+	mov	ax, es:[di].SAE_topMargin
+	mov	info.HFI_pageSetup.PSI_topMargin, ax
+	mov	ax, es:[di].SAE_rightMargin
+	mov	info.HFI_pageSetup.PSI_rightMargin, ax
+	mov	ax, es:[di].SAE_bottomMargin
+	mov	info.HFI_pageSetup.PSI_bottomMargin, ax
+	mov	ax, es:[di].SAE_masterPages[0]
+	mov	masterPage, ax
+	call	VMUnlockES
+
+	; find the header and footer objects on the master page
+
+	mov	ax, masterPage
+	call	WriteVMBlockToMemBlock
+	mov_tr	bx, ax				;bx = master page block
+	call	ObjLockObjBlock
+	mov	es, ax
+	movdw	headerObj, es:[MPBH_header], ax
+	movdw	footerObj, es:[MPBH_footer], ax
+	call	MemUnlock
+
+	; convert the vm block handles to memory handles
+
+	mov	ax, headerObj.handle
+	tst	ax
+	jz	haveHeader
+	call	WriteVMBlockToMemBlock
+	mov	headerObj.handle, ax
+haveHeader:
+	mov	ax, footerObj.handle
+	tst	ax
+	jz	haveFooter
+	call	WriteVMBlockToMemBlock
+	mov	footerObj.handle, ax
+haveFooter:
+
+	; let them create their transfer format
+
+	push	si
+	movdw	axsi, headerObj
+	mov	cx, transferFile
+	lea	di, info.HFI_headerBounds
+	call	CreateHdrFtrTransferFormat	;ax = vm block or 0
+	mov	info.HFI_header.high, ax
+	movdw	axsi, footerObj
+	mov	cx, transferFile
+	lea	di, info.HFI_footerBounds
+	call	CreateHdrFtrTransferFormat	;ax = vm block or 0
+	mov	info.HFI_footer.high, ax
+	pop	si
+
+	or	ax, info.HFI_header.high
+	jz	done				;neither has any text
+
+	; copy the HeaderFooterInfo to the transfer file
+
+	mov	bx, transferFile
+	clr	ax				;no user id
+	mov	cx, size HeaderFooterInfo
+	call	VMAlloc				;ax = vm block
+	push	ax
+	push	bp, ds, si
+	segmov	ds, ss
+	lea	si, info
+	call	VMLock
+	mov	es, ax				;es = new block
+	clr	di
+	mov	cx, size HeaderFooterInfo
+	rep	movsb
+	call	VMDirty
+	call	VMUnlock
+	pop	bp, ds, si
+	pop	cx				;cx = HeaderFooterInfo block
+
+	; and link it to the header of the main text
+
+	mov	ax, transferBlock
+	push	bp
+	call	VMLock
+	mov	es, ax
+	mov	es:[TTBH_headerFooter].high, cx
+	clr	es:[TTBH_headerFooter].low
+	call	VMDirty
+	call	VMUnlock
+	pop	bp
+done:
+	.leave
+	ret
+AddHeaderFooterInfo	endp
+
+COMMENT @----------------------------------------------------------------------
+
+FUNCTION:	CreateHdrFtrTransferFormat
+
+DESCRIPTION:	Create a text transfer format for a header or footer
+
+CALLED BY:	AddHeaderFooterInfo
+
+PASS:
+	ds - document object block (fixed up only)
+	^lax:si - header or footer object, ax = 0 if none
+	cx - transfer file
+	ss:di - Rectangle to fill in
+
+RETURN:
+	ax - vm block of TextTransferBlockHeader, or 0 if there is no text
+	Rectangle - bounds of the object on the page
+	ds - fixed up
+
+DESTROYED:
+	bx, cx, dx, si, di
+
+------------------------------------------------------------------------------@
+CreateHdrFtrTransferFormat	proc	near	uses	bp
+	.enter
+
+	tst	ax
+	LONG jz	done
+	mov_tr	bx, ax				;^lbx:si = header or footer
+
+	; get the position of the frame on the page
+
+	push	cx				;save transfer file
+	push	di				;save Rectangle
+	sub	sp, size PointDWFixed
+	mov	bp, sp
+	mov	dx, size PointDWFixed
+	mov	ax, MSG_GO_GET_POSITION
+	mov	di, mask MF_CALL or mask MF_STACK or mask MF_FIXUP_DS
+	call	ObjMessage
+	mov	bp, sp
+	mov	ax, ss:[bp].PDF_x.DWF_int.low
+	mov	dx, ss:[bp].PDF_y.DWF_int.low
+	add	sp, size PointDWFixed
+	pop	di
+	push	di
+	mov	ss:[di].R_left, ax
+	mov	ss:[di].R_top, dx
+
+	mov	ax, MSG_GO_GET_SIZE
+	mov	di, mask MF_CALL or mask MF_FIXUP_DS
+	call	ObjMessage			;dxcx = width, bpax = height
+	pop	di
+	add	dx, ss:[di].R_left
+	mov	ss:[di].R_right, dx
+	add	bp, ss:[di].R_top
+	mov	ss:[di].R_bottom, bp
+
+	; the text itself is in the ward
+
+	mov	ax, MSG_GOVG_GET_VIS_WARD_OD
+	mov	di, mask MF_CALL or mask MF_FIXUP_DS
+	call	ObjMessage			;^lcx:dx = text object
+	movdw	bxsi, cxdx
+	mov	ax, MSG_VIS_TEXT_GET_TEXT_SIZE
+	mov	di, mask MF_CALL or mask MF_FIXUP_DS
+	call	ObjMessage			;dxax = size
+	pop	cx				;cx = transfer file
+	or	ax, dx
+	jz	done				;no text -> return 0
+
+	mov	dx, size CommonTransferParams
+	sub	sp, dx
+	mov	bp, sp
+	clrdw	ss:[bp].CTP_range.VTR_start
+	movdw	ss:[bp].CTP_range.VTR_end, TEXT_ADDRESS_PAST_END
+	clr	ss:[bp].CTP_pasteFrame
+	mov	ss:[bp].CTP_vmFile, cx
+	clr	ss:[bp].CTP_vmBlock
+	mov	ax, MSG_VIS_TEXT_CREATE_TRANSFER_FORMAT
+	mov	di, mask MF_CALL or mask MF_STACK or mask MF_FIXUP_DS
+	call	ObjMessage			;ax = vm block
+	add	sp, size CommonTransferParams
+done:
+	.leave
+	ret
+CreateHdrFtrTransferFormat	endp
+
+COMMENT @----------------------------------------------------------------------
+
+FUNCTION:	FindMainSection
+
+DESCRIPTION:	Find the section with most of the text
+
+CALLED BY:	AddHeaderFooterInfo
+
+PASS:
+	*ds:si - document object
+
+RETURN:
+	ax - section number
+
+DESTROYED:
+	none
+
+PSEUDO CODE/STRATEGY:
+	Add up the characters of the regions of each section.  The regions
+	are in the order of the sections.
+
+	If the first section has more text than fits on a title page, it is
+	considered the main one: its page setup is what the export has always
+	used.
+
+------------------------------------------------------------------------------@
+MAX_TITLE_PAGE_CHARS	equ	200
+
+FindMainSection	proc	near
+mostChars	local	dword
+mainSection	local	word
+	uses	bx, cx, dx, si, di, ds
+	.enter
+
+	call	GetFirstArticle			;^lbx:si = article
+	call	ObjLockObjBlock
+	mov	ds, ax
+
+	clr	ax
+	clrdw	mostChars, ax
+	mov	mainSection, ax
+
+	mov	si, ds:[ArticleRegionArray]	;ds:si = ChunkArrayHeader
+	mov	cx, ds:[si].CAH_count
+	jcxz	done
+	add	si, ds:[si].CAH_offset		;ds:si = first region
+
+sectionLoop:
+	mov	di, ds:[si].VLTRAE_section	;di = section
+	clr	ax, dx				;dxax = characters in section
+regionLoop:
+	adddw	dxax, ds:[si].VLTRAE_charCount
+	add	si, size ArticleRegionArrayElement
+	dec	cx
+	jz	sectionEnd
+	cmp	di, ds:[si].VLTRAE_section
+	je	regionLoop
+sectionEnd:
+	cmpdw	dxax, mostChars
+	jbe	next
+	movdw	mostChars, dxax
+	mov	mainSection, di
+next:
+	tst	di				;first section?
+	jnz	notFirst
+	tst	dx
+	jnz	done				;first section is big enough
+	cmp	ax, MAX_TITLE_PAGE_CHARS
+	ja	done
+notFirst:
+	tst	cx
+	jnz	sectionLoop
+done:
+	call	MemUnlock
+	mov	ax, mainSection
+
+	.leave
+	ret
+FindMainSection	endp
 
 
 if	_DWP

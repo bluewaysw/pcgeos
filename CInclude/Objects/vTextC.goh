@@ -1793,7 +1793,8 @@ typedef struct {
     VMChain	TTBH_styles;
     VMChain	TTBH_names;
     VMChain	TTBH_pageSetup;
-    VMChain	TTBH_reservedVM[10];
+    VMChain	TTBH_headerFooter;	/* HeaderFooterInfo, or 0 if none */
+    VMChain	TTBH_reservedVM[9];
 } TextTransferBlockHeader;
 
 /*
@@ -1813,6 +1814,25 @@ typedef struct {
     word    	PSI_topMargin;	    	/* Points * 8 */
     word    	PSI_bottomMargin;   	/* Points * 8 */
 } PageSetupInfo;
+
+/*
+ *	The following structure is plugged into the TTBH_headerFooter field
+ *	by apps that have headers and footers (e.g. GeoWrite) during an export.
+ *	It is optional: translation libraries must deal with TTBH_headerFooter
+ *	being 0.  If the document has several sections, the header and footer
+ *	are those of the main section, the one that holds most of the text.
+ */
+typedef struct {
+    VMChainTree	HFI_meta;
+    VMChain	HFI_header;		/* TextTransferBlockHeader, */
+    VMChain	HFI_footer;		/* or 0 if there is no such text */
+    word	HFI_section;		/* section these belong to (0 = first) */
+    PageSetupInfo HFI_pageSetup;	/* page setup of that section */
+/* Position of the header and footer frames on the page, in points */
+    Rectangle	HFI_headerBounds;
+    Rectangle	HFI_footerBounds;
+    word	HFI_reserved[8];
+} HeaderFooterInfo;
 
 
 /***************************************************************************/

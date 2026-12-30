@@ -1815,7 +1815,9 @@ TTBH_firstLMem	label	word
     TTBH_names		dword		;vm block handle
     TTBH_pageSetup	dword		;vm block handle
 TTBH_lastLMem	label	word
-    TTBH_reservedVM	dword	10 dup (0)
+    TTBH_headerFooter	dword		;vm block handle (HeaderFooterInfo)
+					; or 0 if none
+    TTBH_reservedVM	dword	9 dup (0)
 TextTransferBlockHeader	ends
 ;
 ;	This is the structure stored in TTBH_pageSetup
@@ -1836,6 +1838,29 @@ PageSetupInfo	struct
 	PSI_topMargin		word
 	PSI_bottomMargin	word
 PageSetupInfo	ends
+;
+;	This is the structure stored in TTBH_headerFooter.  It is supplied by
+;	applications that have headers and footers (e.g. GeoWrite) during an
+;	export, and is optional: translation libraries must deal with
+;	TTBH_headerFooter being 0.
+;
+;	If the document has several sections, the header and footer are those
+;	of the main section, the one that holds most of the text.
+;
+HeaderFooterInfo	struct
+	HFI_meta		VMChainTree
+	HFI_header		dword	;vm block (TextTransferBlockHeader)
+	HFI_footer		dword	;or 0 if there is no such text
+	HFI_section		word	;section these belong to (0 = first)
+	HFI_pageSetup		PageSetupInfo	;page setup of that section
+						;(PSI_meta is not used)
+
+;	Position of the header and footer frames on the page, in points
+
+	HFI_headerBounds	Rectangle
+	HFI_footerBounds	Rectangle
+	HFI_reserved		word	8 dup (0)
+HeaderFooterInfo	ends
 ;---
 
 global	VTFClearSmartQuotes:far
