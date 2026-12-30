@@ -30,9 +30,11 @@
 # und muessen genauso gefiltert werden. So bleibt das
 # Makefile reine mkmf-Ausgabe und muss nicht von Hand
 # korrigiert werden.
-OBJS := $(OBJS:Nodtscan.obj)
-EOBJS := $(EOBJS:Nodtscan.eobj)
-GOBJS := $(GOBJS:Nodtscan.gobj)
+# Ebenso der Export-Kern gwexp.c, gwodt.c und gwutil.c; ihn bindet
+# exptproc.goc ein.
+OBJS := $(OBJS:Nodtscan.obj:Ngwexp.obj:Ngwodt.obj:Ngwutil.obj)
+EOBJS := $(EOBJS:Nodtscan.eobj:Ngwexp.eobj:Ngwodt.eobj:Ngwutil.eobj)
+GOBJS := $(GOBJS:Nodtscan.gobj:Ngwexp.gobj:Ngwodt.gobj:Ngwutil.gobj)
 #include <$(SYSMAKEFILE)>
 # Zusaetzliche Flags fuer den GOC-Compiler: -L odt sagt ihm,
 # zu welcher Library die erzeugten Objekte gehoeren (Name aus

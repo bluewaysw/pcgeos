@@ -76,7 +76,7 @@ resource ASM_FIXED code read-only shared fixed
 
 # Die exportierten Einsprungpunkte, die Impex an der
 # Library aufruft (alle in manager.asm): UI-/Options-Stubs,
-# TransImport (die Arbeit), TransExport (lehnt ab) und
+# TransImport (die Arbeit), TransExport (Export) und
 # TransGetFormat (Dateierkennung am Inhalt). Was hier nicht
 # steht, ist von aussen nicht aufrufbar.
 export TransGetImportUI

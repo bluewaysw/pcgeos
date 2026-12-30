@@ -6,10 +6,11 @@
 GEODE           = docx
 ASM_TO_OBJS     = manager.asm
 UI_TO_RDFS      =
-SRCS            = manager.asm docxscan.c docold.c docold.h docxscan.h\
-                  exptproc.goc olddoc.goc imptproc.goc
-OBJS            = manager.obj docxscan.obj docold.obj exptproc.obj\
-                  olddoc.obj imptproc.obj
+SRCS            = manager.asm docxscan.c gwexp.c gwdocx.c docold.c gwutil.c\
+                  gwexp.h docold.h docxscan.h exptproc.goc olddoc.goc\
+                  imptproc.goc
+OBJS            = manager.obj docxscan.obj gwexp.obj gwdocx.obj docold.obj\
+                  gwutil.obj exptproc.obj olddoc.obj imptproc.obj
 LOBJS           =
 LIBOBJ          = $(DEVEL_DIR)/Include/$(GEODE).ldf
 LIBNAME         = docx

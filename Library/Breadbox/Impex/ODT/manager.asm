@@ -138,9 +138,9 @@ ASM     segment resource
 ; Export-Einsprung: Impex uebergibt DS:SI als Zeiger auf den
 ; ExportFrame. Die beiden Pushes legen ihn als Pascal-Argument
 ; auf den Stack, dann wird DS auf idata gesetzt (GOC-Code
-; erwartet seine globalen Variablen dort) und
-; EXPORTPROCEDURE gerufen, die immer TE_EXPORT_ERROR liefert
-; (siehe exptproc.goc). Das Ergebnis bleibt in DX:AX.
+; erwartet seine globalen Variablen dort) und EXPORTPROCEDURE
+; (exptproc.goc) gerufen, die das ODT schreibt. Das Ergebnis,
+; ein TransError, bleibt in AX.
 TransExport proc far
         uses    es,ds,si,di
         .enter
@@ -332,9 +332,8 @@ ASM_FIXED       ends
 ; eine Tabelle mit einem Eintrag: Zeiger auf Namens- und
 ; Masken-Chunk, ein leerer Objektzeiger (D_OPTR 0, kein
 ; eigenes UI), zwei Nullworte (reserviert, Bedeutung aus der
-; Vorlage uebernommen) und die Faehigkeits-Flags. 08000h
-; heisst nur Import; der RTF-Translator hat 0C000h fuer
-; Import und Export. Das letzte Nullwort beendet die Liste
+; Vorlage uebernommen) und die Faehigkeits-Flags. 0C000h
+; heisst Import und Export (08000h waere nur Import). Das letzte Nullwort beendet die Liste
 ; (keine weiteren Formate). Namens- und Masken-Chunk sind
 ; nullterminierte Zeichenketten: "OpenDocument Text (ODT)"
 ; erscheint im Dialog, "*.odt" filtert die Dateiauswahl.
@@ -345,7 +344,7 @@ InfoResource    segment lmem LMEM_TYPE_GENERAL,mask LMF_IN_RESOURCE
 infoTable       dw      fmt_1_name,fmt_1_mask
                 D_OPTR  0
                 dw      0,0
-                dw      08000h          ; nur Import (RTF: 0C000h = beides)
+                dw      0C000h          ; Import und Export
                 dw      0               ; keine weiteren Formate
 
 fmt_1_name      chunk   char

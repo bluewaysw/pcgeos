@@ -127,11 +127,9 @@ INIT    ends
 ASM     segment resource
         assume cs:ASM
 
-; Export: wird von Impex gerufen, obwohl der Translator nur
-; Import anbietet (siehe InfoResource). Leitet an
-; EXPORTPROCEDURE (exptproc.goc) weiter, die sauber
-; TE_EXPORT_ERROR meldet. DS:SI zeigt auf den ExportFrame
-; und wird als Argument uebergeben.
+; Export: DS:SI zeigt auf den ExportFrame und wird als
+; Argument an EXPORTPROCEDURE (exptproc.goc) uebergeben, die
+; das DOCX schreibt. AX = TransError, wie Impex es erwartet.
 TransExport proc far
         uses    es,ds,si,di
         .enter
@@ -239,21 +237,21 @@ ASM     ends
 ; an der es Translatoren zuordnet. Je Format: Name-Chunk,
 ; Masken-Chunk (Dateimuster), kein UI-Objekt (D_OPTR 0),
 ; zwei Nullworte (reserviert) und die Faehigkeiten: 08000h
-; heisst nur Import (der RTF-Translator hat 0C000h fuer
-; Import und Export). Die Liste endet mit einem Nullwort.
+; heisst nur Import, 0C000h Import und Export. Die Liste endet mit einem Nullwort.
 ; Zwei Formate: DOCX und das alte DOC (Word 97 bis 2003).
 ; Die Reihenfolge ist wichtig, GetFormat (imptproc.goc) liefert
 ; die Nummer: 0 = DOCX, 1 = DOC. Namen und Masken stehen als Chunks
 ; darunter, nullterminiert.
 InfoResource    segment lmem LMEM_TYPE_GENERAL,mask LMF_IN_RESOURCE
 
-; Format 1: "Microsoft Word (DOCX)", Maske *.docx.
+; Format 1: "Microsoft Word (DOCX)", Maske *.doc,
+; Import und Export.
 ; Format 2 darunter: "Microsoft Word (DOC)",
 ; Maske *.doc, Begruendung im Kommentar dort.
 infoTable       dw      fmt_1_name,fmt_1_mask
                 D_OPTR  0
                 dw      0,0
-                dw      08000h          ; nur Import (RTF: 0C000h = beides)
+                dw      0C000h          ; Import und Export
                 dw      fmt_2_name,fmt_2_mask
                 D_OPTR  0
                 dw      0,0
@@ -264,8 +262,12 @@ fmt_1_name      chunk   char
         char    "Microsoft Word (DOCX)",0
 fmt_1_name      endc
 
+; Die Maske liefert beim Export auch die Endung der neuen Datei.
+; Impex laesst dort nur DOS-Namen zu (8.3) und lehnt ".DOCX" ab,
+; darum "*.doc". Am PC in .docx umbenennen, Word erkennt das Format
+; aber auch so.
 fmt_1_mask      chunk   char
-        char    "*.docx",0
+        char    "*.doc",0
 fmt_1_mask      endc
 
 ; Unter DOS (8.3) hat auch eine DOCX-Datei nur die Endung .DOC.

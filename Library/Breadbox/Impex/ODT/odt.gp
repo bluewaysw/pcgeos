@@ -17,7 +17,7 @@
 # Bibliotheks-Abhaengigkeiten, Ressourcen und die exportierten
 # Einsprungpunkte. Der eigentliche Code steht in manager.asm
 # (Einspruenge, InfoResource), imptproc.goc (Import),
-# exptproc.goc (Export-Stub) und odtscan.c (XML-Scanner).
+# exptproc.goc (Export) und odtscan.c (XML-Scanner).
 # Wird odt.lib als SYSTEM/IMPEX/ODT.GEO installiert, findet
 # Impex sie ueber Token und InfoResource.
 name odt.lib

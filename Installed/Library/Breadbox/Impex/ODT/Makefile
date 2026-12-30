@@ -6,8 +6,10 @@
 GEODE           = odt
 ASM_TO_OBJS     = manager.asm
 UI_TO_RDFS      =
-SRCS            = manager.asm odtscan.c odtscan.h imptproc.goc exptproc.goc
-OBJS            = manager.obj odtscan.obj imptproc.obj exptproc.obj
+SRCS            = manager.asm gwexp.c odtscan.c gwutil.c gwodt.c gwexp.h\
+                  odtscan.h exptproc.goc imptproc.goc
+OBJS            = manager.obj gwexp.obj odtscan.obj gwutil.obj gwodt.obj\
+                  exptproc.obj imptproc.obj
 LOBJS           =
 LIBOBJ          = $(DEVEL_DIR)/Include/$(GEODE).ldf
 LIBNAME         = odt

@@ -18,7 +18,8 @@
 # FreeGEOS-Baum ein, wenn es unter Library/Breadbox/Impex/DOCX
 # liegt (neben RTF). Sie zieht die System-Make-Regeln
 # (SYSMAKEFILE) ein, die aus den Quellen (manager.asm,
-# imptproc.goc, exptproc.goc, olddoc.goc, docxscan.c, docold.c) und der Projekt-
+# imptproc.goc, exptproc.goc, olddoc.goc, docxscan.c, docold.c,
+# gwexp.c, gwdocx.c, gwutil.c) und der Projekt-
 # datei docx.gp die Library docx.lib bauen.
 # Der Scanner docxscan.c wird von imptproc.goc per #include
 # direkt eingebunden und darf kein eigenes Objekt werden
@@ -33,9 +34,11 @@
 # korrigiert werden.
 # Fuer docold.c (altes DOC-Format) gilt dasselbe; es wird von
 # olddoc.goc eingebunden.
-OBJS := $(OBJS:Ndocxscan.obj:Ndocold.obj)
-EOBJS := $(EOBJS:Ndocxscan.eobj:Ndocold.eobj)
-GOBJS := $(GOBJS:Ndocxscan.gobj:Ndocold.gobj)
+# Ebenso der Export-Kern gwexp.c, gwdocx.c und gwutil.c; ihn bindet
+# exptproc.goc ein.
+OBJS := $(OBJS:Ndocxscan.obj:Ndocold.obj:Ngwexp.obj:Ngwdocx.obj:Ngwutil.obj)
+EOBJS := $(EOBJS:Ndocxscan.eobj:Ndocold.eobj:Ngwexp.eobj:Ngwdocx.eobj:Ngwutil.eobj)
+GOBJS := $(GOBJS:Ndocxscan.gobj:Ndocold.gobj:Ngwexp.gobj:Ngwdocx.gobj:Ngwutil.gobj)
 #include <$(SYSMAKEFILE)>
 # GOC-Compiler-Flags fuer dieses Projekt: -L docx bindet die
 # Library-Beschreibung docx.gp ein (Name, Token, benoetigte

@@ -25,7 +25,10 @@ exptproc.eobj: geos.h heap.h geode.h resource.h ec.h object.h lmem.h \
                 disk.h drive.h input.h char.h hwr.h win.h uDialog.h \
                 Objects/gInterC.h Objects/Text/tCommon.h stylesh.h \
                 driver.h thread.h print.h Internal/spoolInt.h serialDr.h \
-                parallDr.h hugearr.h fileEnum.h ieCommon.h xlatLib.h
+                parallDr.h hugearr.h fileEnum.h ieCommon.h xlatLib.h \
+                Ansi/string.h Ansi/stdio.h pnglib.h Ansi/stdlib.h zlib.h \
+                zconf.h htmldrv.h product.h math.h htmlfstr.h awatcher.h \
+                htmlprog.h zip.h gwexp.h gwutil.c gwexp.c gwdocx.c
 olddoc.obj \
 olddoc.eobj: stdapp.goh object.goh ui.goh Objects/metaC.goh \
                 Objects/inputC.goh Objects/clipbrd.goh \
@@ -89,8 +92,14 @@ imptproc.eobj: geos.h heap.h geode.h resource.h ec.h object.h lmem.h \
                 unzip.h docxscan.c docold.h
 docxscan.obj \
 docxscan.eobj: Ansi/string.h geos.h docxscan.h
+gwexp.obj \
+gwexp.eobj: gwexp.h gwdocx.c
+gwdocx.obj \
+gwdocx.eobj: gwdocx.c
 docold.obj \
 docold.eobj: Ansi/string.h geos.h docxscan.h docold.h
+gwutil.obj \
+gwutil.eobj: gwexp.h
 manager.obj \
 manager.eobj: stdapp.def geos.def geode.def resource.def ec.def lmem.def \
                 object.def graphics.def fontID.def font.def color.def \
