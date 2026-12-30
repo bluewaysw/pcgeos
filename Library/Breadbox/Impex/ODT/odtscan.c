@@ -14,64 +14,45 @@
  * limitations under the License.
  */
 
-/* Leseanleitung: Diese Datei ist der portable Kern des Imports.
- * Sie liest XML byteweise aus OdtHostReadByte und meldet
- * Absaetze, Textlaeufe und Bilder an die OdtHost*-Funktionen;
- * wer diese Funktionen bereitstellt (GEOS-Teil in imptproc.goc
- * oder Host-Test), steht in odtscan.h. Kein XML-Parser: Der
- * Scanner erkennt Tags am '<', liest bis zum '>' und wertet
- * nur die Tags aus, die er kennt; alles andere wird ignoriert.
- * Dadurch ist der Speicherbedarf konstant, unabhaengig von der
- * Dokumentgroesse - wichtig auf GEOS mit knappem Speicher.
- * Drei Laeufe (Modi) teilen sich dieselbe Tag-Auswertung:
- * MODE_STYLES liest styles.xml und sammelt benannte Stile,
- * MODE_IMAGES ist der Bild-Vorscan ueber content.xml,
- * MODE_DOCUMENT der Hauptpass, der Text meldet und dabei auch
- * die Automatikstile aus content.xml mitliest.
- * Zustand: Die Stiltabellen (styles, listStyles) sind global
- * und ueberleben die Laeufe, weil styles.xml vor content.xml
- * gelesen wird. Der laufende Scan-Zustand (Absatz, Spans,
- * Listen, Tabelle, Bilder) steht in der Scanner-Struktur in
- * scanXml. Text wird in textBuf gesammelt und bei jedem
- * Tag-Wechsel als Lauf gemeldet (flushText).
- */
-/* ODT-Import fuer GeoWrite (FreeGEOS) - Streaming-Scanner fuer
- * content.xml (und styles.xml fuer benannte Stile).
- * Kein XML-Parser noetig: Tags werden einzeln gelesen, unbekannte
- * uebersprungen. Speicherbedarf konstant (Stiltabellen fest).
+/* Overview: this file is the portable core of the import. It reads XML byte by
+ * byte from OdtHostReadByte and reports paragraphs, text runs and images to the
+ * OdtHost* functions, see odtscan.h. It is not an XML parser: it recognises tags
+ * by '<', reads up to '>' and only evaluates the tags it knows; everything else
+ * is ignored. So memory use is constant, whatever the size of the document. Three
+ * passes (modes) share the same evaluation of tags: MODE_STYLES reads styles.xml
+ * and collects named styles, MODE_IMAGES is the pre-scan of content.xml for
+ * images, MODE_DOCUMENT the main pass, which reports text and also reads the
+ * automatic styles in content.xml. The style tables (styles, listStyles) are
+ * global and survive the passes, because styles.xml is read before content.xml.
+ * The state of the current scan (paragraph, spans, lists, table, images) is in
+ * the Scanner structure in scanXml. Text is collected in textBuf and reported as
+ * a run at each tag (flushText). */
+/* ODT import for GeoWrite (FreeGEOS) - streaming scanner for content.xml (and
+ * styles.xml for named styles). No XML parser is needed: tags are read one by
+ * one, unknown ones are skipped. Memory use is constant (fixed style tables).
  *
- * Umfang: Absaetze/Ueberschriften/Spans mit Formatierung, Listen
- * (Aufzaehlung + Nummerierung mit Zaehlern je Liste/Ebene),
- * Tabellen (eine Zeile = ein Absatz, Zellen per Tab getrennt,
- * Tabstopps aus den Spaltenbreiten, Kopfzeile fett) und Bilder
- * (draw:frame/draw:image als Inline-Grafik, Vorscan + Hauptpass).
- */
-/* Nur string.h aus der C-Laufzeit: Der Scanner soll portabel
- * bleiben und auf dem Host genauso laufen wie in GEOS. Alle
- * GEOS-spezifischen Dinge (ZIP, Textobjekt, Bilder) bleiben
- * hinter den OdtHost*-Funktionen in odtscan.h.
- */
+ * Supported: paragraphs/headings/spans with formatting, lists (bullets +
+ * numbering with counters per list/level), tables (one row = one paragraph, cells
+ * separated by tabs, tab stops from the column widths, bold header row) and
+ * images (draw:frame/draw:image as inline graphics, pre-scan + main pass). */
+/* Only string.h from the C runtime: the scanner shall stay portable. Everything
+ * specific to GEOS (ZIP, text object, images) is behind the OdtHost* functions in
+ * odtscan.h. */
 #include <string.h>
 #include "odtscan.h"
 
-/* Die drei Modi von scanXml. Die Zahlenwerte sind frei
- * gewaehlt; wichtig ist nur, dass handleTag und scanXml sie
- * gleich verstehen. MODE_STYLES und MODE_IMAGES melden keinen
- * Text, MODE_DOCUMENT meldet Text und Bilder an der Textstelle.
- */
-/* Scan-Modi */
+/* The three modes of scanXml. MODE_STYLES and MODE_IMAGES do not report text,
+ * MODE_DOCUMENT reports text and images at their position in the text. */
+/* scan modes */
 #define MODE_DOCUMENT 0
 #define MODE_STYLES   1
 #define MODE_IMAGES   2
 
-/* Vorab-Deklarationen, weil GOC (der GEOS-C-Compiler) Funktionen
- * vor ihrer Verwendung deklariert sehen will und sich die
- * Funktionen gegenseitig aufrufen (scanXml ruft handleTag,
- * handleTag ruft beginPara usw.). Scanner wird hier nur als
- * unvollstaendiger Typ deklariert; seine Felder stehen weiter
- * unten, die Zeiger darauf funktionieren schon vorher.
- */
-/* Prototypen (GOC braucht sie vor Verwendung) */
+/* Forward declarations, because GOC wants functions declared before use and the
+ * functions call each other (scanXml calls handleTag, handleTag calls beginPara
+ * etc.). Scanner is only declared as an incomplete type here; its fields follow
+ * further below. */
+/* Prototypes (GOC needs them before use) */
 typedef struct Scanner Scanner;
 int nextByte(Scanner *s);
 void ungetByte(Scanner *s, int c);
@@ -89,22 +70,16 @@ void beginPara(Scanner *s, char *tag, int heading);
 void endPara(Scanner *s);
 void formatListLabel(Scanner *s);
 
-/* ---------- Zeichensatz: Unicode -> GEOS, Tabelle wie DOCX-Import
- * (Werte nach charset.goc des RTF-Translators) ---------- */
-/* Einen Unicode-Codepoint in ein Byte des GEOS-Zeichensatzes
- * umsetzen. GEOS kennt nur 256 Zeichen, ODF-Text ist UTF-8;
- * alles, was es in GEOS nicht gibt, wird zu '?' statt zu
- * verschwinden. Ablauf: ASCII (0x20 bis 0x7E) geht unveraendert
- * durch, Tab/Zeilenumbruch ebenfalls, der Rest steht in der
- * Tabelle unten (lateinische Buchstaben mit Akzenten, Umlaute,
- * typografische Zeichen wie Anfuehrungszeichen und Gedanken-
- * strich). Die Tabelle ist aus dem RTF-Translator uebernommen
- * (charset.goc, wie beim DOCX-Import), nicht selbst erfunden.
- * Codepoint 0 liefert 0 = Zeichen weglassen.
- */
+/* ---------- Character set: Unicode -> GEOS, same table as in the DOCX import
+ * (values from charset.goc of the RTF translator) ---------- */
+/* Convert a Unicode code point into a byte of the GEOS character set. ODF text is
+ * UTF-8; whatever does not exist in GEOS becomes '?' instead of disappearing.
+ * ASCII (0x20 to 0x7E), tab and line end pass unchanged, the rest is in the table
+ * below (accented letters, umlauts, typographic characters such as quotation
+ * marks and dashes). Code point 0 gives 0 = leave out. */
 unsigned char OdtUnicodeToGeos(unsigned long cp)
 {
-    /* Werte aus Ansi1252ToGeos des RTF-Translators (charset.goc) */
+    /* values from Ansi1252ToGeos of the RTF translator (charset.goc) */
     static const struct { unsigned short cp; unsigned char geos; } tab[] = {
         {0x00A0,0xCA},{0x00A1,0xC1},{0x00A2,0xA2},{0x00A3,0xA3},
         {0x00A4,0xDB},{0x00A5,0xB4},{0x00A6,0x7C},{0x00A7,0xA4},
@@ -133,15 +108,12 @@ unsigned char OdtUnicodeToGeos(unsigned long cp)
         {0x201A,0xE2},{0x201C,0xD2},{0x201D,0xD3},{0x201E,0xE3},
         {0x2020,0xA0},{0x2021,0xE0},{0x2022,0xA5},{0x2026,0xC9},
         {0x2030,0xE4},{0x2039,0xDC},{0x203A,0xDD},{0x2122,0xAA},
-        {0x20AC,0xDB},   /* Euro = C_EURO_CHAR in char.def */
+        {0x20AC,0xDB},   /* euro = C_EURO_CHAR in char.def */
     };
     unsigned i;
-/* Schnellwege vor der Tabellensuche: druckbares ASCII und die
- * Steuerzeichen Tab/CR/LF, die im Text Bedeutung haben. Die
- * lineare Suche in der Tabelle ist bei etwa 100 Eintraegen
- * unkritisch, weil die meisten Zeichen ASCII sind und vorher
- * abgefangen werden.
- */
+/* Shortcuts before searching the table: printable ASCII and the control
+ * characters tab/CR/LF. The linear search is fast enough with about 100 entries,
+ * because most characters are ASCII. */
     if (cp >= 0x20 && cp < 0x7F) return (unsigned char)cp;
     if (cp == '\t' || cp == '\n' || cp == '\r') return (unsigned char)cp;
     for (i = 0; i < sizeof(tab)/sizeof(tab[0]); i++)
@@ -150,75 +122,58 @@ unsigned char OdtUnicodeToGeos(unsigned long cp)
     return '?';
 }
 
-/* ---------- Stiltabelle ---------- */
-/* Stiltabelle: feste Obergrenze statt dynamischem Speicher.
- * 160 Stile reichen fuer typische LibreOffice-Dokumente
- * (benannte plus Automatikstile); weitere Stile werden still
- * ignoriert, der Text erscheint dann unformatiert statt der
- * Import abzubrechen. Die Zahl ist eine Setzung ohne
- * dokumentierte Herleitung. Namen und Elternnamen sind auf
- * 39 Zeichen begrenzt; laengere Namen werden abgeschnitten
- * und dann beim Nachschlagen nicht gefunden.
- */
+/* ---------- Style table ---------- */
+/* Style table: fixed size instead of dynamic memory. 160 styles are enough for
+ * typical LibreOffice documents (named plus automatic styles); further styles are
+ * silently ignored, their text is unformatted. Names and parent names are limited
+ * to 39 characters; longer names are truncated and not found when looked up. */
 #define MAX_STYLES 160
-/* Ein Stil (style:style) mit allem, was der Import davon
- * uebernimmt: Name und Elternstil (style:parent-style-name)
- * fuer die Vererbungskette, Zeichenattribute mit
- * "gesetzt"-Flags (hasBold usw., weil "nicht gesetzt" von
- * "ausdruecklich aus" unterschieden werden muss, wenn ein
- * Kindstil die fette Schrift des Elternstils abschaltet),
- * Schriftgroesse in halben Punkten, Ausrichtung und die
- * Tabellenmasse (Spaltenbreite absolut/relativ,
- * Tabellenbreite) und die Schriftfarbe. Alles andere aus
- * ODF-Stilen (Schriftart, Abstaende, Raender) wird bewusst nicht gespeichert.
- */
+/* A style (style:style) with everything the import uses: name and parent style
+ * (style:parent-style-name) for inheritance, character attributes with "has"
+ * flags (because "not set" has to be distinguished from "explicitly off", if a
+ * child style switches off bold of its parent), font size in half points,
+ * alignment, dimensions of tables (column width absolute/relative, table width)
+ * and text colour. Everything else in ODF styles (font, spacing, margins) is
+ * deliberately not stored. */
 typedef struct {
     char name[40];
     char parent[40];
     int hasBold, bold, hasItalic, italic, hasUnder, under;
-    int sizeHalfPoints;      /* 0 = nicht gesetzt */
+    int sizeHalfPoints;      /* 0 = not set */
     int hasJust, justification;
-    int colWidthPt;          /* style:column-width, 0 = nicht gesetzt */
-    long relColWidth;        /* style:rel-column-width, 0 = nicht gesetzt */
-    int tableWidthPt;        /* style:width einer Tabelle */
-    OdtColor color;          /* fo:color, state NONE = nicht gesetzt */
+    int colWidthPt;          /* style:column-width, 0 = not set */
+    long relColWidth;        /* style:rel-column-width, 0 = not set */
+    int tableWidthPt;        /* style:width of a table */
+    OdtColor color;          /* fo:color, state NONE = not set */
 } OdtStyle;
-/* Die Tabelle selbst plus Fuellstand. static/global, weil sie
- * vom styles.xml-Lauf in den content.xml-Lauf ueberleben muss;
- * geleert wird sie nur durch OdtScanReset vor einem Import.
- */
+/* The table itself and its number of entries. Global, because it has to survive
+ * from the styles.xml pass to the content.xml pass; it is only cleared by
+ * OdtScanReset before an import. */
 static OdtStyle styles[MAX_STYLES];
 static int nStyles;
 
-/* ---------- Listenstile ---------- */
-/* Listenstile (text:list-style) getrennt von den normalen
- * Stilen, weil sie eine andere Struktur haben: je Ebene eine
- * Definition. 32 Listenstile mit je 10 Ebenen sind feste
- * Obergrenzen wie bei den Stilen; ODF kennt hoechstens 10
- * Listenebenen, darum passt MAX_LIST_LEVELS dazu.
- */
+/* ---------- List styles ---------- */
+/* List styles (text:list-style) are kept apart from normal styles, because they
+ * have one definition per level. 32 list styles with 10 levels each; ODF has at
+ * most 10 list levels. */
 #define MAX_LIST_STYLES 32
 #define MAX_LIST_LEVELS 10
-/* Eine Ebene eines Listenstils: Aufzaehlung oder Nummerierung,
- * Zahlenformat ('1', 'a', 'A', 'i', 'I'), Startwert,
- * Aufzaehlungszeichen als GEOS-Byte und Praefix/Suffix um die
- * Nummer (z. B. "(" und ")"). seen sagt, ob diese Ebene im
- * Dokument definiert war; fehlende Ebenen fallen auf die
- * naechsttiefere definierte zurueck (formatListLabel).
- * Praefix/Suffix sind auf 3 Zeichen begrenzt.
- */
+/* One level of a list style: bullet or numbering, number format ('1', 'a', 'A',
+ * 'i', 'I'), start value, bullet as a GEOS byte and prefix/suffix around the
+ * number (e.g. "(" and ")", at most 3 characters). seen tells whether this level
+ * was defined in the document; missing levels use the next defined lower one
+ * (formatListLabel). */
 typedef struct {
-    int isNumber;            /* 0 = Aufzaehlung, 1 = Nummerierung */
+    int isNumber;            /* 0 = bullet, 1 = numbering */
     int seen;
     char numFormat;          /* '1', 'a', 'A', 'i', 'I' */
-    int startValue;          /* text:start-value, 0 = Standard (1) */
-    unsigned char bullet;    /* GEOS-Byte des Aufzaehlungszeichens */
-    char suffix[4];          /* style:num-suffix, z. B. "." */
+    int startValue;          /* text:start-value, 0 = default (1) */
+    unsigned char bullet;    /* GEOS byte of the bullet */
+    char suffix[4];          /* style:num-suffix, e.g. "." */
     char prefix[4];          /* style:num-prefix */
 } OdtListLevel;
-/* Ein Listenstil: Name plus die zehn Ebenendefinitionen.
- * Listen in content.xml verweisen per text:style-name darauf.
- */
+/* A list style: name plus the ten level definitions. Lists in content.xml refer
+ * to it by text:style-name. */
 typedef struct {
     char name[40];
     OdtListLevel level[MAX_LIST_LEVELS];
@@ -226,18 +181,13 @@ typedef struct {
 static OdtListStyle listStyles[MAX_LIST_STYLES];
 static int nListStyles;
 
-/* Tabellen leeren: Nur die Zaehler werden auf 0 gesetzt, die
- * alten Eintraege werden beim Fuellen ueberschrieben. Muss vor
- * jedem Import laufen, weil die Library geladen bleibt.
- */
+/* Clear the tables: only the counters are set to 0, old entries are overwritten
+ * when filling them. Necessary before each import, because the library stays
+ * loaded. */
 void OdtScanReset(void) { nStyles = 0; nListStyles = 0; }
 
-/* Stil per Namen suchen, linear durch die Tabelle. Rueckgabe
- * ist ein Zeiger in die Tabelle oder 0, wenn es den Namen
- * nicht gibt (unbekannter Stil = keine Formatierung, kein
- * Fehler). Der Zeiger bleibt gueltig, solange die Tabelle
- * nicht neu gefuellt wird.
- */
+/* Find a style by name. Returns a pointer into the table or 0 if there is no such
+ * name (unknown style = no formatting, not an error). */
 OdtStyle *findStyle(const char *name)
 {
     int i;
@@ -246,10 +196,9 @@ OdtStyle *findStyle(const char *name)
     return 0;
 }
 
-/* Wie findStyle, fuer Listenstile. Leerer oder fehlender Name
- * liefert gleich 0, weil Listen ohne Stilnamen vorkommen und
- * dann die Ebenendefinition der aeusseren Liste gilt.
- */
+/* Like findStyle, for list styles. An empty or missing name gives 0, because
+ * there are lists without a style name; the definitions of the outer list apply
+ * then. */
 OdtListStyle *findListStyle(const char *name)
 {
     int i;
@@ -259,17 +208,13 @@ OdtListStyle *findListStyle(const char *name)
     return 0;
 }
 
-/* Stil (mit Elternkette) auf Absatz-/Zeichenattribute anwenden. */
-/* Einen Stil samt Elternkette auf Absatz- und Zeichenattribute
- * anwenden. Reihenfolge ist der Kern der Vererbung: erst der
- * Elternstil (rekursiv), dann die eigenen Werte, so gewinnt
- * das Kind. Nur gesetzte Eigenschaften ueberschreiben
- * (hasBold usw.), ungesetzte erben weiter. para darf 0 sein,
- * wenn nur Zeichenattribute gebraucht werden (Spans,
- * Tabellenzellen). depth begrenzt die Rekursion auf 6, damit
- * eine zyklische Elternkette in einem defekten Dokument nicht
- * endlos laeuft; tiefere Ketten werden abgeschnitten.
- */
+/* Apply a style (with its parents) to paragraph/character attributes. */
+/* Apply a style with its parents to paragraph and character attributes. First the
+ * parent style (recursively), then the style's own values, so the child wins.
+ * Only properties that are set override (hasBold etc.). para may be 0 if only
+ * character attributes are needed (spans, table cells). depth limits the
+ * recursion to 6, so that a cycle of parents in a damaged document does not run
+ * forever. */
 void applyStyle(const char *name, OdtParaAttr *para, OdtCharAttr *ch, int depth)
 {
     OdtStyle *st;
@@ -285,13 +230,11 @@ void applyStyle(const char *name, OdtParaAttr *para, OdtCharAttr *ch, int depth)
     if (para && st->hasJust) para->justification = st->justification;
 }
 
-/* Spaltenbreite eines Stils (mit Elternkette), 0 = unbekannt. */
-/* Spaltenbreite eines Spaltenstils, mit Elternkette: absolute
- * Breite in Punkten als Rueckgabe, oder relative Breite
- * (style:rel-column-width) ueber relOut, wenn es keine
- * absolute gibt. 0/0 heisst unbekannt; computeTabStops
- * verteilt dann gleichmaessig. Auch hier Rekursionsgrenze 6.
- */
+/* Column width of a style (with parents), 0 = unknown. */
+/* Column width of a column style, with parents: absolute width in points as the
+ * return value, or relative width (style:rel-column-width) in relOut if there is
+ * no absolute one. 0/0 means unknown; computeTabStops then distributes the
+ * columns evenly. The recursion is limited to 6 here as well. */
 int styleColWidth(const char *name, long *relOut, int depth)
 {
     OdtStyle *st;
@@ -304,10 +247,8 @@ int styleColWidth(const char *name, long *relOut, int depth)
     return styleColWidth(st->parent, relOut, depth + 1);
 }
 
-/* Gesamtbreite einer Tabelle aus ihrem Stil (style:width),
- * mit Elternkette, 0 = unbekannt. Dient computeTabStops als
- * Zielbreite, wird aber auf die Textbreite begrenzt.
- */
+/* Total width of a table from its style (style:width), with parents, 0 = unknown.
+ * computeTabStops uses it as the target width, limited to the text width. */
 int styleTableWidth(const char *name, int depth)
 {
     OdtStyle *st;
@@ -318,19 +259,15 @@ int styleTableWidth(const char *name, int depth)
     return styleTableWidth(st->parent, depth + 1);
 }
 
-/* Ueberschriften-Ebene aus Stilname/Elternkette (LibreOffice schreibt
- * HTML-h1 als text:p mit Heading-Stil statt text:h). 0 = keine. */
-/* Ueberschriften-Ebene aus dem Stilnamen erkennen: LibreOffice
- * schreibt manche Ueberschriften als text:p mit Heading-Stil
- * statt als text:h mit text:outline-level. Gesucht wird
- * "Heading" oder "berschrift" (das Ue von "Ueberschrift" steht
- * in UTF-8 als zwei Bytes im Namen, darum erst ab dem b
- * suchen). Die Ebene ist die letzte Ziffer des Namens (1..6),
- * sonst 1. Gefunden wird auch ueber die Elternkette, weil
- * Automatikstile auf benannten Heading-Stilen aufbauen.
- * Heuristik, keine ODF-Regel: Ein Stil namens "Heading Notiz"
- * wuerde faelschlich als Ueberschrift gelten.
- */
+/* Heading level from style name/parents (LibreOffice writes HTML h1 as text:p
+ * with a heading style instead of text:h). 0 = none. */
+/* Recognise the heading level by the style name: LibreOffice writes some headings
+ * as text:p with a heading style instead of text:h with text:outline-level. Looks
+ * for "Heading" or "berschrift" (German; the U umlaut is two bytes in UTF-8, so
+ * search from the b on). The level is the last digit of the name (1..6),
+ * otherwise 1. The parents are searched as well, because automatic styles are
+ * based on named heading styles. This is a heuristic: a style called "Heading
+ * note" would be taken for a heading. */
 int styleHeadingLevel(const char *name, int depth)
 {
     OdtStyle *st; const char *p; int lvl;
@@ -347,88 +284,63 @@ int styleHeadingLevel(const char *name, int depth)
 }
 
 /* ---------- Scanner ---------- */
-/* Der komplette laufende Zustand eines Scan-Laufs. scanXml
- * legt eine einzige statische Instanz an und nullt sie bei
- * jedem Lauf; die Stiltabellen sind davon getrennt global.
- * Gruppen: pushback (ein zurueckgelegtes Byte), Absatz- und
- * Zeichenattribute mit Span-Stapel, Stil-Sammelzustand
- * (curStyle/curListStyle als Indizes, -1 = keiner), Textpuffer,
- * Ueberspring-Tiefe, Bildrahmen, Listen-Zaehler und
- * Tabellen-Zustand. Die Felder werden bei den Gruppen unten
- * einzeln erklaert.
- */
+/* The complete state of a scan. scanXml has a single static instance and clears
+ * it for each pass; the style tables are separate and global. */
 struct Scanner {
-/* pushback haelt ein Byte, das schon gelesen, aber noch nicht
- * verarbeitet ist (nach einem ungueltigen UTF-8-Zeichen).
- * -2 heisst leer, weil -1 schon "Dateiende" bedeutet.
- * para/baseChar sind die Attribute des laufenden Absatzes,
- * spanStack die geschachtelten Span-Formatierungen (hoechstens
- * 8 tief; tiefere Spans werden ignoriert und in spanOverflow
- * mitgezaehlt, damit ihre End-Tags die Tiefe nicht senken,
- * siehe handleTag).
- * inPara/paraHasText steuern Leerzeilen, sawDocument merkt,
- * ob ueberhaupt ein ODF-Dokument gesehen wurde (Erfolgskriterium
- * des Hauptpasses).
- */
-    int pushback;            /* -2 = leer */
+/* pushback holds a byte that has been read but not processed yet (after an
+ * invalid UTF-8 character); -2 means empty, because -1 already means "end of
+ * file". para/baseChar are the attributes of the current paragraph, spanStack the
+ * nested span formats (at most 8 deep; deeper spans are ignored and counted in
+ * spanOverflow, so that their end tags do not reduce the depth, see handleTag).
+ * inPara/paraHasText are used for blank lines, sawDocument tells whether there
+ * was an ODF document at all. */
+    int pushback;            /* -2 = empty */
     OdtParaAttr para;
-    OdtCharAttr baseChar;    /* aus Absatzstil */
+    OdtCharAttr baseChar;    /* from the paragraph style */
     OdtCharAttr spanStack[8];
     int spanDepth;
-    int spanOverflow;        /* ignorierte Spans jenseits der 8 Ebenen */
+    int spanOverflow;        /* ignored spans beyond the 8 levels */
     int inPara, paraHasText, sawDocument;
-    int curStyle;            /* Index in styles[], -1 = keiner */
-    int curListStyle;        /* Index in listStyles[], -1 = keiner */
-/* Textpuffer: Zeichen werden gesammelt und als Lauf gleicher
- * Formatierung gemeldet, statt jedes Zeichen einzeln zu
- * schicken. 256 Byte sind eine Setzung; laengere Laeufe werden
- * in Stuecken gemeldet, was fuer die Senke gleich aussieht.
- * skipDepth zaehlt geschachtelte Bereiche, deren Inhalt nicht
- * in den Text gehoert (Anmerkungen, Aenderungsverfolgung,
- * Skripte, Bild-Binaerdaten, Textrahmen, Fussnoten).
- * frameDepth/frameW/frameH merken die Masse geschachtelter
- * draw:frame-Elemente (4 Ebenen), damit draw:image darin seine
- * Anzeigegroesse kennt.
- */
+    int curStyle;            /* index in styles[], -1 = none */
+    int curListStyle;        /* index in listStyles[], -1 = none */
+/* Text buffer: characters are collected and reported as a run of uniform format.
+ * Longer runs are reported in pieces. skipDepth counts nested areas whose content
+ * does not belong to the text (annotations, change tracking, scripts, binary
+ * image data, text frames, footnotes). frameDepth/frameW/frameH hold the
+ * dimensions of nested draw:frame elements (4 levels), so that a draw:image
+ * inside knows its display size. */
     char textBuf[256]; int textLen;
-    /* Ueberspringen: Anmerkungen, Aenderungsverfolgung, Skripte,
-     * Bild-Binaerdaten (office:binary-data) */
+    /* skipping: annotations, change tracking, scripts, binary image data
+     * (office:binary-data) */
     int skipDepth;
-    /* Bilder: draw:frame schachtelt, Groesse je Ebene merken */
+    /* images: draw:frame can be nested, remember the size per level */
     int frameDepth;
     int frameW[4], frameH[4];
-/* Listen-Zustand: listDepth ist die aktuelle Schachtelung,
- * listStyleOf/listCounter/listStarted je Ebene der Stil, der
- * laufende Zaehler und ob er schon begonnen hat.
- * pendingList/pendingLabel: Ein text:list-item meldet den
- * naechsten Absatz als Listenpunkt an, das Label wird schon
- * beim list-item formatiert und beim Absatzbeginn uebernommen.
- * lastListStyleOf/lastListCounter merken den Endstand
- * geschlossener Listen, damit text:continue-numbering eine
- * spaetere Liste mit demselben Stil fortsetzen kann.
- */
-    /* Listen: Zaehler je Ebene */
+/* List state: listDepth is the current nesting,
+ * listStyleOf/listCounter/listStarted hold style, counter and whether it has
+ * started for each level. pendingList/pendingLabel: a text:list-item announces
+ * the next paragraph as a list item; the label is formatted at the list-item and
+ * used at the start of the paragraph. lastListStyleOf/lastListCounter hold the
+ * final state of closed lists, so that text:continue-numbering can continue a
+ * later list with the same style. */
+    /* lists: counter per level */
     int listDepth;
     OdtListStyle *listStyleOf[MAX_LIST_LEVELS];
     int listCounter[MAX_LIST_LEVELS];
     int listStarted[MAX_LIST_LEVELS];
-    int pendingList;         /* naechster Absatz ist Listenpunkt */
+    int pendingList;         /* next paragraph is a list item */
     char pendingLabel[16];
-    /* Fortsetzung (text:continue-numbering): letzter Stand je Ebene */
+    /* continuation (text:continue-numbering): last state per level */
     OdtListStyle *lastListStyleOf[MAX_LIST_LEVELS];
     int lastListCounter[MAX_LIST_LEVELS];
-/* Tabellen-Zustand: Nur die aeusserste Tabelle (tableDepth 1)
- * wird als Zeilen mit Tabstopps abgebildet; verschachtelte
- * Tabellen werden in die Zelle abgeflacht. nCols und die
- * Spaltenbreiten kommen aus den table:table-column-Angaben
- * vor den Zeilen, tableWidthPt aus dem Tabellenstil.
- * inHeaderRows markiert Kopfzeilen (fett), inRow/rowHasText
- * die laufende Zeile, cellIndex/cellParaCount die Zelle und
- * ihre Absaetze, inCoveredCell eine von einer verbundenen
- * Zelle verdeckte Zelle (Inhalt wird unterdrueckt, der
- * Tabulator bleibt), cellRepeated wiederholte Spalten.
- */
-    /* Tabellen (nur aeusserste wird als Zeilen abgebildet) */
+/* Table state: only the outermost table (tableDepth 1) is represented as rows
+ * with tab stops; nested tables are flattened into the cell. nCols and the column
+ * widths come from the table:table-column elements before the rows, tableWidthPt
+ * from the table style. inHeaderRows marks header rows (bold), inRow/rowHasText
+ * the current row, cellIndex/cellParaCount the cell and its paragraphs,
+ * inCoveredCell a cell covered by a merged cell (its content is suppressed, the
+ * tab stays), cellRepeated repeated columns. */
+    /* tables (only the outermost one is represented as rows) */
     int tableDepth;
     int inHeaderRows;
     int nCols;
@@ -439,37 +351,29 @@ struct Scanner {
     int cellRepeated;
 };
 
-/* Naechstes Byte: erst das zurueckgelegte, sonst frisch von der
- * Bytequelle. -1 heisst Dateiende. Alle Lesezugriffe des
- * Scanners laufen hierdurch, damit pushback ueberall wirkt.
- */
+/* Next byte: first the one put back, otherwise from the byte source. -1 means end
+ * of file. All reads of the scanner go through this function. */
 int nextByte(Scanner *s)
 {
     if (s->pushback != -2) { int c = s->pushback; s->pushback = -2; return c; }
     return OdtHostReadByte();
 }
-/* Ein Byte zuruecklegen. Nur ein Byte Platz; mehr braucht der
- * Scanner nicht, weil nur die UTF-8-Fehlerbehandlung ein
- * fremdes Byte zurueckgeben muss.
- */
+/* Put back a byte. One byte is enough, because only the handling of UTF-8 errors
+ * has to return one. */
 void ungetByte(Scanner *s, int c) { s->pushback = c; }
 
-/* Die gerade gueltigen Zeichenattribute: oberster Span, wenn
- * einer offen ist, sonst die des Absatzes. Rueckgabe ist ein
- * Zeiger in den Scanner, damit handleTag ihn auch veraendern
- * kann (Span-Stil anwenden).
- */
+/* The current character attributes: the topmost span if one is open, otherwise
+ * those of the paragraph. Returns a pointer into the scanner, so that handleTag
+ * can also change them. */
 OdtCharAttr *curChar(Scanner *s)
 {
     return s->spanDepth > 0 ? &s->spanStack[s->spanDepth - 1] : &s->baseChar;
 }
 
-/* Gesammelten Text als Lauf an die Senke melden. Wird bei
- * jedem Tag-Wechsel gerufen, damit ein Lauf nie ueber eine
- * Formatierungsgrenze hinweg reicht. Setzt paraHasText (und
- * in Tabellen rowHasText), damit Leerzeilen-/Leerzeilen-Logik
- * weiss, dass Inhalt da war. Leerer Puffer meldet nichts.
- */
+/* Report the collected text to the sink as a run. Called at each tag, so that a
+ * run never crosses a change of format. Sets paraHasText (and rowHasText in
+ * tables), so that it is known that there was content. An empty buffer reports
+ * nothing. */
 void flushText(Scanner *s)
 {
     if (s->textLen > 0) {
@@ -480,11 +384,9 @@ void flushText(Scanner *s)
         if (s->inRow) s->rowHasText = 1;
     }
 }
-/* Ein GEOS-Byte in den Textpuffer legen; 0 wird weggelassen
- * (so meldet OdtUnicodeToGeos "weglassen"). Ist der Puffer
- * fast voll, wird er vorher gemeldet. Die Reserve von 2
- * laesst Platz fuer die Nullterminierung in flushText.
- */
+/* Put a GEOS byte into the text buffer; 0 is left out. If the buffer is almost
+ * full, it is reported before. The reserve of 2 leaves space for the null
+ * terminator in flushText. */
 void emitGeos(Scanner *s, unsigned char g)
 {
     if (g == 0) return;
@@ -492,15 +394,11 @@ void emitGeos(Scanner *s, unsigned char g)
     s->textBuf[s->textLen++] = (char)g;
 }
 
-/* Ein UTF-8-Zeichen lesen und als GEOS-Byte ausgeben; first ist
- * das schon gelesene erste Byte. Die Bitmuster der
- * Startbytes sagen, wie viele Folgebytes kommen (110xxxxx =
- * 1, 1110xxxx = 2, 11110xxx = 3), jedes Folgebyte traegt 6 Bit
- * bei (10xxxxxx). Ungueltige Startbytes oder Folgebytes werden
- * zu '?'; ein fremdes Byte, das kein Folgebyte ist, wird
- * zurueckgelegt, damit es nicht verloren geht. Am Dateiende
- * mitten im Zeichen gibt es ebenfalls '?'.
- */
+/* Read a UTF-8 character and output it as a GEOS byte; first is the first byte,
+ * already read. The start byte tells how many bytes follow (110xxxxx = 1,
+ * 1110xxxx = 2, 11110xxx = 3), each contributing 6 bits (10xxxxxx). Invalid bytes
+ * become '?'; a byte that is not a continuation byte is put back so that it is
+ * not lost. */
 void emitUtf8(Scanner *s, int first)
 {
     unsigned long cp; int extra, i, c;
@@ -517,15 +415,11 @@ void emitUtf8(Scanner *s, int first)
     emitGeos(s, OdtUnicodeToGeos(cp));
 }
 
-/* Eine XML-Entity nach dem '&' lesen, bis zum ';': die fuenf
- * vordefinierten Namen (amp, lt, gt, quot, apos) und numerische
- * Verweise (&#228; dezimal, &#xE4; hexadezimal) werden in
- * Zeichen umgesetzt, alles andere wird zu '?'. Der Name ist
- * auf 15 Zeichen begrenzt; eine laengere oder nicht mit ';'
- * geschlossene Entity wird abgeschnitten und der Rest als
- * normaler Text gelesen. Numerische Verweise laufen ueber
- * OdtUnicodeToGeos, Umlaute kommen also richtig an.
- */
+/* Read an XML entity after the '&' up to the ';': the five predefined names (amp,
+ * lt, gt, quot, apos) and numeric references (&#228; decimal, &#xE4; hexadecimal)
+ * are converted to characters, everything else becomes '?'. The name is limited
+ * to 15 characters; an entity that is longer or not closed by ';' is cut off and
+ * the rest is read as normal text. */
 void emitEntity(Scanner *s)
 {
     char name[16]; int n = 0, c;
@@ -549,21 +443,15 @@ void emitEntity(Scanner *s)
     } else emitGeos(s, '?');
 }
 
-/* Attribut name="wert" aus Tag-Inhalt holen (Name mit Praefix).
- * Der Wert bleibt UTF-8 (fuer href und bullet-char). */
-/* Einen Attributwert aus dem Tag-Inhalt holen, z. B.
- * text:style-name="P1". Kein XML-Parser, nur Textsuche: Der
- * Name muss am Anfang oder nach einem Leerzeichen stehen
- * (damit "style-name" nicht in "parent-style-name" trifft)
- * und direkt von =" gefolgt sein. Rueckgabe 1 = gefunden,
- * Wert in out (abgeschnitten auf outSize-1). Grenzen dieser
- * einfachen Suche: nur doppelte Anfuehrungszeichen, nur
- * Leerzeichen als Trenner (kein Tab/Zeilenumbruch vor dem
- * Attribut) und keine Entity-Aufloesung im Wert. Fuer die
- * Ausgabe von LibreOffice/OpenOffice reicht das; hand-
- * geschriebenes XML mit anderen Schreibweisen kann Attribute
- * verlieren.
- */
+/* Get attribute name="value" from the contents of a tag (name with prefix). The
+ * value stays UTF-8 (for href and bullet-char). */
+/* Get the value of an attribute from the contents of a tag, e.g.
+ * text:style-name="P1". This is a text search, not an XML parser: the name has to
+ * be at the start or preceded by a space (so that "style-name" does not match
+ * "parent-style-name") and directly followed by =". Returns 1 = found, value in
+ * out (truncated to outSize-1). Limitations: only double quotes, only spaces as
+ * separators and no entities in the value. This is sufficient for the output of
+ * LibreOffice/OpenOffice. */
 int attrGet(const char *tag, const char *name, char *out, int outSize)
 {
     int nl = strlen(name); const char *p = tag; int n = 0;
@@ -578,12 +466,9 @@ int attrGet(const char *tag, const char *name, char *out, int outSize)
     }
     return 0;
 }
-/* Attribut als ganze Zahl lesen, mit Standardwert, wenn es
- * fehlt oder keine Ziffern enthaelt. Nicht-Ziffern werden
- * uebersprungen, ein Minus am Anfang macht die Zahl negativ.
- * Benutzt fuer Ebenen, Wiederholungen, Startwerte und
- * Leerzeichen-Anzahlen.
- */
+/* Read an attribute as an integer, with a default if it is missing or has no
+ * digits. Other characters are skipped, a leading minus makes the number
+ * negative. Used for levels, repetitions, start values and numbers of spaces. */
 int attrInt(const char *tag, const char *name, int dflt)
 {
     char buf[16]; int v = 0, i, any = 0, neg = 0;
@@ -594,18 +479,13 @@ int attrInt(const char *tag, const char *name, int dflt)
     }
     return any ? (neg ? -v : v) : dflt;
 }
-/* Laenge "16pt"/"2.5cm"/"0.65in"/"12" -> halbe Punkte.
- * Auch fuer Bild- und Spaltenmasse (Ergebnis / 2 = Punkte). */
-/* Eine ODF-Laenge in halbe Punkte umrechnen: "12pt", "2.5cm",
- * "0.65in", "16" (ohne Einheit = Punkte) und Prozent (von
- * 12 pt, fuer relative Schriftgroessen). Halbe Punkte, weil
- * Schriftgroessen so gespeichert werden; wer Punkte braucht,
- * teilt durch 2. Gerechnet wird in Tausendsteln der Einheit,
- * um ohne Gleitkomma auszukommen: 1 cm = 28,35 pt, 1 Zoll =
- * 72 pt. Nachkommastellen jenseits der dritten werden
- * abgeschnitten. Nicht behandelt: negative Werte und andere
- * Einheiten wie px oder pc (sie fallen auf Punkte zurueck).
- */
+/* Length "16pt"/"2.5cm"/"0.65in"/"12" -> half points. Also used for images and
+ * columns (result / 2 = points). */
+/* Convert an ODF length to half points: "12pt", "2.5cm", "0.65in", "16" (no unit
+ * = points) and percent (of 12 pt, for relative font sizes). Calculated in
+ * thousandths of the unit to avoid floating point: 1 cm = 28.35 pt, 1 inch = 72
+ * pt. Not supported: negative values and other units such as px or pc (treated as
+ * points). */
 int parseSize(const char *v)
 {
     long whole = 0, frac = 0, fdiv = 1; const char *p = v;
@@ -613,24 +493,22 @@ int parseSize(const char *v)
     if (*p == '.') { p++; while (*p >= '0' && *p <= '9') {
         if (fdiv < 1000) { frac = frac * 10 + (*p - '0'); fdiv *= 10; }
         p++; } }
-    /* Wert in Tausendstel der Einheit */
+    /* value in thousandths of the unit */
     whole = whole * 1000 + frac * 1000 / fdiv;
     if (!strcmp(p, "cm")) whole = whole * 2835 / 100;        /* 1cm=28.35pt */
     else if (!strcmp(p, "mm")) whole = whole * 2835 / 1000;
     else if (!strcmp(p, "in")) whole = whole * 72;
-    else if (!strcmp(p, "%")) whole = whole * 12 / 100;      /* von 12pt */
-    /* sonst pt (oder ohne Einheit) */
+    else if (!strcmp(p, "%")) whole = whole * 12 / 100;      /* of 12pt */
+    /* otherwise pt (or no unit) */
     return (int)(whole * 2 / 1000);
 }
-/* Farbwert aus fo:color lesen: "#" und sechs Hexziffern
- * RRGGBB. Alles andere laesst col unveraendert.
- * Zwei Farben werden als "automatisch" behandelt:
- * - Schwarz: ist die Standardfarbe von GeoWrite, so entstehen
- *   keine unnoetigen Zeichenformate.
- * - (Fast) Weiss: steht im Original auf dunklem Grund, z. B. in
- *   Tabellenkoepfen. Den Grund uebernimmt der Import nicht, der
- *   Text waere auf weissem Papier unsichtbar.
- */
+/* Read a colour value from fo:color: "#" and six hex digits RRGGBB. Anything else
+ * leaves col unchanged. Two colours are treated as "automatic":
+ * - Black: it is the default of GeoWrite, so no unnecessary character formats are
+ *   created.
+ * - (Almost) white: used on a dark background in the original, e.g. in table
+ *   headers. The background is not imported, so the text would be invisible on
+ *   white paper. */
 void parseColor(const char *v, OdtColor *col)
 {
     unsigned char rgb[3]; int i, d;
@@ -651,12 +529,10 @@ void parseColor(const char *v, OdtColor *col)
         (rgb[0] > 240 && rgb[1] > 240 && rgb[2] > 240))
         col->state = ODT_COLOR_AUTO;
 }
-/* Erstes UTF-8-Zeichen eines Attributwerts -> GEOS-Byte. */
-/* Erstes UTF-8-Zeichen eines Attributwerts als GEOS-Byte,
- * fuer das Aufzaehlungszeichen (text:bullet-char). Gleiche
- * UTF-8-Zerlegung wie emitUtf8, aber aus einem String statt
- * aus dem Strom. Leerer Wert liefert 0.
- */
+/* First UTF-8 character of an attribute value -> GEOS byte. */
+/* First UTF-8 character of an attribute value as a GEOS byte, for the bullet
+ * (text:bullet-char). Decodes UTF-8 like emitUtf8, but from a string. An empty
+ * value gives 0. */
 unsigned char utf8FirstToGeos(const char *v)
 {
     unsigned long cp; int extra, i;
@@ -675,18 +551,13 @@ unsigned char utf8FirstToGeos(const char *v)
     return OdtUnicodeToGeos(cp);
 }
 
-/* Eigenschaften eines style:style einsammeln. */
-/* Eigenschaften eines style:style einsammeln: Die
- * Eigenschafts-Elemente innerhalb des Stils (Absatz-, Text-,
- * Spalten-, Tabellen-Eigenschaften) werden hier ausgewertet
- * und in den aktuellen Tabelleneintrag (curStyle) geschrieben.
- * Ausrichtung: center/end/right/justify, alles andere links.
- * Fett: "bold" oder Gewicht 600-900. Kursiv: italic/oblique.
- * Unterstrichen: alles ausser "none". Schriftgroesse ueber
- * parseSize. Spaltenbreite absolut und relativ, Tabellenbreite
- * absolut. Jede Eigenschaft setzt ihr has-Flag, damit
- * applyStyle "gesetzt" von "geerbt" unterscheiden kann.
- */
+/* Collect the properties of a style:style. */
+/* Collect the properties of a style:style: the property elements inside the style
+ * (paragraph, text, column, table) are evaluated and stored in the current table
+ * entry (curStyle). Alignment: center/end/right/justify, anything else is left.
+ * Bold: "bold" or weight 600-900. Italic: italic/oblique. Underlined: anything
+ * except "none". Font size by parseSize. Each property sets its has flag, so that
+ * applyStyle can tell "set" from "inherited". */
 void styleProps(Scanner *s, const char *name, char *tag)
 {
     OdtStyle *st; char val[64];
@@ -716,10 +587,9 @@ void styleProps(Scanner *s, const char *name, char *tag)
         }
         if (attrGet(tag, "fo:font-size", val, sizeof(val)))
             st->sizeHalfPoints = parseSize(val);
-/* Schriftfarbe: fo:color="#rrggbb". LibreOffice schreibt fuer
- * "automatisch" style:use-window-font-color="true", manchmal
- * zusammen mit einem fo:color; dann gewinnt "automatisch".
- */
+/* Text colour: fo:color="#rrggbb". LibreOffice writes
+ * style:use-window-font-color="true" for "automatic", sometimes together with
+ * fo:color; "automatic" wins then. */
         if (attrGet(tag, "fo:color", val, sizeof(val)))
             parseColor(val, &st->color);
         if (attrGet(tag, "style:use-window-font-color", val, sizeof(val)) &&
@@ -740,15 +610,12 @@ void styleProps(Scanner *s, const char *name, char *tag)
     }
 }
 
-/* Eine Ebene eines text:list-style einsammeln. */
-/* Eine Ebene eines text:list-style einsammeln: Bullet- oder
- * Number-Ebene mit text:level (1-basiert, hier 0-basiert
- * gespeichert). Die Ebene wird vorher genullt, eine spaetere
- * Definition derselben Ebene ersetzt die fruehere komplett.
- * Nummernformat ist das erste Zeichen von style:num-format
- * ('1', 'a', 'A', 'i', 'I'), Startwert, Aufzaehlungszeichen
- * und Praefix/Suffix kommen aus den Attributen.
- */
+/* Collect one level of a text:list-style. */
+/* Collect one level of a text:list-style: bullet or number level with text:level
+ * (1-based, stored 0-based). The level is cleared before, so a later definition
+ * of the same level replaces the earlier one completely. The number format is the
+ * first character of style:num-format ('1', 'a', 'A', 'i', 'I'); start value,
+ * bullet and prefix/suffix come from the attributes. */
 void listLevelProps(Scanner *s, const char *name, char *tag)
 {
     OdtListLevel *lv; char val[64]; int lvl;
@@ -773,16 +640,12 @@ void listLevelProps(Scanner *s, const char *name, char *tag)
         strncpy(lv->prefix, val, 3);
 }
 
-/* Zahl als Buchstaben (1=a) oder roemisch formatieren. */
-/* Eine Listennummer formatieren: Buchstaben (a/A) wie in
- * Tabellenkalkulationen (1=a, 26=z, 27=aa, ohne Nullziffer),
- * roemisch (i/I) mit den ueblichen Abzugspaaren (IV, IX, XL
- * usw., begrenzt auf 3999) oder dezimal als Standard. Werte
- * unter 1 werden bei Buchstaben/roemisch auf 1 angehoben,
- * dezimal darf auch 0 oder negativ sein (Startwert 0 in
- * einer Liste). Geschrieben wird ohne Laengenpruefung in out;
- * die Aufrufer geben genug Platz (16 Byte).
- */
+/* Format a number as letters (1=a) or roman numerals. */
+/* Format a list number: letters (a/A) as in spreadsheets (1=a, 26=z, 27=aa),
+ * roman (i/I) with the usual subtractive pairs (limited to 3999) or decimal by
+ * default. Values below 1 are raised to 1 for letters/roman; decimal may be 0 or
+ * negative. out is not checked for length, callers provide enough space (16
+ * bytes). */
 void formatNumber(char *out, int value, char fmt)
 {
     if (fmt == 'a' || fmt == 'A') {
@@ -815,19 +678,13 @@ void formatNumber(char *out, int value, char fmt)
     }
 }
 
-/* Beschriftung des naechsten Listenpunkts bauen (pendingLabel).
- * Ebene = aktuelle Listentiefe - 1. */
-/* Beschriftung des naechsten Listenpunkts in pendingLabel
- * bauen: Ebene ist die aktuelle Listentiefe minus 1. Die
- * Ebenendefinition wird gesucht, notfalls die naechsttiefere
- * definierte, weil nicht jeder Listenstil alle Ebenen
- * definiert. Nummerierung: Praefix + formatierte Zahl +
- * Suffix (Standard "."), dann ein Leerzeichen. Aufzaehlung:
- * das Zeichen aus dem Stil, sonst das GEOS-Aufzaehlungszeichen
- * 0xA5; ein '?' aus der Zeichensatz-Umsetzung faellt ebenfalls
- * auf 0xA5 zurueck. Das Label ist schon GEOS-Text und wird
- * beim Absatzbeginn uebernommen.
- */
+/* Build the label of the next list item (pendingLabel). Level = current list
+ * depth - 1. */
+/* Build the label of the next list item in pendingLabel. Uses the definition of
+ * the level, or the next defined lower one, because not every list style defines
+ * all levels. Numbering: prefix + formatted number + suffix (default "."), then a
+ * space. Bullet: the character from the style, otherwise the GEOS bullet 0xA5; a
+ * '?' from the character conversion is replaced by 0xA5 as well. */
 void formatListLabel(Scanner *s)
 {
     int lvl = s->listDepth > 0 ? s->listDepth - 1 : 0;
@@ -836,7 +693,7 @@ void formatListLabel(Scanner *s)
     char num[16];
     if (ls) {
         int i;
-        /* Ebenendefinition suchen, notfalls naechsttiefere */
+        /* find the level definition, or the next lower one */
         for (i = lvl; i >= 0; i--)
             if (ls->level[i].seen) { def = &ls->level[i]; break; }
     }
@@ -849,7 +706,7 @@ void formatListLabel(Scanner *s)
         else strcat(s->pendingLabel, ".");
         strcat(s->pendingLabel, " ");
     } else {
-        unsigned char b = (def && def->bullet) ? def->bullet : 0xA5; /* Bullet */
+        unsigned char b = (def && def->bullet) ? def->bullet : 0xA5; /* bullet */
         if (b == '?' ) b = 0xA5;
         s->pendingLabel[0] = (char)b;
         s->pendingLabel[1] = ' ';
@@ -857,24 +714,17 @@ void formatListLabel(Scanner *s)
     }
 }
 
-/* Tabstopps der aktuellen Tabelle in para eintragen: kumulative
- * Spaltenbreiten, auf die Textbreite skaliert, falls noetig. */
-/* Tabstopps einer Tabellenzeile aus den Spaltenbreiten
- * berechnen: Eine Zeile ist ein Absatz, die Zellen trennt je
- * ein Tab, also steht der k-te Tabstopp an der Summe der
- * ersten k Spaltenbreiten. Zielbreite ist die Tabellenbreite
- * aus dem Stil, hoechstens die Textbreite 468 pt. Faelle:
- * nur relative Breiten -> anteilig auf die Zielbreite
- * verteilen; gar keine Breiten -> gleichmaessig; einzelne
- * fehlende Breiten -> Rest gleichmaessig verteilen (mindestens
- * 36 pt je fehlender Spalte); Summe zu breit -> proportional
- * stauchen. Danach kumulieren, mit Mindestbreite 24 pt je
- * Spalte und mindestens 8 pt Abstand zum vorigen Tabstopp,
- * damit keine zwei Tabstopps aufeinanderfallen. Die Werte
- * 36/24/8 sind Setzungen ohne dokumentierte Herleitung.
- * Ergebnis steht in para, die Senke rechnet Punkte in
- * GEOS-Einheiten um.
- */
+/* Enter the tab stops of the current table into para: cumulative column widths,
+ * scaled to the text width if necessary. */
+/* Calculate the tab stops of a table row from the column widths: a row is one
+ * paragraph with a tab between cells, so the k-th tab stop is at the sum of the
+ * first k column widths. The target width is that of the table style, at most the
+ * text width 468 pt. Cases: only relative widths -> distribute proportionally; no
+ * widths -> evenly; some widths missing -> distribute the rest evenly (at least
+ * 36 pt per missing column); sum too wide -> scale down. Then accumulate with at
+ * least 24 pt per column and at least 8 pt between tab stops, so that no two
+ * coincide. The values 36/24/8 are empirical. The result is in para, the sink
+ * converts points to GEOS units. */
 void computeTabStops(Scanner *s, OdtParaAttr *para)
 {
     int widths[ODT_MAX_COLS];
@@ -898,7 +748,7 @@ void computeTabStops(Scanner *s, OdtParaAttr *para)
         for (i = 0; i < n; i++) widths[i] = target / n;
         sum = target;
     } else {
-        /* Fehlende Breiten gleichmaessig auf den Rest verteilen */
+        /* distribute missing widths evenly over the rest */
         int missing = 0; long rest;
         for (i = 0; i < n; i++) if (!widths[i]) missing++;
         if (missing) {
@@ -909,7 +759,7 @@ void computeTabStops(Scanner *s, OdtParaAttr *para)
             sum = 0;
             for (i = 0; i < n; i++) sum += widths[i];
         }
-        if (sum > ODT_TEXT_WIDTH_PT) {   /* zu breit: proportional stauchen */
+        if (sum > ODT_TEXT_WIDTH_PT) {   /* too wide: scale down proportionally */
             for (i = 0; i < n; i++)
                 widths[i] = (int)((long)widths[i] * ODT_TEXT_WIDTH_PT / sum);
         }
@@ -923,30 +773,23 @@ void computeTabStops(Scanner *s, OdtParaAttr *para)
     }
 }
 
-/* Absatzbeginn (text:p oder text:h). Zwei Wege: In einer
- * Tabellenzeile ist der Absatz nur Zelleninhalt, kein neuer
- * GeoWrite-Absatz; ausserhalb wird ein Absatz mit Attributen
- * an die Senke gemeldet. heading sagt, ob es ein text:h war;
- * die Ebene kommt aus text:outline-level (auf 1..6 begrenzt).
- * Der Stil (text:style-name) liefert Formatierung und
- * Ausrichtung ueber applyStyle und ggf. die Ueberschriften-
- * Ebene ueber styleHeadingLevel. Ein angemeldeter Listenpunkt
- * (pendingList) wird mit Ebene und Label uebernommen.
- */
+/* Start of a paragraph (text:p or text:h). In a table row the paragraph is only
+ * the content of a cell, not a new GeoWrite paragraph; otherwise a paragraph with
+ * its attributes is reported to the sink. heading tells whether it was a text:h;
+ * the level comes from text:outline-level (limited to 1..6). The style
+ * (text:style-name) supplies formatting and alignment by applyStyle and possibly
+ * the heading level by styleHeadingLevel. A pending list item (pendingList) is
+ * used with its level and label. */
 void beginPara(Scanner *s, char *tag, int heading)
 {
     char val[64];
-    /* Absatz in einer Tabellenzelle: kein neuer Absatz, nur
-     * Zeichenattribute; Folgeabsaetze derselben Zelle werden
-     * mit " / " aneinandergehaengt (dokumentierte Vereinfachung). */
-/* Zellenweg: Nur Zeichenattribute neu setzen (Absatzattribute
- * der Zeile bleiben), Kopfzeile macht fett. Folgeabsaetze
- * derselben Zelle werden mit " / " aneinandergehaengt, weil
- * eine Zelle in GeoWrite kein eigener Absatz sein kann
- * (dokumentierte Vereinfachung). Ein Listenpunkt in der Zelle
- * schreibt sein Label als Text. In verdeckten Zellen
- * (inCoveredCell) wird nichts davon ausgegeben.
- */
+    /* paragraph in a table cell: not a new paragraph, only character attributes;
+     * further paragraphs of the cell are joined with " / " */
+/* Cell: only set the character attributes (the paragraph attributes of the row
+ * stay), header rows are bold. Further paragraphs of the same cell are joined
+ * with " / ", because a cell cannot be a paragraph of its own in GeoWrite. A list
+ * item in the cell writes its label as text. Nothing is output in covered cells
+ * (inCoveredCell). */
     if (s->inRow) {
         memset(&s->baseChar, 0, sizeof(s->baseChar));
         s->spanDepth = 0; s->spanOverflow = 0;
@@ -968,11 +811,9 @@ void beginPara(Scanner *s, char *tag, int heading)
         s->inPara = 1; s->paraHasText = 0;
         return;
     }
-/* Normaler Weg: Attribute frisch aufsetzen, listLevel -1 als
- * "keine Liste", Ueberschriften-Ebene und Stil anwenden,
- * Listenpunkt uebernehmen und den Absatz an die Senke melden.
- * Geschrieben wird dort erst beim ersten Inhalt.
- */
+/* Normal case: reset the attributes, listLevel -1 for "no list", apply heading
+ * level and style, use the list item and report the paragraph to the sink, which
+ * only writes it at the first content. */
     memset(&s->para, 0, sizeof(s->para));
     memset(&s->baseChar, 0, sizeof(s->baseChar));
     s->spanDepth = 0; s->spanOverflow = 0;
@@ -996,18 +837,15 @@ void beginPara(Scanner *s, char *tag, int heading)
     OdtHostParaBegin(&s->para);
 }
 
-/* Absatzende: Text melden, dann der Senke das Ende sagen.
- * Ein leerer Absatz bekommt ein Leerzeichen als Inhalt, damit
- * die Leerzeile in GeoWrite erhalten bleibt und nicht mit dem
- * naechsten Absatz verschmilzt. In einer Tabellenzeile endet
- * nur der Zellenabsatz, die Zeile laeuft weiter.
- */
+/* End of a paragraph: report the text, then the end. An empty paragraph gets a
+ * space as its content, so that the blank line is kept in GeoWrite. In a table
+ * row only the paragraph of the cell ends, the row goes on. */
 void endPara(Scanner *s)
 {
     flushText(s);
     if (s->inRow) { s->inPara = 0; s->spanDepth = 0; s->spanOverflow = 0; return; }
     if (s->inPara) {
-        if (!s->paraHasText) {           /* Leerzeile erhalten */
+        if (!s->paraHasText) {           /* keep the blank line */
             emitGeos(s, ' '); flushText(s);
         }
         OdtHostParaEnd();
@@ -1015,13 +853,11 @@ void endPara(Scanner *s)
     s->inPara = 0; s->spanDepth = 0; s->spanOverflow = 0;
 }
 
-/* Tabellenzeile beginnen: ein Absatz mit Tabstopps. */
-/* Tabellenzeile beginnen: ein Absatz mit Tabstopps aus den
- * Spaltenbreiten, als Tabellenzeile markiert, Kopfzeilen-Flag
- * uebernommen. cellIndex startet bei -1, damit die erste Zelle
- * keinen fuehrenden Tabulator bekommt. Der Absatz wird sofort
- * an die Senke gemeldet, geschrieben wird beim ersten Inhalt.
- */
+/* Start a table row: a paragraph with tab stops. */
+/* Start a table row: a paragraph with tab stops from the column widths, marked as
+ * a table row, with the header flag. cellIndex starts at -1, so that the first
+ * cell does not get a leading tab. The paragraph is reported to the sink at once
+ * and written at its first content. */
 void beginRow(Scanner *s)
 {
     memset(&s->para, 0, sizeof(s->para));
@@ -1036,11 +872,8 @@ void beginRow(Scanner *s)
     OdtHostParaBegin(&s->para);
 }
 
-/* Zeile beenden: Text melden, leere Zeile mit einem
- * Leerzeichen erhalten (wie leere Absaetze), Absatzende an
- * die Senke. Danach ist kein Absatz offen, bis die naechste
- * Zeile oder ein normaler Absatz beginnt.
- */
+/* End a row: report the text, keep an empty row by a space (like empty
+ * paragraphs), report the end of the paragraph. */
 void endRow(Scanner *s)
 {
     flushText(s);
@@ -1049,14 +882,11 @@ void endRow(Scanner *s)
     s->inRow = 0; s->inPara = 0; s->spanDepth = 0; s->spanOverflow = 0;
 }
 
-/* Prozent-Kodierung in href aufloesen (Pictures/Bild%201.png). */
-/* Prozent-Kodierung im Bildpfad aufloesen: Aus
- * Pictures/Bild%201.png wird Pictures/Bild 1.png, der echte
- * ZIP-Eintragsname. Zwei Hexadezimalziffern nach dem '%'
- * ergeben ein Byte; ungueltige Folgen bleiben unveraendert.
- * Geschrieben wird in denselben Puffer, weil das Ergebnis nie
- * laenger ist als die Eingabe.
- */
+/* Resolve percent encoding in href (Pictures/Bild%201.png). */
+/* Resolve percent encoding in the image path: Pictures/Bild%201.png becomes
+ * Pictures/Bild 1.png, the real name of the ZIP entry. Invalid sequences stay
+ * unchanged. Written to the same buffer, because the result is never longer than
+ * the input. */
 void decodeHref(char *href)
 {
     char *r = href, *w = href;
@@ -1075,14 +905,11 @@ void decodeHref(char *href)
     *w = 0;
 }
 
-/* Elemente, deren Inhalt nicht in den Text gehoert:
- * Anmerkungen, Aenderungsverfolgung, Skripte, eingebettete
- * Bild-Binaerdaten (office:binary-data, die Bilder kommen aus
- * Pictures/), eingebettete Objekte, Textrahmen und Fussnoten.
- * Ihr Inhalt wird ueber skipDepth komplett uebersprungen,
- * auch Bilder darin zaehlen nicht mit - in Vorscan und
- * Hauptpass gleich, damit die Bildreihenfolge stimmt.
- */
+/* Elements whose content does not belong to the text: annotations, change
+ * tracking, scripts, embedded binary image data (office:binary-data; the images
+ * come from Pictures/), embedded objects, text frames and footnotes. Their
+ * content is skipped completely by skipDepth; images inside do not count either,
+ * in pre-scan and main pass alike, so that the order of the images is right. */
 int isSkipTag(const char *name)
 {
     return !strcmp(name, "office:annotation") ||
@@ -1094,16 +921,12 @@ int isSkipTag(const char *name)
            !strcmp(name, "text:note");
 }
 
-/* Ein Tag auswerten, das Herz des Scanners. tag ist der Inhalt
- * zwischen '<' und '>' (End-Tags beginnen mit '/'), mode der
- * Scan-Modus. Zuerst wird der Elementname herausgeloest (bis
- * zum ersten Leerzeichen oder '/'), dann entscheiden Modus und
- * Name, was geschieht. Die Reihenfolge der Pruefungen ist
- * wichtig: Stile zuerst (sie stehen auch in content.xml),
- * dann Ueberspring-Bereiche, Bilder, Tabellen, Listen,
- * Absaetze/Spans. Unbekannte Tags werden ignoriert, ihr
- * Textinhalt wird aber gelesen, wenn er in einem Absatz steht.
- */
+/* Evaluate a tag, the heart of the scanner. tag is the text between '<' and '>'
+ * (end tags start with '/'), mode the scan mode. First the element name is
+ * extracted (up to the first space or '/'), then mode and name decide what
+ * happens. The order of the checks matters: styles first (they also occur in
+ * content.xml), then areas to skip, images, tables, lists, paragraphs/spans.
+ * Unknown tags are ignored, but their text is read if it is inside a paragraph. */
 void handleTag(Scanner *s, char *tag, int mode)
 {
     int endTag = (tag[0] == '/');
@@ -1115,29 +938,21 @@ void handleTag(Scanner *s, char *tag, int mode)
     }
     nameBuf[ni] = 0; name = nameBuf;
 
-/* Dokumentwurzel gesehen: Erfolgskriterium des Hauptpasses.
- * office:document ist die flache Variante (einzelne XML-Datei
- * statt ZIP), wird hier mit akzeptiert.
- */
+/* Document root seen: criterion for the success of the main pass. office:document
+ * is the flat variant (a single XML file instead of a ZIP), which is accepted as
+ * well. */
     if (!endTag && (!strcmp(name, "office:document-content") ||
                     !strcmp(name, "office:document")))
         s->sawDocument = 1;
 
-/* Stile sammeln, in jedem Modus ausser dem Bild-Vorscan (der
- * braucht keine Stile und soll schnell sein). style:style
- * oeffnet einen Tabelleneintrag: Ein schon bekannter Name wird
- * genullt und neu gefuellt, weil content.xml Automatikstile
- * gleichen Namens wie styles.xml-Stile enthalten kann und die
- * spaetere Definition gewinnen soll. Ist die Tabelle voll,
- * bleibt curStyle -1 und der Stil wird ignoriert. Der
- * Elternstil wird gleich mitgespeichert. text:list-style
- * genauso fuer Listenstile. Solange ein Stil offen ist, gehen
- * alle Tags an styleProps/listLevelProps und sonst nirgends
- * hin; das End-Tag schliesst den Sammelzustand. Im
- * MODE_STYLES ist danach Schluss: styles.xml enthaelt keinen
- * Dokumenttext.
- */
-    /* --- Stile (styles.xml und Automatikstile in content.xml) --- */
+/* Collect styles in every mode except the pre-scan for images. style:style opens
+ * a table entry: a known name is cleared and filled again, because content.xml
+ * may contain automatic styles with the same name as in styles.xml, and the later
+ * definition shall win. If the table is full, curStyle stays -1 and the style is
+ * ignored. text:list-style works the same for list styles. While a style is open,
+ * all tags go to styleProps/listLevelProps only; the end tag closes it. In
+ * MODE_STYLES this is all: styles.xml contains no document text. */
+    /* --- Styles (styles.xml and automatic styles in content.xml) --- */
     if (mode != MODE_IMAGES) {
         if (!strcmp(name, "style:style")) {
             if (!endTag) {
@@ -1183,15 +998,11 @@ void handleTag(Scanner *s, char *tag, int mode)
     }
     if (mode == MODE_STYLES) return;
 
-/* Ueberspring-Bereiche zaehlen: Jedes oeffnende Skip-Tag
- * erhoeht skipDepth, jedes schliessende senkt sie; solange sie
- * groesser 0 ist, wird jedes Tag ignoriert. Gezaehlt wird ohne
- * Namensvergleich, eine falsch geschachtelte Datei koennte den
- * Zustand also verstellen; gueltiges ODF ist wohlgeformt.
- * Leere Elemente meldet scanXml als Start plus Ende, sie
- * gleichen sich aus.
- */
-    /* --- Uebersprungene Bereiche --- */
+/* Count areas to skip: each opening skip tag increments skipDepth, each closing
+ * one decrements it; while it is above 0, every tag is ignored. Names are not
+ * compared, as valid ODF is well-formed. scanXml reports empty elements as start
+ * plus end, so they cancel out. */
+    /* --- Skipped areas --- */
     if (isSkipTag(name)) {
         if (!endTag) s->skipDepth++;
         else if (s->skipDepth) s->skipDepth--;
@@ -1199,20 +1010,16 @@ void handleTag(Scanner *s, char *tag, int mode)
     }
     if (s->skipDepth > 0) return;
 
-/* Bilder: draw:frame traegt die Anzeigemasse (svg:width/
- * height), draw:image darin den ZIP-Pfad (xlink:href).
- * Rahmen schachteln, die Masse je Ebene werden gemerkt (bis 4
- * tief, darueber wird die oberste Ebene wiederverwendet).
- * Ein draw:image ohne internen Pfad (externe URL mit ://,
- * data:-URI oder nur Binaerdaten) wird nicht gemeldet - in
- * Vorscan und Hauptpass gleich, damit die Reihenfolge stimmt.
- * Im Vorscan geht die Referenz an OdtHostImageRef, im
- * Hauptpass das Ereignis an OdtHostImage; paraHasText/
- * rowHasText verhindern ein Leerzeichen hinter dem Bild.
- * Sonstiger Rahmeninhalt (Bildunterschriften, Textrahmen)
- * wird ignoriert. Im MODE_IMAGES ist nach den Bildern Schluss.
- */
-    /* --- Bilder --- */
+/* Images: draw:frame has the display dimensions (svg:width/height), the
+ * draw:image inside the ZIP path (xlink:href). Frames can be nested, the
+ * dimensions are kept per level (up to 4 deep, beyond that the top level is
+ * reused). A draw:image without an internal path (external URL with ://, data:
+ * URI or only binary data) is not reported, in pre-scan and main pass alike, so
+ * that the order is right. The pre-scan passes the reference to OdtHostImageRef,
+ * the main pass the event to OdtHostImage; paraHasText/rowHasText prevent a space
+ * after the image. Other contents of frames (captions, text frames) are ignored.
+ * In MODE_IMAGES nothing else follows. */
+    /* --- Images --- */
     if (!strcmp(name, "draw:frame")) {
         if (!endTag) {
             int d = s->frameDepth < 4 ? s->frameDepth : 3;
@@ -1239,31 +1046,25 @@ void handleTag(Scanner *s, char *tag, int mode)
             if (mode == MODE_IMAGES) OdtHostImageRef(val, w, h);
             else {
                 OdtHostImage(w, h);
-                s->paraHasText = 1;   /* kein Leerzeichen hinterm Bild */
+                s->paraHasText = 1;   /* no space after the image */
                 if (s->inRow) s->rowHasText = 1;
             }
         }
         return;
     }
-    if (s->frameDepth > 0) return;   /* sonstiger Rahmeninhalt */
+    if (s->frameDepth > 0) return;   /* other contents of frames */
     if (mode == MODE_IMAGES) return;
 
-/* Tabellen: Nur die aeusserste Tabelle wird abgebildet.
- * table:table setzt beim Oeffnen Spaltenzaehler und
- * Tabellenbreite zurueck; table:table-column-Angaben vor den
- * Zeilen liefern Anzahl und Breiten der Spalten (mit
- * Wiederholungen, begrenzt auf ODT_MAX_COLS).
- * table:table-header-rows markiert Kopfzeilen,
- * table:table-row beginnt/beendet eine Zeile als Absatz.
- * Zellen: Vor jeder Zelle ausser der ersten steht ein
- * Tabulator, der den Text zum naechsten Tabstopp schiebt;
- * wiederholte Spalten erzeugen am Zellenende die fehlenden
- * Tabulatoren. Verdeckte Zellen (verbundene Zellen) liefern
- * nur ihren Tabulator, keinen Inhalt. Verschachtelte Tabellen
- * (tableDepth > 1) fallen durch alle diese Pruefungen und
- * ihre Zellenabsaetze landen flach in der aeusseren Zelle.
- */
-    /* --- Tabellen --- */
+/* Tables: only the outermost table is represented. table:table resets column
+ * counter and table width; the table:table-column elements before the rows supply
+ * number and widths of the columns (with repetitions, limited to ODT_MAX_COLS).
+ * table:table-header-rows marks header rows, table:table-row starts/ends a row as
+ * a paragraph. Before each cell except the first there is a tab, which moves the
+ * text to the next tab stop; repeated columns create the missing tabs at the end
+ * of the cell. Covered cells (merged cells) only give their tab, no content.
+ * Nested tables (tableDepth > 1) pass all these checks, and their paragraphs end
+ * up flat in the outer cell. */
+    /* --- Tables --- */
     if (!strcmp(name, "table:table")) {
         if (!endTag) {
             s->tableDepth++;
@@ -1325,22 +1126,17 @@ void handleTag(Scanner *s, char *tag, int mode)
         return;
     }
 
-/* Listen: text:list oeffnet eine Ebene mit ihrem Listenstil
- * (ohne eigenen Stil gilt der der aeusseren Liste).
- * text:continue-numbering setzt den Zaehler vom Endstand der
- * letzten Liste gleichen Stils auf dieser Ebene fort. Beim
- * Schliessen wird der Endstand fuer eine moegliche Fortsetzung
- * gemerkt. text:list-item zaehlt: ausdruecklicher Startwert
- * gewinnt, sonst Startwert des Stils beim ersten Punkt, sonst
- * hochzaehlen; tiefere Ebenen werden zurueckgesetzt, damit
- * Unterlisten neu beginnen. Dann wird das Label formatiert
- * und der naechste Absatz als Listenpunkt angemeldet.
- * text:list-header ist ein Punkt ohne Label und meldet die
- * Anmeldung wieder ab. Listen tiefer als MAX_LIST_LEVELS
- * werden nicht geoeffnet; ihre Punkte zaehlen auf der
- * tiefsten Ebene weiter.
- */
-    /* --- Listen --- */
+/* Lists: text:list opens a level with its list style (without one that of the
+ * outer list applies). text:continue-numbering continues the counter from the
+ * final state of the last list of the same style on this level, which is
+ * remembered when a list is closed. text:list-item counts: an explicit start
+ * value wins, then the start value of the style for the first item, otherwise
+ * count up; deeper levels are reset, so that sublists start again. Then the label
+ * is formatted and the next paragraph announced as a list item. text:list-header
+ * is an item without a label and withdraws this. Lists deeper than
+ * MAX_LIST_LEVELS are not opened; their items go on counting on the deepest
+ * level. */
+    /* --- Lists --- */
     if (!strcmp(name, "text:list")) {
         if (!endTag) {
             if (s->listDepth < MAX_LIST_LEVELS) {
@@ -1389,26 +1185,19 @@ void handleTag(Scanner *s, char *tag, int mode)
         return;
     }
 
-/* Absaetze und Spans: text:p/text:h beginnen und beenden
- * Absaetze. text:span und text:a (Link, nur die Formatierung
- * zaehlt, das Ziel wird nicht uebernommen) schieben eine Kopie
- * der aktuellen Zeichenattribute auf den Stapel und wenden
- * ihren Stil darauf an; das End-Tag nimmt sie wieder herunter.
- * Vorher wird der Text gemeldet, damit kein Lauf ueber die
- * Formatgrenze reicht. Ist der Stapel voll (8), wird der Span
- * ignoriert, aber in spanOverflow mitgezaehlt: Sein End-Tag
- * senkt dann nur diesen Zaehler und nicht die Tiefe, sonst
- * wuerde die Formatierung der aeusseren Spans zu frueh
- * abfallen (Regressionstest t14). text:tab,
- * text:line-break und text:s (Leerzeichen, Anzahl in text:c,
- * begrenzt auf 64) erzeugen die entsprechenden Zeichen, aber
- * nur in einem Absatz und nicht in verdeckten Zellen.
- * Ein Umbruch wird '\r', also ein Absatzende: GeoWrite kennt
- * keinen Umbruch innerhalb eines Absatzes, '\n' zeigte es gar
- * nicht an. In Tabellen waere damit die Zeile zerrissen, dort
- * wird er ein Leerzeichen.
- */
-    /* --- Absaetze und Spans --- */
+/* Paragraphs and spans: text:p/text:h start and end paragraphs. text:span and
+ * text:a (link; only its formatting counts, the target is not imported) push a
+ * copy of the current character attributes and apply their style to it; the end
+ * tag pops it. The text is reported before, so that no run crosses the change of
+ * format. If the stack is full (8), the span is ignored but counted in
+ * spanOverflow: its end tag then only decrements this counter and not the depth,
+ * otherwise the format of the outer spans would end too early. text:tab,
+ * text:line-break and text:s (spaces, number in text:c, limited to 64) create the
+ * characters, but only inside a paragraph and not in covered cells. A line break
+ * becomes '\r', i.e. the end of a paragraph: GeoWrite has no line break within a
+ * paragraph and would not display '\n'. In tables this would tear the row apart,
+ * so it becomes a space there. */
+    /* --- Paragraphs and spans --- */
     if (!endTag && !strcmp(name, "text:p")) beginPara(s, tag, 0);
     else if (!endTag && !strcmp(name, "text:h")) beginPara(s, tag, 1);
     else if (endTag && (!strcmp(name, "text:p") || !strcmp(name, "text:h")))
@@ -1422,7 +1211,7 @@ void handleTag(Scanner *s, char *tag, int mode)
                 if (attrGet(tag, "text:style-name", val, sizeof(val)))
                     applyStyle(val, 0, curChar(s), 0);
                 if (s->inRow && s->inHeaderRows) curChar(s)->bold = 1;
-            } else s->spanOverflow++;   /* ignoriert, aber mitgezaehlt */
+            } else s->spanOverflow++;   /* ignored, but counted */
         } else if (s->spanOverflow > 0) s->spanOverflow--;
         else if (s->spanDepth > 0) s->spanDepth--;
     }
@@ -1435,38 +1224,29 @@ void handleTag(Scanner *s, char *tag, int mode)
         if (n > 64) n = 64;
         for (i = 0; i < n; i++) emitGeos(s, ' ');
     }
-    /* alles andere: ignorieren */
+    /* anything else: ignore */
 }
 
-/* Die Scan-Schleife fuer alle drei Modi: Byte fuer Byte lesen,
- * Tags erkennen und an handleTag geben, Textzeichen im
- * Hauptpass ausgeben. Rueckgabe: im Hauptpass 0, wenn ein
- * ODF-Dokument gesehen wurde, sonst 1; Stile- und Bildlauf
- * liefern immer 0, ihr Erfolg ist nicht entscheidend.
- * Der Scanner-Zustand ist eine statische Struktur (Stack zu
- * klein) und wird bei jedem Lauf genullt; die Stiltabellen
- * bleiben absichtlich stehen.
- */
+/* The scan loop for all three modes: read byte by byte, recognise tags and pass
+ * them to handleTag, output text characters in the main pass. Returns 0 in the
+ * main pass if an ODF document was seen, otherwise 1; the other passes always
+ * return 0. The scanner state is a static structure (stack too small) and is
+ * cleared for each pass; the style tables are kept on purpose. */
 int scanXml(int mode)
 {
-    static Scanner s; int c; /* static: GEOS-Stack ist klein */
+    static Scanner s; int c; /* static: the GEOS stack is small */
     memset(&s, 0, sizeof(s));
     s.pushback = -2;
     s.para.listLevel = -1;
     s.curStyle = -1;
     s.curListStyle = -1;
 
-/* Hauptschleife bis zum Dateiende. Ein '<' beginnt ein Tag:
- * Bis zum '>' wird gesammelt, Anfuehrungszeichen werden
- * mitgezaehlt, damit ein '>' in einem Attributwert das Tag
- * nicht beendet. Der Tag-Puffer fasst 1023 Zeichen; laengere
- * Tags werden abgeschnitten, Attribute dahinter gehen
- * verloren. Verarbeitungsanweisungen (<?...?>) und
- * Deklarationen/Kommentare (<!...>) werden uebersprungen;
- * ein Kommentar mit '>' darin wuerde frueh enden, der Rest
- * als Text gelesen - in ODF-Dateien aus LibreOffice kommen
- * solche Kommentare nicht vor.
- */
+/* Main loop up to the end of the file. '<' starts a tag, which is collected up to
+ * the '>'; quotes are tracked so that a '>' in an attribute value does not end
+ * the tag. The tag buffer holds 1023 characters; longer tags are truncated.
+ * Processing instructions (<?...?>) and declarations/comments (<!...>) are
+ * skipped; a comment with a '>' inside would end early, but does not occur in ODF
+ * files from LibreOffice. */
     while ((c = nextByte(&s)) >= 0) {
         if (c == '<') {
             static char tag[1024]; int n = 0; int quote = 0;
@@ -1478,14 +1258,11 @@ int scanXml(int mode)
             if (c < 0) break;
             tag[n] = 0;
             if (tag[0] == '?' || tag[0] == '!') continue;
-/* Leeres Element (<text:tab/>): als Start- und End-Tag an
- * handleTag melden, damit alle Zaehlungen (Skip-Tiefe,
- * Rahmen, Spans) ausgeglichen bleiben. Vor jedem Tag wird im
- * Hauptpass der Text gemeldet, damit Laeufe nicht ueber
- * Tag-Grenzen reichen.
- */
+/* Empty element (<text:tab/>): pass it to handleTag as start and end tag, so that
+ * all counters (skip depth, frames, spans) stay balanced. In the main pass the
+ * text is reported before each tag, so that runs do not cross tags. */
             if (n > 0 && tag[n - 1] == '/') {
-                /* leeres Element: Start- und End-Tag melden */
+                /* empty element: report start and end tag */
                 tag[n - 1] = 0;
                 if (mode == MODE_DOCUMENT) flushText(&s);
                 handleTag(&s, tag, mode);
@@ -1497,27 +1274,22 @@ int scanXml(int mode)
                 if (mode == MODE_DOCUMENT) flushText(&s);
                 handleTag(&s, tag, mode);
             }
-/* Textzeichen nur im Hauptpass, in einem Absatz, ausserhalb
- * von Skip-Bereichen, Stilen, Rahmen und verdeckten Zellen.
- * '&' beginnt eine Entity, Zeilenumbrueche im XML-Quelltext
- * sind nur Formatierung und werden verworfen (echte
- * Leerzeichen stehen als text:s oder im Text), alles andere
- * ist ein UTF-8-Zeichen. Text ausserhalb von Absaetzen
- * (Zwischenraum zwischen Elementen) wird ignoriert.
- */
+/* Text characters only in the main pass, inside a paragraph, outside of skipped
+ * areas, styles, frames and covered cells. '&' starts an entity, line ends in the
+ * XML source are only formatting and are discarded, everything else is a UTF-8
+ * character. Text outside of paragraphs (white space between elements) is
+ * ignored. */
         } else if (mode == MODE_DOCUMENT && s.inPara && !s.skipDepth &&
                    s.curStyle < 0 && s.curListStyle < 0 &&
                    s.frameDepth == 0 && !s.inCoveredCell) {
             if (c == '&') emitEntity(&s);
-            else if (c == '\r' || c == '\n') { /* XML-Whitespace im Absatz */ }
+            else if (c == '\r' || c == '\n') { /* XML white space in the paragraph */ }
             else emitUtf8(&s, c);
         }
     }
-/* Am Dateiende offene Reste schliessen: eine nicht beendete
- * Tabellenzeile ordentlich beenden, sonst den letzten Text
- * melden. Ein nicht geschlossener Absatz bekommt kein
- * ParaEnd mehr; der Text ist dann schon geschrieben.
- */
+/* At the end of the file finish what is open: end an unfinished table row
+ * properly, otherwise report the remaining text. A paragraph that was not closed
+ * does not get a ParaEnd; its text has already been written then. */
     if (mode == MODE_DOCUMENT) {
         if (s.inRow) endRow(&s);
         else flushText(&s);
@@ -1525,12 +1297,9 @@ int scanXml(int mode)
     return mode == MODE_DOCUMENT ? (s.sawDocument ? 0 : 1) : 0;
 }
 
-/* Die drei oeffentlichen Laeufe aus odtscan.h als duenne
- * Huellen um scanXml mit dem jeweiligen Modus. Der Aufrufer
- * muss vorher den passenden ZIP-Eintrag geoeffnet haben:
- * styles.xml fuer OdtScanStyles, content.xml fuer die beiden
- * anderen. Reihenfolge und Invarianten stehen in odtscan.h.
- */
+/* The three public passes in odtscan.h as thin wrappers around scanXml. The
+ * caller has to open the right ZIP entry before: styles.xml for OdtScanStyles,
+ * content.xml for the other two. See odtscan.h for the order. */
 int OdtScanStyles(void) { return scanXml(MODE_STYLES); }
 int OdtScanImages(void) { return scanXml(MODE_IMAGES); }
 int OdtScanDocument(void) { return scanXml(MODE_DOCUMENT); }

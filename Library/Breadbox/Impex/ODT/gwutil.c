@@ -14,23 +14,21 @@
  * limitations under the License.
  */
 
-/* gwutil.c - kleine Hilfen fuer die Hosts des GeoWrite-Exports.
- * Wird wie gwexp.c eingebunden.
- */
+/* gwutil.c - small helpers for the hosts of the GeoWrite export. Included in the
+ * same way as gwexp.c. */
 #include "gwexp.h"
 
-/* SystemDrawMask in Prozent Deckung. GEOS zaehlt in Achteln:
- * SDM_100 = 25 bis SDM_0 = 89, also 64 Stufen. Die Muster unter 25
- * (Schraffuren) gelten hier als halb gedeckt. */
+/* SystemDrawMask as percentage of coverage. GEOS has 64 steps from SDM_100 = 25
+ * to SDM_0 = 89. The patterns below 25 (hatches) are treated as half covered. */
 gwByte GwMaskPercent(gwByte mask)
 {
-    mask &= 0x7f; /* oberstes Bit: umgekehrtes Muster */
+    mask &= 0x7f; /* top bit: inverted pattern */
     if (mask >= 89) return 0;
     if (mask >= 25) return (gwByte)((89 - mask) * 100 / 64);
     return 50;
 }
 
-/* Farbe mit Weiss mischen: Word und ODT kennen keine Rasterung */
+/* Blend a colour with white: Word and ODT have no patterns */
 void GwBlend(GwColor *color, gwByte percent)
 {
     color->red = (gwByte)(255 - (255 - color->red) * (long)percent / 100);
@@ -38,9 +36,9 @@ void GwBlend(GwColor *color, gwByte percent)
     color->blue = (gwByte)(255 - (255 - color->blue) * (long)percent / 100);
 }
 
-/* PC-Schrift fuer die GEOS-Grundschriften. Die obersten vier Bits der
- * FontID sind der Hersteller (0 = Bitmap-Schrift), die naechsten drei
- * die Familie. 0 = keine Entsprechung, den GEOS-Namen nehmen. */
+/* PC font for the basic GEOS fonts. The top four bits of the FontID are the
+ * manufacturer (0 = bitmap font), the next three the family. 0 = no equivalent,
+ * use the GEOS name. */
 const char *GwPcFont(gwWord fontID)
 {
     gwWord baseID = fontID & 0x0fff;
@@ -56,9 +54,9 @@ const char *GwPcFont(gwWord fontID)
     return 0;
 }
 
-/* GEOS-Zeichen 0x80..0xff als Unicode. Reihenfolge nach CInclude/
- * char.h. 0xDB ist dort das Waehrungszeichen, FreeGEOS zeigt an
- * dieser Stelle das Euro-Zeichen; der Import liest es genauso. */
+/* GEOS characters 0x80..0xff as Unicode, in the order of CInclude/char.h. 0xDB is
+ * the currency sign there, but FreeGEOS displays the euro sign; the import treats
+ * it the same way. */
 /* clang-format off */
 #ifdef __GEOS__
 const gwWord __based(__segname("_CODE")) GwUni[128] = {

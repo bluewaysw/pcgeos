@@ -12,46 +12,29 @@
 ; See the License for the specific language governing permissions and
 ; limitations under the License.
 
-; Leseanleitung: Diese Datei ist die Assembler-Huelle des
-; Translators. Sie enthaelt drei Dinge: erstens die
-; InfoResource, an der Impex erkennt, dass diese Library
-; "OpenDocument Text (ODT)" mit Maske *.odt importieren kann;
-; zweitens die exportierten Trans*-Einspruenge aus odt.gp, die
-; an die GOC-Prozeduren in imptproc.goc/exptproc.goc
-; weiterleiten (Register- und Stack-Konventionen anpassen);
-; drittens set_error_handler in einer Fixed Resource, den
-; ijgjpeg fuer seine Fehlerbehandlung braucht.
-; Ablauf: Impex laedt die Library, liest die InfoResource im
-; INIT-Segment, ruft zum Erkennen TransGetFormat und zum
-; Importieren TransImport. Der eigentliche Import (ZIP lesen,
-; XML scannen, Textobjekt fuellen) steht komplett in
-; imptproc.goc und odtscan.c; hier wird nur vermittelt.
-; ODT Translator - Manager, nach Vorlage Library/Breadbox/Impex/RTF
-; System-Definitionen: stdapp fuer die Geode-Grundlagen, vm
-; fuer VM-Dateien (Transfer), impex fuer die Translator-
-; Schnittstelle (u. a. IDC_TEXT), gCtrlC und heapInt fuer
-; Objekt-/Heap-Interna, die die Vorlage mitbringt. Welche
-; Konstanten aus welcher Datei kommen, ist hier nicht
-; dokumentiert; massgeblich sind die .def-Dateien im
-; FreeGEOS-Baum.
+; ODT translator - manager, based on Library/Breadbox/Impex/RTF
+;
+; Overview: this file is the assembler shell of the translator. It contains
+; the InfoResource, which tells Impex that this library handles
+; "OpenDocument Text (ODT)" with the mask *.odt; the exported Trans* entry
+; points from odt.gp, which adapt the calling conventions and pass the calls
+; on to the GOC procedures in imptproc.goc/exptproc.goc; and
+; set_error_handler in a fixed resource, needed by ijgjpeg for its error
+; handling. Impex loads the library, reads the InfoResource in the INIT
+; segment, calls TransGetFormat for detection, TransImport for importing and
+; TransExport for exporting.
 include stdapp.def
 include vm.def
 include impex.def
 include Objects/gCtrlC.def
 include Internal/heapInt.def
 
-; Fehlerkontext fuer ijgjpeg (nach JPEG-Translator mainManager.asm):
-; Die Library springt bei JPEG-Fehlern per longjmp in diesen Kontext.
-; Gespeicherter Prozessorzustand fuer den JPEG-Fehlerausstieg:
-; ijgjpeg meldet schwere Fehler nicht per Rueckgabewert,
-; sondern springt per longjmp an eine vorher gesetzte Stelle
-; zurueck. Dafuer muessen Segmentregister, Indexregister,
-; Stack- und Basiszeiger sowie Ruecksprungadresse festgehalten
-; werden, sonst laeuft der Sprung auf einen zerstoerten Stack.
-; EHC_stackBot merkt sich die untere Stackgrenze des Threads,
-; damit die Library sie wiederherstellen kann. Die Feld-
-; Reihenfolge ist durch die ijgjpeg-Erwartung vorgegeben
-; (JPEG-Translator als Vorlage), nicht frei waehlbar.
+; Error context for ijgjpeg, as in the JPEG translator (mainManager.asm):
+; saved processor state for the error return. ijgjpeg does not report severe
+; errors by a return value but jumps back to a point set before (like
+; longjmp). For this, segment and index registers, stack and base pointer
+; and the return address are needed; EHC_stackBot is the stack bottom of the
+; thread. The order of the fields must not be changed, ijgjpeg knows it.
 ErrorHandlerContext	struct
 	EHC_ss	word
 	EHC_ds	word
@@ -65,18 +48,15 @@ ErrorHandlerContext	struct
 	EHC_stackBot	word
 ErrorHandlerContext	ends
 
-; set_error_handler wird aus imptproc.goc (DecodeJpeg) als
-; C-Funktion aufgerufen, deshalb der fuehrende Unterstrich und
-; "far" (anderes Segment). Die Deklaration steht hier oben,
-; die Routine selbst weiter unten im ASM_FIXED-Segment.
+; set_error_handler is called as a C function from imptproc.goc
+; (DecodeJpeg), hence the leading underscore and "far". The routine itself
+; is further below in the ASM_FIXED segment.
 global  _set_error_handler:far
 
-; Fremdreferenzen auf die GOC-Prozeduren: IMPORTPROCEDURE und
-; GETFORMAT kommen aus imptproc.goc, EXPORTPROCEDURE aus
-; exptproc.goc. Die Segmentnamen muessen zu den von GOC
-; erzeugten Objekten passen, sonst findet der Linker die
-; Symbole nicht. Grossschreibung, weil GOC die Namen so
-; exportiert.
+; External GOC procedures: IMPORTPROCEDURE and GETFORMAT are in
+; imptproc.goc, EXPORTPROCEDURE in exptproc.goc. The segment names have to
+; match the objects created by GOC, otherwise the linker does not find the
+; symbols.
 imptproc_TEXT   segment public 'CODE'
   extrn  IMPORTPROCEDURE: far
   extrn  GETFORMAT: far
@@ -86,10 +66,8 @@ exptproc_TEXT   segment public 'CODE'
   extrn  EXPORTPROCEDURE: far
 exptproc_TEXT   ends
 
-; Alle von odt.gp exportierten Einspruenge werden hier als
-; global deklariert, damit der Linker sie in die Exporttabelle
-; der Geode aufnimmt. Fehlt einer, laedt Impex die Library
-; nicht oder findet die Funktion nicht.
+; All entry points exported by odt.gp are declared global here, so that the
+; linker can enter them into the export table of the geode.
 global  LibraryEntry: far
 global  TransExport: far
 global  TransImport: far
@@ -101,46 +79,35 @@ global  TransInitExportUI: far
 global  TransGetImportOptions: far
 global  TransGetExportOptions: far
 
-; INIT-Segment: wird beim Laden gelesen und enthaelt direkt
-; vor LibraryEntry die Erkennungsdaten fuer Impex. Die beiden
-; "OK"-Markierungen rahmen die Angaben ein (Signatur der
-; Vorlage): Zeiger auf die InfoResource, Anzahl der
-; Sub-Formate (1: nur ODT), Art des Translators (IDC_TEXT =
-; Text) und nochmals "OK". Reihenfolge und Werte sind
-; Schnittstellen-Vorgabe, keine freie Wahl.
+; Library header in the INIT segment, directly before LibraryEntry. The two
+; "OK" marks enclose the data that Impex reads: pointer to the InfoResource,
+; number of formats (1) and type of the translator, IDC_TEXT.
 INIT    segment resource
         assume cs:INIT
         db      "OK"
         dw      InfoResource
-        dw      1                       ; ein Sub-Format
-        dw      mask IDC_TEXT           ; Text-Translator
+        dw      1                       ; one format
+        dw      mask IDC_TEXT           ; text translator
         db      "OK"
 
-; Wird beim Laden der Library gerufen. clc loescht das
-; Carry-Flag = Erfolg melden; es gibt nichts zu initialisieren,
-; weil der Import seinen Zustand bei jedem Aufruf neu aufsetzt
-; (globale Variablen in imptproc.goc/odtscan.c).
+; Called when the library is loaded. clc = success; there is nothing to
+; initialise, because the import sets up its state with each call.
 LibraryEntry proc far
         clc
         ret
 LibraryEntry endp
 INIT    ends
 
-; ASM-Segment mit den Trans*-Vermittlern. Sie sind bewusst
-; duenn: Argumente in die von GOC erwartete Form bringen,
-; DS auf die eigenen Daten (idata) setzen, GOC-Prozedur
-; rufen, Ergebnis in die von Impex erwarteten Register
-; legen. "uses" sichert die genannten Register, .enter/.leave
-; bauen den Stackrahmen fuer lokale Variablen.
+; ASM segment with the Trans* entry points: put the arguments into the form
+; expected by GOC, set DS to our own data (idata), call the GOC procedure,
+; move the result to the registers expected by Impex.
 ASM     segment resource
         assume cs:ASM
 
-; Export-Einsprung: Impex uebergibt DS:SI als Zeiger auf den
-; ExportFrame. Die beiden Pushes legen ihn als Pascal-Argument
-; auf den Stack, dann wird DS auf idata gesetzt (GOC-Code
-; erwartet seine globalen Variablen dort) und EXPORTPROCEDURE
-; (exptproc.goc) gerufen, die das ODT schreibt. Das Ergebnis,
-; ein TransError, bleibt in AX.
+; Export: DS:SI points to the ExportFrame. The two pushes pass it as a
+; Pascal argument, then DS is set to idata (where GOC code expects its
+; global variables) and EXPORTPROCEDURE (exptproc.goc) is called, which
+; writes the ODT. The result, a TransError, stays in AX.
 TransExport proc far
         uses    es,ds,si,di
         .enter
@@ -153,14 +120,11 @@ TransExport proc far
         ret
 TransExport endp
 
-; Import-Einsprung: DS:SI zeigt auf den ImportFrame. Zusaetzlich
-; braucht ImportProcedure einen Zeiger auf eine VMChain, in die
-; sie das fertige Transfer-Item schreibt; dafuer liegt die
-; lokale Variable _vmc auf dem Stack, deren Adresse (SS:AX)
-; als zweites Argument mitgegeben wird. Nach dem Aufruf steht
-; der Fehlercode in DX:AX; er wird so umsortiert, dass am Ende
-; BX den Fehlercode und DX:CX die VMChain enthaelt, wie Impex
-; es erwartet (movdw laedt das Doppelwort aus _vmc).
+; Import: DS:SI points to the ImportFrame. ImportProcedure also needs a
+; pointer to a VMChain for the transfer item; this is the local variable
+; _vmc, whose address (SS:AX) is passed as the second argument. The error
+; code is returned in DX:AX and moved so that BX contains the error code and
+; DX:CX the VMChain, as expected by Impex.
 TransImport proc far
         uses    es,ds,si,di
 _vmc    local   dword
@@ -179,12 +143,9 @@ _vmc    local   dword
         ret
 TransImport endp
 
-; Format-Erkennung: SI ist das Handle der zu pruefenden Datei.
-; GETFORMAT in imptproc.goc liefert 0 fuer "ist ODT" oder
-; NO_IDEA_FORMAT. Impex erwartet das Ergebnis in CX und 0 in
-; AX, deshalb das Umsortieren. retf statt ret, weil dieser
-; Einsprung von Impex als Far-Aufruf ohne den sonst ueblichen
-; Rahmen kommt (so in der Vorlage).
+; File detection: SI is the handle of the file. GETFORMAT in imptproc.goc
+; returns 0 for "is ODT" or NO_IDEA_FORMAT. Impex expects the result in CX
+; and 0 in AX. Return by retf (far call by Impex).
 TransGetFormat proc far
         uses    es,ds,si,di,bx,dx
         .enter
@@ -198,12 +159,9 @@ TransGetFormat proc far
         retf
 TransGetFormat endp
 
-; Die folgenden sechs Stubs beantworten Impex-Fragen nach
-; eigenen Dialogen und Optionen: Es gibt keine. GetImportUI/
-; GetExportUI liefern 0 in CX (kein UI-Objekt),
-; GetImportOptions/GetExportOptions 0 in DX (keine Optionen),
-; InitImportUI/InitExportUI tun gar nichts. Sie muessen
-; existieren, weil odt.gp sie exportiert und Impex sie ruft.
+; The following six stubs report: no import/export UI (CX = 0), no options
+; (DX = 0) and nothing to initialise. They have to exist, because odt.gp
+; exports them and Impex calls them.
 TransGetImportUI proc far
         xor     cx,cx
         ret
@@ -234,51 +192,35 @@ TransInitExportUI endp
 
 ASM     ends
 
-; Ab hier die Fixed Resource (in odt.gp als ASM_FIXED
-; deklariert): Ihr Code darf nie verschoben oder ausgelagert
-; werden, weil ijgjpeg bei einem JPEG-Fehler per longjmp
-; hierher bzw. in den gespeicherten Kontext springt und dabei
-; eine feste Adresse annimmt.
-; WARNING: THIS ROUTINE MUST BE LOCATED IN A FIXED RESOURCE!
-; (Kommentar aus dem JPEG-Translator uebernommen.)
+; Fixed resource (declared as ASM_FIXED in odt.gp): its code must never be
+; moved or discarded, because ijgjpeg jumps back into the saved context
+; after an error and assumes a fixed address. WARNING: THIS ROUTINE MUST BE
+; LOCATED IN A FIXED RESOURCE!
 ASM_FIXED       segment resource
         assume cs:ASM_FIXED
 
         SetDefaultConvention
-; Setzt den Fehlerkontext fuer ijgjpeg (aus dem JPEG-Translator
-; uebernommen). Ablauf: Speicher fuer den Kontext anfordern
-; (ALLOC_DYNAMIC_LOCK = gleich gesperrt, damit die Adresse
-; stabil ist), aktuellen Registerzustand hineinschreiben,
-; Speicher wieder entsperren und das Handle ueber den
-; uebergebenen Zeiger zurueckgeben. Rueckgabe 0 heisst
-; "Fehlerbehandlung gesetzt", Rueckgabe 1 heisst
-; "Speichermangel, kein Kontext"; DecodeJpeg in
-; imptproc.goc prueft genau darauf und ueberspringt das
-; JPEG-Bild dann, statt mit einem Null-Handle weiterzu-
-; laufen. SetDefaultConvention/SetGeosConvention schalten
-; die Aufrufkonvention fuer diese eine Routine um, weil sie
-; aus C (ijgjpeg-Erwartung) und nicht in GEOS-Konvention
-; gerufen wird.
+; Sets the error context for ijgjpeg (taken from the JPEG translator):
+; allocate and lock memory for the context, store the current registers in
+; it, unlock it and return the handle through the pointer passed. Returns 0
+; = error handling set, 1 = out of memory, no context; DecodeJpeg in
+; imptproc.goc checks for this and skips the JPEG instead of going on with a
+; null handle. SetDefaultConvention/SetGeosConvention switch the calling
+; convention for this routine, because it is called from C.
 _set_error_handler	proc far	errorContextP:fptr.word
 		uses	es, di
 		.enter
-; Kontextblock anfordern. tst bx / jz returnErr: Bei BX = 0
-; (kein Speicher) wird das Fuellen uebersprungen und der
-; Fehlschlag ehrlich gemeldet (Rueckgabe 1, Null-Handle),
-; damit DecodeJpeg das Bild ueberspringen kann.
+; Allocate the context block. BX = 0 means out of memory: skip filling it in
+; and report the failure.
 		mov	ax, size ErrorHandlerContext
 		mov	cx, ALLOC_DYNAMIC_LOCK
 		call	MemAlloc
 		tst	bx
 		jz	returnErr
-; Registerzustand sichern: erst das alte ES in CX retten,
-; dann ES auf den neuen Block zeigen lassen und alle Felder
-; fuellen. BP, Ruecksprung-Offset und -Segment kommen aus dem
-; Stackrahmen des Aufrufers (ss:[bp] ist das gesicherte BP,
-; darueber liegt die Ruecksprungadresse), SP wird auf den
-; Stand beim Ruecksprung gesetzt (BP + 2). clr ax setzt AX
-; auf 0; der Wert wird gleich danach ueberschrieben, die
-; Herkunft dieser Zeile ist nicht dokumentiert (Vorlage).
+; Save the registers: first the old ES in CX, then ES points to the new
+; block and all fields are filled in. BP, return offset and segment come
+; from the stack frame of the caller (ss:[bp] is the saved BP, followed by
+; the return address), SP is set to its value at the return (BP + 2).
 		mov	cx, es		; original ES
 		mov	es, ax
 		clr	ax
@@ -299,25 +241,22 @@ _set_error_handler	proc far	errorContextP:fptr.word
 		mov	ax, ss:[TPD_stackBot]
 		mov	es:[EHC_stackBot], ax
 		call	MemUnlock
-; Handle an den Aufrufer zurueckschreiben: errorContextP ist
-; ein Far-Zeiger auf die Variable in DecodeJpeg, in die das
-; Kontext-Handle gehoert. AX = 0 ist der Erfolgscode.
+; Return the handle to the caller: errorContextP is a far pointer to the
+; variable in DecodeJpeg. AX = 0 is success.
 		mov	es, errorContextP.segment
 		mov	di, errorContextP.offset
 		mov	es:[di], bx
 		mov	ax, 0		; error handler set
 		.leave
 		ret
-; Fehlerausgang bei Speichermangel: Null-Handle zurueck-
-; schreiben (BX ist hier 0) und mit AX = 1 den Fehlschlag
-; melden. Ohne diese Meldung wuerde DecodeJpeg mit einem
-; leeren Kontext weiterlaufen und ein JPEG-Fehler spaeter
-; ins Leere springen.
+; Out of memory: return a null handle (BX is 0 here) and AX = 1. Otherwise
+; DecodeJpeg would go on with an empty context and a later JPEG error would
+; jump into nowhere.
 returnErr:
 		mov	es, errorContextP.segment
 		mov	di, errorContextP.offset
 		mov	es:[di], bx
-		mov	ax, 1		; kein Speicher, kein Kontext
+		mov	ax, 1		; no memory, no context
 		.leave
 		ret
 _set_error_handler	endp
@@ -325,28 +264,22 @@ _set_error_handler	endp
 
 ASM_FIXED       ends
 
-; InfoResource: die Formatbeschreibung, die Impex im
-; Import-Dialog anzeigt und zur Dateiauswahl nutzt. Sie ist
-; ein LMem-Block in der Ressource (LMF_IN_RESOURCE), damit
-; Impex sie ohne Laden des Codes lesen kann. infoTable ist
-; eine Tabelle mit einem Eintrag: Zeiger auf Namens- und
-; Masken-Chunk, ein leerer Objektzeiger (D_OPTR 0, kein
-; eigenes UI), zwei Nullworte (reserviert, Bedeutung aus der
-; Vorlage uebernommen) und die Faehigkeits-Flags. 0C000h
-; heisst Import und Export (08000h waere nur Import). Das letzte Nullwort
-; beendet die Liste
-; (keine weiteren Formate). Namens- und Masken-Chunk sind
-; nullterminierte Zeichenketten: "OpenDocument Text (ODT)"
-; erscheint im Dialog, "*.odt" filtert die Dateiauswahl.
-; Die Maske ist nur eine Vorauswahl; ob eine Datei wirklich
-; ODT ist, entscheidet GetFormat am Inhalt.
+; InfoResource: the description of the format that Impex displays in its
+; dialogs. It is an LMem block in the resource (LMF_IN_RESOURCE), so that
+; Impex can read it without loading the code. infoTable has one entry:
+; pointers to name and mask chunk, no UI object (D_OPTR 0), two zero words
+; (reserved) and the capabilities: 0C000h means import and export (08000h
+; would be import only). The last zero word ends the list. "OpenDocument
+; Text (ODT)" is displayed in the dialog, "*.odt" filters the file selector;
+; whether a file really is an ODT is decided by GetFormat according to its
+; content.
 InfoResource    segment lmem LMEM_TYPE_GENERAL,mask LMF_IN_RESOURCE
 
 infoTable       dw      fmt_1_name,fmt_1_mask
                 D_OPTR  0
                 dw      0,0
-                dw      0C000h          ; Import und Export
-                dw      0               ; keine weiteren Formate
+                dw      0C000h          ; import and export
+                dw      0               ; no more formats
 
 fmt_1_name      chunk   char
         char    "OpenDocument Text (ODT)",0

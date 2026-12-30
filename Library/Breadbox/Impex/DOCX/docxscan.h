@@ -14,70 +14,52 @@
  * limitations under the License.
  */
 
-/* DOCX-Import fuer GeoWrite (FreeGEOS) - Scanner-Kern.
- * Portables C (auch auf dem Host testbar), keine GEOS-Abhaengigkeiten.
+/* DOCX import for GeoWrite (FreeGEOS) - scanner core. Portable C (can also be
+ * tested on the host), no GEOS dependencies.
  *
- * Stufe 2/3 (15.12.2026): Bilder (r:embed + wp:extent), echte
- * Tabellen-Spalten (Zeile = Absatz, Zellen per Tab, Tabstopps aus
- * w:tblGrid), Listen mit numbering.xml (Aufzaehlung vs. Nummerierung
- * inkl. Zaehler je Liste/Ebene).
- *
- * Ablauf im Host (imptproc.goc bzw. tests/hosttest.c):
- *   1. word/_rels/document.xml.rels oeffnen, DocxScanRels()
- *      -> DocxHostRel(id, target) je Beziehung
- *   2. word/styles.xml oeffnen (falls vorhanden),
- *      DocxScanStyles() (Schriftfarben der Formatvorlagen);
- *      word/numbering.xml oeffnen (falls vorhanden),
+ * Sequence in the host (imptproc.goc):
+ *   1. open word/_rels/document.xml.rels, DocxScanRels()
+ *      -> DocxHostRel(id, target) for each relationship
+ *   2. open word/styles.xml (if present), DocxScanStyles() (text colours of
+ *      the styles); open word/numbering.xml (if present),
  *      DocxScanNumbering()
- *   3. word/document.xml oeffnen, DocxScanDocument(1)
- *      (Vorscan: nur DocxHostImage-Ereignisse sammeln, weil MiniZip
- *      waehrend des Lesens nicht zu word/media/.. wechseln kann)
- *   4. Bilder extrahieren/dekodieren (Host)
- *   5. word/document.xml erneut oeffnen, DocxScanDocument(0)
- *      (Text + Bildereignisse in derselben Reihenfolge)
- */
-/* Leseanleitung zu dieser Kopfdatei:
- * - docxscan.h ist der Vertrag zwischen dem portablen Scanner-Kern
- *   (docxscan.c) und seinem Host. Host ist in GEOS die Datei
- *   imptproc.goc, auf dem Entwicklungsrechner tests/hosttest.c.
- * - Der Scanner liest selbst keine Dateien und kennt kein GEOS.
- *   Er zieht die Bytes des gerade offenen ZIP-Eintrags ueber
- *   DocxHostReadByte() und meldet alles Gefundene ueber die
- *   DocxHost...-Rueckrufe an den Host zurueck (Absatzbeginn,
- *   Textlauf, Absatzende, Bild, Beziehung).
- * - Ablauf und Reihenfolge der Scans stehen im Kopfkommentar
- *   oben; die eigentliche Arbeit macht docxscan.c, das Einfuegen
- *   in GeoWrite macht imptproc.goc.
- * - Alle Strukturen hier sind bewusst einfache int-Felder: Der
- *   Scanner muss auch mit dem GEOS-C-Compiler (GOC-Umgebung)
- *   uebersetzbar bleiben, und der Host liest die Werte nur aus.
- */
+ *   3. open word/document.xml, DocxScanDocument(1) (pre-scan: only collect
+ *      DocxHostImage events, because MiniZip cannot switch to word/media/..
+ *      while reading)
+ *   4. extract/decode the images (host)
+ *   5. open word/document.xml again, DocxScanDocument(0) (text + image
+ *      events in the same order) */
+/* Overview:
+ * - docxscan.h is the interface between the portable scanner core (docxscan.c)
+ *   and its host, which is imptproc.goc in GEOS.
+ * - The scanner does not read files itself and does not know GEOS. It fetches the
+ *   bytes of the open ZIP entry through DocxHostReadByte() and reports what it
+ *   finds through the DocxHost... callbacks (start of paragraph, text run, end of
+ *   paragraph, image, relationship).
+ * - All structures are deliberately simple int fields: the scanner has to compile
+ *   in the GOC environment as well, and the host only reads the values. */
 #ifndef DOCXSCAN_H
 #define DOCXSCAN_H
 
-/* Die folgenden Konstantengruppen sind die gemeinsame Sprache
- * zwischen Scanner und Host. Der Scanner uebersetzt die
- * XML-Werte (z. B. w:jc w:val="center") in diese Zahlen, der
- * Host uebersetzt sie in GEOS-Absatz-/Zeichenattribute.
- * DOCX_JUST_FULL ist Blocksatz (Word: "both").
- * DOCX_LIST_... sagt, ob ein Absatz ein Listenpunkt ist und ob
- * er ein Aufzaehlungszeichen oder eine laufende Nummer bekommt.
- * DOCX_FMT_... ist das feinere Nummernformat aus numbering.xml
- * (w:numFmt): dezimal, Buchstaben oder roemische Zahlen, jeweils
- * klein/gross; NONE heisst "Ebene ohne sichtbares Zeichen".
- */
-/* Ausrichtung */
+/* The following constants are the common language of scanner and host. The
+ * scanner translates the XML values (e.g. w:jc w:val="center") into these
+ * numbers, the host translates them into GEOS attributes. DOCX_JUST_FULL is
+ * justified text (Word: "both"). DOCX_LIST_... tells whether a paragraph is a
+ * list item and whether it has a bullet or a number. DOCX_FMT_... is the number
+ * format from numbering.xml (w:numFmt): decimal, letters or roman numerals in
+ * lower/upper case; NONE means "level without a visible label". */
+/* alignment */
 #define DOCX_JUST_LEFT    0
 #define DOCX_JUST_CENTER  1
 #define DOCX_JUST_RIGHT   2
 #define DOCX_JUST_FULL    3
 
-/* Listenart */
+/* list type */
 #define DOCX_LIST_NONE    0
 #define DOCX_LIST_BULLET  1
 #define DOCX_LIST_NUMBER  2
 
-/* Nummernformat (aus numbering.xml w:numFmt) */
+/* number format (from numbering.xml w:numFmt) */
 #define DOCX_FMT_UNKNOWN      0
 #define DOCX_FMT_BULLET       1
 #define DOCX_FMT_DECIMAL      2
@@ -87,14 +69,12 @@
 #define DOCX_FMT_UPPER_ROMAN  6
 #define DOCX_FMT_NONE         7
 
-#define DOCX_MAX_TABS     12   /* Tabstopps je Tabellenzeile */
+#define DOCX_MAX_TABS     12   /* tab stops per table row */
 
-/* Zustand einer Schriftfarbe (DocxColor.state):
- * NONE  = keine Angabe, die Farbe der Formatvorlage gilt weiter
- * AUTO  = ausdruecklich "automatisch": schwarz, auch wenn die
- *         Formatvorlage eine Farbe vorgibt
- * RGB   = Farbe steht in red/green/blue (je 0..255)
- */
+/* State of a text colour (DocxColor.state):
+ * NONE  = not specified, the colour of the style applies
+ * AUTO  = explicitly "automatic": black, even if the style has a colour
+ * RGB   = the colour is in red/green/blue (0..255 each) */
 #define DOCX_COLOR_NONE   0
 #define DOCX_COLOR_AUTO   1
 #define DOCX_COLOR_RGB    2
@@ -105,139 +85,110 @@ typedef struct {
 } DocxColor;
 
 typedef struct {
-/* DocxCharAttr: Zeichenformat eines Textlaufs (w:r in Word).
- * bold/italic/underline sind 0/1-Schalter aus w:b, w:i, w:u.
- * sizeHalfPoints ist die Schriftgroesse in halben Punkt, so wie
- * Word sie in w:sz ablegt (24 = 12 pt); 0 bedeutet "keine Angabe,
- * Host nimmt seine Standardgroesse". color ist die Schriftfarbe
- * aus w:color, der Zeichenvorlage (w:rStyle) oder der Absatz-
- * vorlage (w:pStyle). Die Schriftart wird bewusst nicht
- * uebernommen, GeoWrite bekommt eine einheitliche Schrift (siehe
- * DocxHostTextRun in imptproc.goc).
- */
+/* DocxCharAttr: character format of a text run (w:r in Word).
+ * bold/italic/underline are 0/1 switches from w:b, w:i, w:u. sizeHalfPoints is
+ * the font size in half points as in w:sz (24 = 12 pt); 0 means "not specified,
+ * the host uses its default". color is the text colour from w:color, the
+ * character style (w:rStyle) or the paragraph style (w:pStyle). The font is
+ * deliberately not imported, GeoWrite gets a uniform font (see DocxHostTextRun in
+ * imptproc.goc). */
     int bold, italic, underline;
-    int sizeHalfPoints;      /* 0 = Standard */
-    DocxColor color;         /* Schriftfarbe */
+    int sizeHalfPoints;      /* 0 = default */
+    DocxColor color;         /* text colour */
 } DocxCharAttr;
 
 typedef struct {
-/* DocxParaAttr: Absatzformat, das der Scanner dem Host bei
- * DocxHostParaBegin() meldet. Wichtig: Dieselbe Struktur wird
- * mehrfach gemeldet, wenn sich die Eigenschaften waehrend des
- * Lesens von w:pPr noch ergaenzen (Ausrichtung, Ueberschrift,
- * Liste); die letzte Meldung vor dem ersten Inhalt gilt.
- * - headingLevel: 0 = Fliesstext, 1..6 = Ueberschrift (aus dem
- *   Absatzstil Heading1..6 bzw. Ueberschrift1..6). Der Host macht
- *   daraus groessere, fette Schrift; eine echte GeoWrite-
- *   Formatvorlage wird nicht angelegt.
- * - listLevel/listKind/listFmt/listNumber: Listenebene und das
- *   in finalizeListPara() (docxscan.c) aus numbering.xml
- *   ermittelte Format samt laufender Nummer dieses Punktes.
- * - inTableCell/isTableRow: Der Absatz ist eine Tabellenzeile;
- *   die Zellen stehen als tab-getrennter Text darin.
- * - forceBold: Kopfzeile einer Tabelle, ganzen Absatz fett.
- * - tabCount/tabPos: Tabstopps der Tabellenspalten in Punkt ab
- *   Zeilenanfang, aus w:tblGrid bzw. den Zellenbreiten der
- *   ersten Zeile berechnet (ensureRowPara in docxscan.c).
- *   Hoechstens DOCX_MAX_TABS Spalten bekommen einen Tabstopp;
- *   weitere Zellen laufen am rechten Rand weiter.
- */
+/* DocxParaAttr: paragraph format which the scanner reports to the host by
+ * DocxHostParaBegin(). Note: the structure is reported several times while the
+ * properties are completed during reading of w:pPr (alignment, heading, list);
+ * the last report before the first content is valid.
+ * - headingLevel: 0 = body text, 1..6 = heading (from the paragraph style). The
+ *   host turns it into a larger bold font; no GeoWrite style is created.
+ * - listLevel/listKind/listFmt/listNumber: list level, and the format and number
+ *   of this item as found by finalizeListPara() (docxscan.c) in numbering.xml.
+ * - inTableCell/isTableRow: the paragraph is a table row; it contains the cells
+ *   as tab-separated text.
+ * - forceBold: header row of a table, the whole paragraph is bold.
+ * - tabCount/tabPos: tab stops of the table columns in points from the start of
+ *   the line, calculated from w:tblGrid or the cell widths of the first row
+ *   (ensureRowPara in docxscan.c). At most DOCX_MAX_TABS columns get a tab stop. */
     int justification;       /* DOCX_JUST_* */
     int headingLevel;        /* 0 = normal, 1..6 */
-    int listLevel;           /* -1 = keine Liste, sonst 0..8 */
+    int listLevel;           /* -1 = no list, otherwise 0..8 */
     int listKind;            /* DOCX_LIST_* */
     int listFmt;             /* DOCX_FMT_* */
-    int listNumber;          /* laufende Nummer (bei NUMBER) */
-    int inTableCell;         /* 1 = Absatz ist eine Tabellenzeile */
+    int listNumber;          /* current number (for NUMBER) */
+    int inTableCell;         /* 1 = paragraph is a table row */
     int isTableRow;
-    int forceBold;           /* Kopfzeile einer Tabelle */
-    int tabCount;            /* Tabstopps fuer die Spalten */
-    int tabPos[DOCX_MAX_TABS]; /* Positionen in Punkt ab Zeilenanfang */
-    DocxColor color;         /* Farbe der Absatzmarke, gilt fuer das
-                              * Listenzeichen (wie in Word) */
+    int forceBold;           /* header row of a table */
+    int tabCount;            /* tab stops for the columns */
+    int tabPos[DOCX_MAX_TABS]; /* positions in points from the start of the line */
+    DocxColor color;         /* colour of the paragraph mark, used for the list label
+                              * (as in Word) */
 } DocxParaAttr;
 
-/* Direkte Host-Funktionen statt Funktionszeigern:
- * Funktionszeiger-Aufrufe haengen in GOC (verifiziert 15.12.2026). */
-/* Rueckrufe, die der Host bereitstellen muss. Sie sind direkte
- * Funktionen statt Funktionszeigern, weil Funktionszeiger-
- * Aufrufe ueber die GOC/C-Grenze in GEOS haengen bleiben
- * (verifiziert 15.12.2026, siehe Kommentar weiter unten).
- * - DocxHostReadByte: naechstes Byte des offenen ZIP-Eintrags
- *   oder -1 am Ende. Der Scanner liest streng vorwaerts; es gibt
- *   kein Zurueckspulen ausser seinem eigenen 1-Byte-Puffer.
- * - DocxHostParaBegin: Absatz beginnt bzw. seine Eigenschaften
- *   haben sich geaendert (Struktur kopieren, Zeiger nur fuer
- *   den Aufruf gueltig).
- * - DocxHostTextRun: ein Stueck fertiger GEOS-Text (bereits aus
- *   UTF-8 in den GEOS-Zeichensatz gewandelt, nullterminiert)
- *   mit seinem Zeichenformat.
- * - DocxHostParaEnd: Absatz zu Ende. Der GEOS-Host braucht das
- *   nicht (er setzt den Trenner beim naechsten Absatz), der
- *   Host-Test nutzt es fuer seine Ausgabe.
- * - DocxHostImage: Bild an genau dieser Stelle im Textfluss.
- *   rid verweist auf die Beziehung (r:embed bzw. r:id), die
- *   Masse stammen aus wp:extent und koennen 0 sein.
- * - DocxHostRel: eine Beziehung Id -> Target aus
- *   word/_rels/document.xml.rels, z. B. rId5 -> media/image1.png.
- */
-int DocxHostReadByte(void);   /* naechstes Byte des offenen Eintrags, -1 = Ende */
+/* Direct host functions instead of function pointers: calls through function
+ * pointers hang in GOC. */
+/* Callbacks to be provided by the host. They are direct functions instead of
+ * function pointers, because calls through function pointers across the GOC/C
+ * boundary hang in GEOS.
+ * - DocxHostReadByte: next byte of the open ZIP entry, or -1 at the end. The
+ *   scanner reads strictly forwards.
+ * - DocxHostParaBegin: a paragraph starts, or its properties have changed (copy
+ *   the structure, the pointer is only valid during the call).
+ * - DocxHostTextRun: a piece of GEOS text (already converted from UTF-8 to the
+ *   GEOS character set, null-terminated) with its character format.
+ * - DocxHostParaEnd: end of the paragraph. The GEOS host does not need it (it
+ *   inserts the separator at the next paragraph).
+ * - DocxHostImage: image at this position in the text. rid refers to the
+ *   relationship (r:embed or r:id), the dimensions come from wp:extent and may be
+ *   0.
+ * - DocxHostRel: a relationship Id -> Target from
+ *   word/_rels/document.xml.rels, e.g. rId5 -> media/image1.png. */
+int DocxHostReadByte(void);   /* next byte of the open entry, -1 = end */
 void DocxHostParaBegin(const DocxParaAttr *para);
 void DocxHostTextRun(const char *geosText, const DocxCharAttr *attr);
 void DocxHostParaEnd(void);
-/* Bild an dieser Stelle im Textfluss. rid = r:embed/r:id,
- * widthPt/heightPt aus wp:extent (0 = unbekannt, Host nimmt
- * dann die Bitmap-Masse). */
+/* Image at this position in the text. rid = r:embed/r:id, widthPt/heightPt from
+ * wp:extent (0 = unknown, the host uses the bitmap dimensions). */
 void DocxHostImage(const char *rid, int widthPt, int heightPt);
-/* Beziehung aus document.xml.rels: Id -> Target (z. B. media/image1.png) */
+/* relationship from document.xml.rels: Id -> Target (e.g. media/image1.png) */
 void DocxHostRel(const char *id, const char *target);
 
-/* Scans; der Host oeffnet vorher den passenden ZIP-Eintrag und
- * DocxHostReadByte liefert dessen Bytes.
- * Rueckgabe 0 = ok, sonst Fehlercode (1 = kein gueltiges Dokument). */
-/* Die Scan-Einstiege. Vor jedem Aufruf oeffnet der Host
- * den passenden Eintrag im ZIP; DocxHostReadByte liefert dann
- * dessen Bytes. Rueckgabe 0 = in Ordnung, 1 = kein gueltiges
- * Dokument (nur DocxScanDocument prueft das: Es muss ein
- * w:document-Element gesehen haben, sonst war es wohl kein
- * DOCX-Hauptteil).
- * DocxResetNumbering() vor dem optionalen Nummerierungs-Scan
- * aufrufen, damit keine Listen eines vorherigen Imports
- * weiterzaehlen. imagesOnly=1 ist der Vorscan, der nur
- * Bildereignisse meldet und Text/Listen auslaesst.
- */
+/* Scans; the host opens the right ZIP entry before, and DocxHostReadByte supplies
+ * its bytes. Returns 0 = ok, otherwise an error code (1 = no valid document). */
+/* The scan entry points. DocxScanDocument is the only one to check for a valid
+ * document: it must have seen a w:document element, otherwise this was probably
+ * not the main part of a DOCX. Call DocxResetNumbering() before the optional
+ * numbering scan, so that no lists of a previous import go on counting.
+ * imagesOnly=1 is the pre-scan, which only reports images and leaves out text and
+ * lists. */
 int DocxScanRels(void);
-void DocxResetStyles(void);    /* vor optionalem DocxScanStyles */
-int DocxScanStyles(void);      /* word/styles.xml: nur Schriftfarben */
-void DocxResetNumbering(void); /* vor optionalem DocxScanNumbering */
+void DocxResetStyles(void);    /* before the optional DocxScanStyles */
+int DocxScanStyles(void);      /* word/styles.xml: text colours only */
+void DocxResetNumbering(void); /* before the optional DocxScanNumbering */
 int DocxScanNumbering(void);
 int DocxScanDocument(int imagesOnly);
 
-/* Gemeinsame Hilfen fuer docxscan.c und docold.c:
- * DocxSetColor traegt eine Farbe ein; Schwarz und (fast) Weiss
- * werden "automatisch" (Begruendung in docxscan.c).
- * DocxSetTabs berechnet aus n Spaltenbreiten in Twips die Tabstopps
- * einer Tabellenzeile (para->tabCount, tabPos). */
+/* Common helpers for docxscan.c and docold.c: DocxSetColor sets a colour; black
+ * and (almost) white become "automatic" (see docxscan.c for the reason).
+ * DocxSetTabs calculates the tab stops of a table row (para->tabCount, tabPos)
+ * from n column widths in twips. */
 void DocxSetColor(DocxColor *col, int red, int green, int blue);
 void DocxSetTabs(DocxParaAttr *para, const int *widths, int n);
 
-/* DocxFormatListPrefix baut aus listKind/listFmt/listNumber/
- * listLevel das sichtbare Zeichen vor einem Listenpunkt
- * (Aufzaehlungszeichen oder "3. ", "b. ", "IV. "). Der Host
- * fuegt es als normalen Text am Absatzanfang ein; GeoWrite
- * bekommt also keine echte Liste, sondern festen Text mit
- * Einzug. buf muss mindestens 16 Byte gross sein.
- */
-/* Listenpraefix als GEOS-Bytes bauen, z. B. "<A5> " oder "3. ".
- * Rueckgabe: Laenge (0 = kein Praefix). buf mind. 16 Byte. */
+/* DocxFormatListPrefix builds the visible label of a list item from
+ * listKind/listFmt/listNumber/listLevel (bullet or "3. ", "b. ", "IV. "). The
+ * host inserts it as normal text at the start of the paragraph; so GeoWrite does
+ * not get a real list but fixed text with an indent. */
+/* Build a list label as GEOS bytes, e.g. "<A5> " or "3. ". Returns the length (0
+ * = no label). buf has at least 16 bytes. */
 int DocxFormatListPrefix(const DocxParaAttr *para, char *buf);
 
-/* DocxUnicodeToGeos wandelt einen Unicode-Codepoint in das
- * eine Byte des GEOS-Zeichensatzes. Rueckgabe 0 heisst
- * "weglassen" (nur fuer Codepoint 0), alles Unbekannte wird
- * zu '?', damit der Leser sieht, dass dort ein Zeichen stand.
- */
-/* Ein Unicode-Codepoint -> GEOS-Byte (0 = weglassen). */
+/* DocxUnicodeToGeos converts a Unicode code point into the one byte of the GEOS
+ * character set. 0 means "leave out" (only for code point 0), anything unknown
+ * becomes '?', so that the reader sees that there was a character. */
+/* One Unicode code point -> GEOS byte (0 = leave out). */
 unsigned char DocxUnicodeToGeos(unsigned long cp);
 
 #endif

@@ -14,56 +14,55 @@
  * limitations under the License.
  */
 
-/* DOC-Import (Word 97 bis 2003) fuer GeoWrite (FreeGEOS) - Leser
- * fuer das alte Word-Format. Portables C, keine GEOS-Abhaengigkeiten.
+/* DOC import (Word 97 to 2003) for GeoWrite (FreeGEOS) - reader for the old Word
+ * format. Portable C, no GEOS dependencies.
  *
- * Leseanleitung:
- * - docold.c liest echte .doc-Dateien und meldet, was es findet,
- *   ueber dieselben Rueckrufe wie der DOCX-Scanner (docxscan.h:
- *   DocxHostParaBegin, DocxHostTextRun, DocxHostParaEnd,
- *   DocxHostImage). Der Host merkt deshalb kaum einen Unterschied.
- * - Anders als DOCX wird eine .doc-Datei nicht von vorn nach hinten
- *   gelesen; der Leser springt darin herum. Dafuer braucht er
- *   DocHostRead() statt DocxHostReadByte().
- * - Ablauf im Host:
- *     1. DocOldOpen(0)           Datei pruefen, Tabellen einlesen
- *     2. DocOldScan(1)           Vorscan: nur Bilder melden
- *     3. DocOldImageRead(...)    Bilddaten holen (Kennung "#0", "#1" ...)
- *     4. DocOldScan(0)           Hauptlauf: Text und Bilder
- *     5. DocOldClose()           Speicher freigeben (auch nach Fehler)
- */
+ * Overview:
+ * - docold.c reads genuine .doc files and reports what it finds through the same
+ *   callbacks as the DOCX scanner (docxscan.h: DocxHostParaBegin,
+ *   DocxHostTextRun, DocxHostParaEnd, DocxHostImage), so the host hardly sees a
+ *   difference.
+ * - Unlike DOCX, a .doc file is not read from front to back; the reader jumps
+ *   around in it. That is why it needs DocHostRead() instead of
+ *   DocxHostReadByte().
+ * - Sequence in the host:
+ *     1. DocOldOpen(0)           check the file, read the tables
+ *     2. DocOldScan(1)           pre-scan: report images only
+ *     3. DocOldImageRead(...)    get image data (ids "#0", "#1" ...)
+ *     4. DocOldScan(0)           main pass: text and images
+ *     5. DocOldClose()           free the memory (also after an error) */
 #ifndef DOCOLD_H
 #define DOCOLD_H
 
-/* Ergebnis von DocOldOpen */
+/* Result of DocOldOpen */
 #define DOCOLD_OK        0
-#define DOCOLD_NOTWORD   1    /* kein Word-Dokument oder beschaedigt */
-#define DOCOLD_TOOOLD    2    /* Word 6, Word 95 oder aelter */
-#define DOCOLD_CRYPT     3    /* mit Kennwort geschuetzt */
+#define DOCOLD_NOTWORD   1    /* not a Word document, or damaged */
+#define DOCOLD_TOOOLD    2    /* Word 6, Word 95 or older */
+#define DOCOLD_CRYPT     3    /* password protected */
 #define DOCOLD_NOMEM     4
-#define DOCOLD_TOOBIG    5    /* zu gross oder zu stark zerstueckelt */
+#define DOCOLD_TOOBIG    5    /* too large or too fragmented */
 
-/* Art eines Bildes (DocOldImageKind) */
+/* Type of an image (DocOldImageKind) */
 #define DOCOLD_PIC_NONE  0
 #define DOCOLD_PIC_PNG   1
 #define DOCOLD_PIC_JPEG  2
 
-/* --- stellt der Host bereit --- */
-/* n Byte ab Dateistelle pos lesen; liefert die Zahl der gelesenen
- * Byte, am Dateiende also weniger als n. */
+/* --- provided by the host --- */
+/* Read n bytes from file position pos; returns the number of bytes read, which is
+ * less than n at the end of the file. */
 int DocHostRead(unsigned long pos, void *buf, int n);
-/* Einen Speicherblock holen bzw. freigeben (es gibt hoechstens
- * einen, rund 21 KByte). 0 = kein Speicher. */
+/* Allocate or free a memory block (there is at most one, about 21 KBytes). 0 =
+ * out of memory. */
 void *DocHostAlloc(unsigned size);
 void DocHostFree(void);
 
-/* --- stellt docold.c bereit --- */
-/* probeOnly = 1: nur feststellen, ob es ein lesbares Word-Dokument
- * ist (fuer die Formaterkennung), ohne Vorlagen und Listen. */
+/* --- provided by docold.c --- */
+/* probeOnly = 1: only find out whether it is a readable Word document (for format
+ * detection), without styles and lists. */
 int DocOldOpen(int probeOnly);
 void DocOldScan(int imagesOnly);
 int DocOldImageKind(int index);
-/* n Byte ab Stelle offset der Bilddatei index; 0 = Ende */
+/* n bytes from position offset of image file index; 0 = end */
 int DocOldImageRead(int index, unsigned long offset, void *buf, int n);
 void DocOldClose(void);
 

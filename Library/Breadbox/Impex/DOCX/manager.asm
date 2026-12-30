@@ -12,23 +12,18 @@
 ; See the License for the specific language governing permissions and
 ; limitations under the License.
 
-; DOCX Translator - Manager, nach Vorlage Library/Breadbox/Impex/RTF
-; Leseanleitung zu dieser Datei:
-; - manager.asm ist die GEOS-Huelle des Translators: Sie
-;   meldet die Library bei Impex an (InfoResource mit den
-;   beiden Formaten), stellt die von Impex aufgerufenen
-;   Einsprungpunkte bereit (TransImport, TransGetFormat,
-;   TransExport und die UI-/Options-Stubs) und leitet sie an
-;   die GOC-Funktionen in imptproc.goc/exptproc.goc weiter.
-; - Der eigentliche Import steht in imptproc.goc, der
-;   Scanner-Kern in docxscan.c; hier steht nur Assembler-
-;   Klebstoff nach Vorlage des RTF-Translators
-;   (Library/Breadbox/Impex/RTF).
-; - Ausserdem liegt hier _set_error_handler im festen
-;   Segment ASM_FIXED, der Fehler-Ruecksprung fuer den
-;   JPEG-Dekodierer (ijgjpeg); Begruendung bei der Routine.
-; - Segmente: INIT (Library-Kopf), ASM (Einsprungpunkte),
-;   InfoResource (Formatliste), ASM_FIXED (Fehler-Handler).
+; DOCX translator - manager, based on Library/Breadbox/Impex/RTF
+;
+; Overview:
+; - manager.asm is the GEOS shell of the translator. It describes the
+;   library to Impex (InfoResource with both formats), provides the entry
+;   points called by Impex (TransImport, TransGetFormat, TransExport and the
+;   UI/option stubs) and passes them on to the GOC functions in
+;   imptproc.goc/exptproc.goc.
+; - It also contains _set_error_handler in the fixed segment ASM_FIXED, the
+;   error return for the JPEG decoder (ijgjpeg); see the routine.
+; - Segments: INIT (library header), ASM (entry points), InfoResource (list
+;   of formats), ASM_FIXED (error handler).
 include stdapp.def
 include vm.def
 include impex.def
@@ -36,22 +31,18 @@ include Objects/gCtrlC.def
 include library.def
 include resource.def    ; idata/udata, ProcCallFixedOrMovable etc.
 
-; Die Mathe-Library wird fuer FloatInit/FloatExit in
-; TransImport gebraucht: ijgjpeg rechnet mit Gleitkomma und
-; braucht einen eingerichteten Float-Stack, bevor es laeuft.
-UseLib math.def         ; FloatInit/FloatExit fuer ijgjpeg
+; The math library is needed for FloatInit/FloatExit in TransImport: ijgjpeg
+; uses floating point and needs a float stack.
+UseLib math.def         ; FloatInit/FloatExit for ijgjpeg
 
 include Internal/heapInt.def
 
-; Fehler-Kontext fuer ijgjpeg (wie im JPEG-Translator,
-; Library/Breadbox/Impex/JPEG/Main/mainManager.asm)
-; Gespeicherter Prozessorzustand fuer den ijgjpeg-Fehler-
-; Ruecksprung: Segmentregister, Indexregister, Ruecksprung-
-; adresse (CS:IP), Stackzeiger und Stack-Untergrenze. Wird
-; von _set_error_handler gefuellt und von jmp_to_error_handler
-; in ijgjpeg benutzt, um an die Aufrufstelle zurueckzu-
-; springen. Aufbau wie im JPEG-Translator; die Reihenfolge
-; der Felder darf nicht geaendert werden, ijgjpeg kennt sie.
+; Error context for ijgjpeg, as in the JPEG translator
+; (Library/Breadbox/Impex/JPEG/Main/mainManager.asm): saved processor state
+; for the error return, that is segment and index registers, return address
+; (CS:IP), stack pointer and stack bottom. Filled by _set_error_handler and
+; used by jmp_to_error_handler in ijgjpeg. The order of the fields must not
+; be changed, ijgjpeg knows it.
 ErrorHandlerContext	struct
 	EHC_ss	word
 	EHC_ds	word
@@ -65,11 +56,10 @@ ErrorHandlerContext	struct
 	EHC_stackBot	word
 ErrorHandlerContext	ends
 
-; _set_error_handler wird aus imptproc.goc (DecodeJpeg)
-; aufgerufen, darum global. Darunter die externen GOC-
-; Funktionen: IMPORTPROCEDURE/GETFORMAT aus imptproc.goc und
-; EXPORTPROCEDURE aus exptproc.goc, je in ihrem eigenen
-; Code-Segment, damit der Linker sie findet.
+; _set_error_handler is called from imptproc.goc (DecodeJpeg), so it is
+; global. Below are the external GOC functions IMPORTPROCEDURE/GETFORMAT
+; from imptproc.goc and EXPORTPROCEDURE from exptproc.goc, each in its own
+; code segment so that the linker finds them.
 global  _set_error_handler:far
 
 imptproc_TEXT   segment public 'CODE'
@@ -81,11 +71,7 @@ exptproc_TEXT   segment public 'CODE'
   extrn  EXPORTPROCEDURE: far
 exptproc_TEXT   ends
 
-; Die Einsprungpunkte, die Impex an der Library aufruft
-; (exportiert in docx.gp): LibraryEntry beim Laden,
-; TransImport/TransExport fuer die Arbeit, TransGetFormat
-; fuer die Dateierkennung und die UI-/Options-Funktionen,
-; die hier nur "keine Oberflaeche, keine Optionen" melden.
+; The entry points called by Impex (exported in docx.gp).
 global  LibraryEntry: far
 global  TransExport: far
 global  TransImport: far
@@ -97,20 +83,17 @@ global  TransInitExportUI: far
 global  TransGetImportOptions: far
 global  TransGetExportOptions: far
 
-; Library-Kopf im INIT-Segment: Die beiden "OK"-Marken
-; rahmen die Angaben ein, die GEOS beim Laden prueft.
-; Dazwischen: Zeiger auf die InfoResource (Formatliste),
-; Anzahl der Sub-Formate (2: .docx und .doc unter DOS) und
-; die Translator-Art IDC_TEXT (Text-Translator, GeoWrite).
-; LibraryEntry darunter wird beim Laden/Entladen aufgerufen;
-; hier gibt es nichts einzurichten, also nur Carry loeschen
-; (Erfolg) und zurueck.
+; Library header in the INIT segment. The two "OK" marks enclose the data
+; that Impex reads: pointer to the InfoResource, number of formats (2) and
+; type of the translator, IDC_TEXT. LibraryEntry below is called when the
+; library is loaded or unloaded; there is nothing to set up, so just clear
+; the carry (success).
 INIT    segment resource
         assume cs:INIT
         db      "OK"
         dw      InfoResource
-        dw      2                       ; zwei Sub-Formate (.docx und .doc)
-        dw      mask IDC_TEXT           ; Text-Translator
+        dw      2                       ; two formats (DOCX and DOC)
+        dw      mask IDC_TEXT           ; text translator
         db      "OK"
 
 LibraryEntry proc far
@@ -119,17 +102,16 @@ LibraryEntry proc far
 LibraryEntry endp
 INIT    ends
 
-; Die Einsprungpunkte im ASM-Segment. Gemeinsames Muster:
-; Register sichern (uses), Argumente auf den Stack legen,
-; DS auf die eigenen Daten (idata) setzen, die GOC-Funktion
-; rufen. Die GOC-Funktionen erwarten Pascal-Aufrufkonvention
-; und DS = idata; Impex ruft mit seinen eigenen Registern.
+; The entry points in the ASM segment. Common pattern: save the registers
+; (uses), push the arguments, set DS to our own data (idata), call the GOC
+; function. The GOC functions expect the Pascal calling convention and DS =
+; idata.
 ASM     segment resource
         assume cs:ASM
 
-; Export: DS:SI zeigt auf den ExportFrame und wird als
-; Argument an EXPORTPROCEDURE (exptproc.goc) uebergeben, die
-; das DOCX schreibt. AX = TransError, wie Impex es erwartet.
+; Export: DS:SI points to the ExportFrame and is passed to EXPORTPROCEDURE
+; (exptproc.goc), which writes the DOCX. AX = TransError, as expected by
+; Impex.
 TransExport proc far
         uses    es,ds,si,di
         .enter
@@ -142,17 +124,12 @@ TransExport proc far
         ret
 TransExport endp
 
-; Import: der Hauptweg. DS:SI (ImportFrame) und die Adresse
-; der lokalen VMChain-Variable _vmc werden als Argumente
-; uebergeben; IMPORTPROCEDURE schreibt die fertige Transfer-
-; Kette in _vmc. Vorher FloatInit mit 25 Eintraegen Float-
-; Stack (FLOAT_STACK_GROW) fuer ijgjpeg, danach FloatExit.
-; Der Rueckgabewert der GOC-Funktion (DX:AX) wird ueber
-; FloatExit hinweg gerettet und am Ende in BX bzw. DX:CX
-; gebracht, wie Impex es erwartet: BX = Fehlercode-Anteil,
-; DX:CX = VMChain des Transfers.
-; Die 25 ist aus dem JPEG-Translator uebernommen; eine
-; eigene Begruendung steht hier nicht.
+; Import: DS:SI (ImportFrame) and the address of the local VMChain variable
+; _vmc are passed as arguments; IMPORTPROCEDURE writes the transfer chain to
+; _vmc. FloatInit provides a float stack of 25 entries (FLOAT_STACK_GROW, as
+; in the JPEG translator) for ijgjpeg, followed by FloatExit. The return
+; value (DX:AX) is saved across FloatExit and moved to where Impex expects
+; it: BX = error code, DX:CX = VMChain of the transfer item.
 TransImport proc far
         uses    es,ds,si,di
 _vmc    local   dword
@@ -164,7 +141,7 @@ _vmc    local   dword
           push    ax
           mov     ax,idata
           mov     ds,ax
-          mov     ax,25                 ; Float-Stack fuer ijgjpeg
+          mov     ax,25                 ; float stack for ijgjpeg
           mov     bl,FLOAT_STACK_GROW
           call    FloatInit
           call    IMPORTPROCEDURE
@@ -179,11 +156,10 @@ _vmc    local   dword
         ret
 TransImport endp
 
-; Dateierkennung: Impex fragt, ob diese Datei ein DOCX ist.
-; SI (FileHandle) geht an GETFORMAT (imptproc.goc), dessen
-; Rueckgabewert (0 = DOCX, NO_IDEA_FORMAT = nein) in CX
-; gebracht wird; AX wird 0, wie Impex es fuer diese Funktion
-; erwartet. Ruecksprung mit retf (far-Aufruf durch Impex).
+; File detection. SI (FileHandle) is passed to GETFORMAT (imptproc.goc),
+; whose return value (number of the format or NO_IDEA_FORMAT) is moved to
+; CX; AX becomes 0, as expected by Impex. Return by retf (far call by
+; Impex).
 TransGetFormat proc far
         uses    es,ds,si,di,bx,dx
         .enter
@@ -197,12 +173,9 @@ TransGetFormat proc far
         retf
 TransGetFormat endp
 
-; Die folgenden sechs Stubs melden: keine eigene Import-/
-; Export-Oberflaeche (CX = 0, kein UI-Objekt), keine Optionen
-; (DX = 0) und nichts zu initialisieren. Der Import laeuft
-; also ohne Rueckfragen mit festen Einstellungen. Sie muessen
-; trotzdem existieren und exportiert sein, weil Impex sie an
-; jeder Translator-Library aufruft.
+; The following six stubs report: no import/export UI (CX = 0), no options
+; (DX = 0) and nothing to initialise. They have to exist and be exported,
+; because Impex calls them for every translator library.
 TransGetImportUI proc far
         xor     cx,cx
         ret
@@ -233,47 +206,41 @@ TransInitExportUI endp
 
 ASM     ends
 
-; Die Formatliste, die Impex in der Dateiauswahl zeigt und
-; an der es Translatoren zuordnet. Je Format: Name-Chunk,
-; Masken-Chunk (Dateimuster), kein UI-Objekt (D_OPTR 0),
-; zwei Nullworte (reserviert) und die Faehigkeiten: 08000h
-; heisst nur Import, 0C000h Import und Export. Die Liste endet mit einem
-; Nullwort.
-; Zwei Formate: DOCX und das alte DOC (Word 97 bis 2003).
-; Die Reihenfolge ist wichtig, GetFormat (imptproc.goc) liefert
-; die Nummer: 0 = DOCX, 1 = DOC. Namen und Masken stehen als Chunks
-; darunter, nullterminiert.
+; The list of formats that Impex displays in the file selector. For each
+; format: name chunk, mask chunk (file pattern), no UI object (D_OPTR 0),
+; two zero words (reserved) and the capabilities: 08000h means import only,
+; 0C000h import and export. The list ends with a zero word. Two formats:
+; DOCX and the old DOC (Word 97 to 2003). Their order matters, GetFormat
+; (imptproc.goc) returns the number: 0 = DOCX, 1 = DOC.
 InfoResource    segment lmem LMEM_TYPE_GENERAL,mask LMF_IN_RESOURCE
 
-; Format 1: "Microsoft Word (DOCX)", Maske *.doc,
-; Import und Export.
-; Format 2 darunter: "Microsoft Word (DOC)",
-; Maske *.doc, Begruendung im Kommentar dort.
+; Format 1: "Microsoft Word (DOCX)", mask *.doc, import and export. Format
+; 2: "Microsoft Word (DOC)", mask *.doc, import only. See the comments at
+; the masks below.
 infoTable       dw      fmt_1_name,fmt_1_mask
                 D_OPTR  0
                 dw      0,0
-                dw      0C000h          ; Import und Export
+                dw      0C000h          ; import and export
                 dw      fmt_2_name,fmt_2_mask
                 D_OPTR  0
                 dw      0,0
-                dw      08000h          ; nur Import
-                dw      0               ; keine weiteren Formate
+                dw      08000h          ; import only
+                dw      0               ; no more formats
 
 fmt_1_name      chunk   char
         char    "Microsoft Word (DOCX)",0
 fmt_1_name      endc
 
-; Die Maske liefert beim Export auch die Endung der neuen Datei.
-; Impex laesst dort nur DOS-Namen zu (8.3) und lehnt ".DOCX" ab,
-; darum "*.doc". Am PC in .docx umbenennen, Word erkennt das Format
-; aber auch so.
+; On export the mask also supplies the extension of the new file. Impex only
+; allows DOS names (8.3) there and rejects ".DOCX", hence "*.doc". Word
+; recognises the format anyway; on a PC the file can be renamed.
 fmt_1_mask      chunk   char
         char    "*.doc",0
 fmt_1_mask      endc
 
-; Unter DOS (8.3) hat auch eine DOCX-Datei nur die Endung .DOC.
-; Das macht nichts: Eingelesen wird immer nach dem Inhalt, gleich
-; welches der beiden Formate gewaehlt ist.
+; In DOS (8.3) a DOCX file also has the extension .DOC. This does no harm:
+; files are read according to their content, whichever of the two formats
+; has been chosen.
 fmt_2_name      chunk   char
         char    "Microsoft Word (DOC)",0
 fmt_2_name      endc
@@ -284,47 +251,34 @@ fmt_2_mask      endc
 
 InfoResource    ends
 
-; Festes Segment fuer den Fehler-Handler. SetDefaultConvention
-; schaltet fuer diese Routine auf die C-Konvention um, in der
-; ijgjpeg sie aufruft; am Ende stellt SetGeosConvention die
-; GEOS-Konvention wieder her. Warum fest (nicht verschiebbar),
-; steht in der Warnung bei der Routine.
+; Fixed segment for the error handler. SetDefaultConvention switches to the
+; C calling convention for this routine, SetGeosConvention switches back at
+; the end. For why it has to be fixed see the warning at the routine.
 ASM_FIXED               segment
 
         SetDefaultConvention
 
-; _set_error_handler: merkt sich den Prozessorzustand des
-; Aufrufers, damit ijgjpeg bei einem Dekodierfehler dorthin
-; zurueckspringen kann (wie setjmp). Ablauf: Speicher fuer
-; den ErrorHandlerContext anfordern und sperren
-; (ALLOC_DYNAMIC_LOCK), Register und Ruecksprungadresse aus
-; dem Stack-Rahmen eintragen (BP, IP, CS des Aufrufers),
-; Stackzeiger auf die Ruecksprungstelle und Stack-Unter-
-; grenze (TPD_stackBot) merken, Speicher entsperren und das
-; Handle ueber den uebergebenen Zeiger zurueckgeben.
-; Rueckgabe 0 = Handler gesetzt, Import laeuft weiter.
-; Kommt der Ruecksprung, sieht der Aufrufer -1 und raeumt
-; auf (DecodeJpeg in imptproc.goc). Schlaegt die Speicher-
-; anforderung fehl (BX = 0), wird der Fehlschlag ehrlich
-; mit Rueckgabe 1 und Null-Handle gemeldet, damit
-; DecodeJpeg das JPEG-Bild ueberspringen kann, statt mit
-; einem leeren Fehlerkontext weiterzulaufen (ein spaeterer
-; ijgjpeg-Fehler wuerde sonst ins Leere springen).
-; WARNUNG: Diese Routine muss in einem festen Segment liegen!
-; RCI wuerde sonst den Ruecksprung-Algorithmus zerstoeren
-; (Original: JPEG-Translator, mainManager.asm).
-; Rueckgabe 0 = Handler gesetzt, Import laeuft weiter;
-; bei einem ijgjpeg-Fehler springt jmp_to_error_handler hierher
-; zurueck und der Aufrufer sieht Rueckgabewert -1;
-; Rueckgabe 1 = Speichermangel, kein Kontext gesetzt.
+; _set_error_handler: saves the processor state of the caller, so that
+; ijgjpeg can jump back there after a decoding error (like setjmp). It
+; allocates and locks memory for the ErrorHandlerContext, fills in registers
+; and return address from the stack frame (BP, IP, CS of the caller), the
+; stack pointer at the return and the stack bottom (TPD_stackBot), unlocks
+; the memory and returns the handle through the pointer passed.
+;
+; Returns 0 = handler set, the import goes on; -1 = ijgjpeg has jumped back
+; here after an error (jmp_to_error_handler), the caller cleans up; 1 = out
+; of memory, no context set (null handle), so that DecodeJpeg can skip the
+; image instead of going on with an empty context.
+;
+; WARNING: THIS ROUTINE MUST BE LOCATED IN A FIXED RESOURCE! Otherwise RCI
+; would destroy the return mechanism (original: JPEG translator,
+; mainManager.asm).
 
 _set_error_handler	proc far	errorContextP:fptr.word
 		uses	es, di
 		.enter
-; Kontextblock anfordern. tst bx / jz returnErr: Bei BX = 0
-; (kein Speicher) wird das Fuellen uebersprungen und der
-; Fehlschlag ehrlich gemeldet (Rueckgabe 1, Null-Handle),
-; damit DecodeJpeg das Bild ueberspringen kann.
+; Allocate the context block. BX = 0 means out of memory: skip filling it in
+; and report the failure.
 		mov	ax, size ErrorHandlerContext
 		mov	cx, ALLOC_DYNAMIC_LOCK
 		call	MemAlloc
@@ -350,25 +304,22 @@ _set_error_handler	proc far	errorContextP:fptr.word
 		mov	ax, ss:[TPD_stackBot]
 		mov	es:[EHC_stackBot], ax
 		call	MemUnlock
-; Handle an den Aufrufer zurueckschreiben: errorContextP ist
-; ein Far-Zeiger auf die Variable in DecodeJpeg, in die das
-; Kontext-Handle gehoert. AX = 0 ist der Erfolgscode.
+; Return the handle to the caller: errorContextP is a far pointer to the
+; variable in DecodeJpeg. AX = 0 is success.
 		mov	es, errorContextP.segment
 		mov	di, errorContextP.offset
 		mov	es:[di], bx
 		mov	ax, 0		; error handler set
 		.leave
 		ret
-; Fehlerausgang bei Speichermangel: Null-Handle zurueck-
-; schreiben (BX ist hier 0) und mit AX = 1 den Fehlschlag
-; melden. Ohne diese Meldung wuerde DecodeJpeg mit einem
-; leeren Kontext weiterlaufen und ein JPEG-Fehler spaeter
-; ins Leere springen.
+; Out of memory: return a null handle (BX is 0 here) and AX = 1. Otherwise
+; DecodeJpeg would go on with an empty context and a later JPEG error would
+; jump into nowhere.
 returnErr:
 		mov	es, errorContextP.segment
 		mov	di, errorContextP.offset
 		mov	es:[di], bx
-		mov	ax, 1		; kein Speicher, kein Kontext
+		mov	ax, 1		; no memory, no context
 		.leave
 		ret
 _set_error_handler	endp

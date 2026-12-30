@@ -14,72 +14,69 @@
  * limitations under the License.
  */
 
-/* gwexp.c - Kern des GeoWrite-Exports: durch den Text laufen.
+/* gwexp.c - core of the GeoWrite export: walking through the text.
  *
- * Leseanleitung:
- * Diese Datei wird nicht einzeln uebersetzt, sondern eingebunden,
- * unter FreeGEOS von exptproc.goc, im PC-Programm von out_docx.c
- * und out_odt.c. Vorher legt GW_ODT fest, welches Format entsteht.
- * Benutzt wird von aussen nur GwExportDocx bzw. GwExportOdt.
+ * Overview: This file is not compiled separately but included by exptproc.goc.
+ * GW_ODT, defined before, determines which format is created. Only GwExportDocx
+ * or GwExportOdt is used from outside.
  *
- * Der Text wird zweimal gelesen (WalkPart):
- *   1. Durchgang: Formate sammeln. ODT braucht alle benutzten
- *      Formate als Vorlagen, bevor der Text kommt.
- *   2. Durchgang: schreiben.
- * Bilder kommen erst danach, weil in ein ZIP immer nur ein
- * Eintrag zur Zeit geschrieben werden kann.
- */
+ * The text is read twice (WalkPart): 1st pass: collect the formats. ODT needs all
+ * formats in use as styles
+ *      before the text.
+ *   2nd pass: write.
+ * The images follow afterwards, because only one entry at a time can be written
+ * to a ZIP. */
 #include "gwexp.h"
 
-/* Konstante Texte ins Code-Segment legen: Unter GEOS ist das
- * gemeinsame Datensegment (dgroup) knapp und immer im Speicher. */
+/* Put constant texts into the code segment: in GEOS the common data segment
+ * (dgroup) is small and always in memory. */
 #ifdef __GEOS__
 #define GWCONST static const char __based(__segname("_CODE"))
-#define GWFN    /* glue findet static-Funktionen nicht */
+#define GWFN    /* glue does not find static functions */
 #else
 #define GWCONST static const char
 #define GWFN    static
 #endif
 
-#define GW_BUF        1024 /* Schreibpuffer */
-#define GW_MAX_COMBO  500  /* verschiedene Absatzvorlagen */
-#define GW_MAX_CHARS  400  /* verschiedene Zeichenvorlagen */
+#define GW_BUF        1024 /* write buffer */
+#define GW_MAX_COMBO  500  /* different paragraph styles */
+#define GW_MAX_CHARS  400  /* different character styles */
 #define GW_MAX_IMAGES 200
 
-/* Umbruch vor einem Absatz */
+/* Break before a paragraph */
 #define BRK_NONE  0
-#define BRK_COL   1 /* Spalte (bei einer Spalte: Seite) */
-#define BRK_PAGE  2 /* Seite (Abschnittswechsel) */
-#define BRK_FIRST 3 /* kein Umbruch: Anfang des Haupttextes */
-#define BRK_TOP   4 /* ebenso, Anfang eines anderen Teils */
-/* Bei allen ausser BRK_NONE beginnt der Absatz ganz oben. Dort laesst
- * GeoWrite seinen Abstand nach oben weg, also auch der Export. */
+#define BRK_COL   1 /* column (page if there is a single column) */
+#define BRK_PAGE  2 /* page (change of section) */
+#define BRK_FIRST 3 /* no break: start of the main text */
+#define BRK_TOP   4 /* same, start of another part */
+/* For all except BRK_NONE the paragraph starts at the very top. GeoWrite omits
+ * its space above there, and so does the export. */
 
-/* Absatzvorlage: Absatzformat, Zeichenformat am Absatzanfang (gibt
- * leeren Absaetzen ihre Hoehe) und Umbruch davor. */
+/* Paragraph style: paragraph format, character format at the start of the
+ * paragraph (gives empty paragraphs their height) and break before it. */
 typedef struct {
     gwWord paraToken, charToken;
     gwByte breakBefore;
 } GwParaStyle;
 
-/* Arbeitsspeicher eines Exports, vom Host angefordert */
+/* Working memory of an export, allocated by the host */
 typedef struct {
     char buffer[GW_BUF];
     unsigned bufferLen;
-    int error; /* GW_..., bleibt nach dem ersten Fehler */
+    int error; /* GW_..., stays after the first error */
     GwPage page;
     int part;
-    int collecting; /* 1 = erster Durchgang */
+    int collecting; /* 1 = first pass */
     int paraOpen, runOpen;
-    gwWord runCharToken;    /* Zeichenformat des offenen Laufs */
-    int afterSpace;         /* ODT: letztes Zeichen war Leerzeichen */
-    unsigned pendingSpaces; /* ODT: gesammelte Leerzeichen */
-    gwWord loadedCharToken; /* Token zu ch, GW_NONE = keins geladen */
+    gwWord runCharToken;    /* character format of the open run */
+    int afterSpace;         /* ODT: last character was a space */
+    unsigned pendingSpaces; /* ODT: collected spaces */
+    gwWord loadedCharToken; /* token of charFormat, GW_NONE = none loaded */
     GwChar charFormat;
     GwPara paraFormat;
     GwGraphic graphic;
     unsigned paraStyleCount, charStyleCount, imageCount;
-    unsigned firstPartImage; /* erstes Bild des laufenden Teils */
+    unsigned firstPartImage; /* first image of the current part */
     GwParaStyle paraStyles[GW_MAX_COMBO];
     gwWord charStyles[GW_MAX_CHARS];
     gwWord imageTokens[GW_MAX_IMAGES];
@@ -87,9 +84,9 @@ typedef struct {
 
 static GwState *state;
 
-/* --- Ausgabe --- */
+/* --- Output --- */
 
-/* Schreibpuffer an den Host geben */
+/* pass the write buffer to the host */
 GWFN void FlushBuffer(void)
 {
     if (state->bufferLen && !state->error &&
@@ -98,19 +95,19 @@ GWFN void FlushBuffer(void)
     state->bufferLen = 0;
 }
 
-/* ein Byte schreiben */
+/* write one byte */
 GWFN void PutChar(char c)
 {
     if (state->bufferLen >= GW_BUF) FlushBuffer();
     state->buffer[state->bufferLen++] = c;
 }
 
-/* Text unveraendert schreiben (fertiges XML) */
+/* write text unchanged (complete XML) */
 GWFN void PutText(const char *text)
 {
     while (*text) PutChar(*text++);
 }
-/* ganze Zahl dezimal */
+/* integer, decimal */
 GWFN void PutNumber(long value)
 {
     char digits[24];
@@ -125,7 +122,7 @@ GWFN void PutNumber(long value)
     } while (value);
     while (count) PutChar(digits[--count]);
 }
-/* Byte bzw. Farbe hexadezimal */
+/* byte or colour, hexadecimal */
 GWFN void PutHexByte(gwByte value)
 {
     int shift;
@@ -135,14 +132,14 @@ GWFN void PutHexByte(gwByte value)
     }
 }
 
-/* Farbe als RRGGBB */
+/* colour as RRGGBB */
 GWFN void PutColor(const GwColor *color)
 {
     PutHexByte(color->red);
     PutHexByte(color->green);
     PutHexByte(color->blue);
 }
-/* Attribut name="zahl" */
+/* attribute name="number" */
 GWFN void PutAttrNumber(const char *name, long value)
 {
     PutChar(' ');
@@ -152,7 +149,7 @@ GWFN void PutAttrNumber(const char *name, long value)
     PutChar('"');
 }
 
-/* ZIP-Eintrag beginnen; Rueckgabe 0 = nach einem Fehler nichts mehr tun */
+/* start a ZIP entry; returns 0 = do nothing more after an error */
 GWFN int OpenEntry(const char *name, int uncompressed)
 {
     if (state->error) return 0;
@@ -160,16 +157,16 @@ GWFN int OpenEntry(const char *name, int uncompressed)
     return !state->error;
 }
 
-/* ZIP-Eintrag abschliessen */
+/* finish the ZIP entry */
 GWFN void CloseEntry(void)
 {
     FlushBuffer();
     if (!GwHostClose() && !state->error) state->error = GW_EWRITE;
 }
 
-/* --- Zeichensatz --- */
+/* --- Character set --- */
 
-/* Unicode-Zeichen als UTF-8, ein bis drei Bytes */
+/* Unicode character as UTF-8, one to three bytes */
 GWFN void PutUtf8(gwWord code)
 {
     if (code < 0x80)
@@ -183,8 +180,8 @@ GWFN void PutUtf8(gwWord code)
         PutChar((char)(0x80 | (code & 0x3F)));
     }
 }
-/* Ein GEOS-Zeichen fuer XML. symbol = Zeichen einer Symbolschrift:
- * Word und LibreOffice erwarten sie ab U+F000. */
+/* One GEOS character for XML. symbol = character of a symbol font: Word and
+ * LibreOffice expect these from U+F000 on. */
 GWFN void PutGeosChar(gwByte c, int isSymbolFont)
 {
     if (isSymbolFont && c > 0x20) {
@@ -202,19 +199,18 @@ GWFN void PutGeosChar(gwByte c, int isSymbolFont)
     case 0x1e: PutUtf8(0x2011); return; /* C_NONBRKHYPHEN */
     case 0x1f: PutUtf8(0x00AD); return; /* C_OPTHYPHEN */
     }
-    if (c < 0x20 || c == 0x7f) return; /* Steuerzeichen: nicht in XML */
+    if (c < 0x20 || c == 0x7f) return; /* control characters: not allowed in XML */
     PutUtf8(c < 0x80 ? c : GwUni[c - 0x80]);
 }
-/* Text mit XML-Maskierung (Schriftnamen, feste Texte) */
+/* text with XML escaping (font names, fixed texts) */
 GWFN void PutEscaped(const char *text)
 {
     while (*text) PutGeosChar((gwByte)*text++, 0);
 }
 
-/* --- Formate --- */
+/* --- Formats --- */
 
-/* Zeichenformat token nach state->charFormat holen, wenn es dort noch
- * nicht steht */
+/* Get character format token into state->charFormat unless it is there already */
 GWFN void LoadCharFormat(gwWord token)
 {
     if (state->loadedCharToken == token) return;
@@ -222,9 +218,8 @@ GWFN void LoadCharFormat(gwWord token)
     state->loadedCharToken = token;
 }
 
-/* Zeichenvorlage suchen, im ersten Durchgang auch anlegen. Ist die
- * Tabelle voll, gilt die erste Vorlage: Der Text bleibt vollstaendig,
- * nur sein Aussehen nicht. */
+/* Find a character style, in the first pass also create it. If the table is full,
+ * the first style is used: the text stays complete, only its appearance does not. */
 GWFN unsigned FindCharStyle(gwWord token)
 {
     unsigned index;
@@ -237,7 +232,7 @@ GWFN unsigned FindCharStyle(gwWord token)
     }
     return 0;
 }
-/* ebenso fuer Absatzvorlagen; voll: gleiche ohne Zeichenformat */
+/* the same for paragraph styles; if full: same one without character format */
 GWFN unsigned FindParaStyle(gwWord paraToken, gwWord charToken, int breakBefore)
 {
     unsigned index;
@@ -263,16 +258,16 @@ GWFN unsigned FindParaStyle(gwWord paraToken, gwWord charToken, int breakBefore)
 GWFN void ConvertDir(int part);
 
 
-/* --- Ausgabeformat: stellt die Be...-Funktionen bereit --- */
+/* --- Output format: provides the Be... functions --- */
 #ifdef GW_ODT
 #include "gwodt.c"
 #else
 #include "gwdocx.c"
 #endif
 
-/* --- Durchlauf --- */
+/* --- Processing --- */
 
-/* Absatz beginnen und seine Vorlage anlegen oder heraussuchen */
+/* Start a paragraph and create or find its style */
 GWFN void ParaStart(gwWord paraToken, gwWord charToken, int breakBefore)
 {
     unsigned styleIndex = FindParaStyle(paraToken, charToken, breakBefore);
@@ -280,15 +275,15 @@ GWFN void ParaStart(gwWord paraToken, gwWord charToken, int breakBefore)
     if (!state->collecting) BeParaStart(styleIndex, paraToken, charToken, breakBefore);
 }
 #define SHAPES(part, pos)
-/* offenen Textlauf beenden, wenn es einen gibt */
+/* end the open text run, if any */
 GWFN void RunEnd(void)
 {
     if (state->runOpen && !state->collecting) BeRunEnd();
     state->runOpen = 0;
 }
 
-/* Textlauf im Format charToken beginnen. Ist schon einer in diesem
- * Format offen, geht er einfach weiter. */
+/* Start a text run in format charToken. If a run in this format is already open,
+ * it just continues. */
 GWFN void RunStart(gwWord charToken)
 {
     unsigned styleIndex;
@@ -303,7 +298,7 @@ GWFN void RunStart(gwWord charToken)
     }
 }
 
-/* Textlauf und Absatz beenden */
+/* end text run and paragraph */
 GWFN void ParaEnd(void)
 {
     RunEnd();
@@ -311,8 +306,8 @@ GWFN void ParaEnd(void)
     state->paraOpen = 0;
 }
 
-/* Bild oder Feld. Ein Bild bekommt seine Nummer erst im zweiten
- * Durchgang; sie bestimmt spaeter den Dateinamen im ZIP. */
+/* Image or field. An image only gets its number in the second pass; the number
+ * later determines the file name in the ZIP. */
 GWFN void PutGraphic(gwWord token, gwWord charToken)
 {
     if (token == GW_NONE) return;
@@ -337,10 +332,9 @@ GWFN void PutGraphic(gwWord token, gwWord charToken)
         BeField(charToken);
 }
 
-/* Einen Teil des Dokuments durchlaufen.
- * Umbruchzeichen beenden in GEOS die Zeile. Hier beenden sie den
- * Absatz und werden zum Umbruch vor dem naechsten. Folgt ein Umbruch
- * gleich auf einen Absatzwechsel, entsteht dadurch kein leerer Absatz. */
+/* Walk through a part of the document. Break characters end the line in GEOS.
+ * Here they end the paragraph and become a break before the next one. A break
+ * right after the end of a paragraph does not create an empty paragraph. */
 GWFN void ConvertDir(int part)
 {
     GwRun run;
@@ -356,10 +350,10 @@ GWFN void ConvertDir(int part)
         charToken = run.charToken;
         for (; remaining; remaining--, pos++) {
             gwByte c = (gwByte)*pos;
-            if (c == 0 || c == 0x19) continue; /* Ende, Nullbreite */
-            if (c == 0x0b || c == 0x0c) {      /* Abschnitt, Spalte */
-                /* zwei Umbrueche hintereinander oder einer ganz vorn:
-                 * dazwischen liegt eine Seite mit leerem Absatz */
+            if (c == 0 || c == 0x19) continue; /* end, zero width */
+            if (c == 0x0b || c == 0x0c) {      /* section, column */
+                /* two breaks in a row or one at the very start: there is a page with an
+                 * empty paragraph between them */
                 if (!state->paraOpen && (breakBefore || !anyPara)) {
                     ParaStart(paraToken, charToken, breakBefore);
                     SHAPES(part, GwHostPos() + (unsigned long)(pos - run.text));
@@ -393,8 +387,8 @@ GWFN void ConvertDir(int part)
                 BeChar(c);
         }
     }
-    /* Word und ODT verlangen mindestens einen Absatz je Teil; ein
-     * Umbruch am Textende braucht ebenfalls einen. */
+    /* Word and ODT require at least one paragraph per part; a break at the end of the
+     * text needs one as well. */
     if (!state->paraOpen && (breakBefore || !anyPara)) {
         ParaStart(paraToken, charToken, breakBefore);
         SHAPES(part, 0xffffffffUL);
@@ -402,8 +396,8 @@ GWFN void ConvertDir(int part)
     ParaEnd();
 }
 
-/* Das ganze Dokument schreiben: erst Formate sammeln, dann alle Teile,
- * zum Schluss die Bilder. Rueckgabe GW_OK oder Fehler. */
+/* Write the whole document: first collect the formats, then all parts, and
+ * finally the images. Returns GW_OK or an error. */
 GWFN int ExportDocument(const GwPage *page)
 {
     int result;
@@ -419,8 +413,8 @@ GWFN int ExportDocument(const GwPage *page)
     ConvertDir(GW_BODY);
     state->collecting = 0;
     BeDocument();
-    /* Bilder: fehlt eins, kommt ein leerer Punkt an seine Stelle,
-     * damit der Verweis im Text gueltig bleibt. */
+    /* Images: if one is missing, an empty dot takes its place, so that the reference
+     * in the text stays valid. */
     for (imageNo = 0; imageNo < state->imageCount && !state->error; imageNo++) {
         char name[32];
         BeImageName(name, imageNo + 1);
@@ -443,9 +437,9 @@ GWFN int ExportDocument(const GwPage *page)
 }
 
 #ifdef GW_ODT
-/* Einstieg fuer ODT */
+/* Entry point for ODT */
 int GwExportOdt(const GwPage *page) { return ExportDocument(page); }
 #else
-/* Einstieg fuer DOCX */
+/* Entry point for DOCX */
 int GwExportDocx(const GwPage *page) { return ExportDocument(page); }
 #endif

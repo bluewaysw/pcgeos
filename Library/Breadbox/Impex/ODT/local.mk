@@ -12,31 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# ODT Translator - in den FreeGEOS-Baum unter
-# Library/Breadbox/Impex/ODT einhaengen (wie DOCX/RTF daneben).
-# Leseanleitung: Diese Datei wird nur im FreeGEOS-Baum gebraucht,
-# wenn der Ordner als Library/Breadbox/Impex/ODT eingehaengt ist
-# (siehe BUILD.md). Sie enthaelt keine eigenen Regeln, sondern
-# zieht die System-Makefile-Vorlage ein, die aus odt.gp,
-# manager.asm und den .goc-Dateien die Library baut.
-# Der Scanner odtscan.c wird von imptproc.goc per #include
-# direkt eingebunden und darf kein eigenes Objekt werden
-# (sonst doppelte Symbole beim Linken). mkmf traegt ihn aber
-# in die OBJS-Zeile des generierten Makefiles ein, weil es
-# jede .c-Datei als eigenes Modul ansieht. Darum wird
-# odtscan.obj hier wieder herausgefiltert (Muster wie in
-# Library/WebpLib/local.mk). EOBJS und GOBJS sind die von
-# geos.mk schon vorher abgeleiteten EC- bzw. GCM-Varianten
-# und muessen genauso gefiltert werden. So bleibt das
-# Makefile reine mkmf-Ausgabe und muss nicht von Hand
-# korrigiert werden.
-# Ebenso der Export-Kern gwexp.c, gwodt.c und gwutil.c; ihn bindet
-# exptproc.goc ein.
+# ODT translator. The system make rules (SYSMAKEFILE) build the library from
+# odt.gp, manager.asm and the .goc files.
+#
+# odtscan.c is included by imptproc.goc and must not become an object of its
+# own (duplicate symbols when linking). But mkmf enters every .c file into
+# the OBJS line of the generated Makefile, so odtscan.obj is filtered out
+# again here (as in Library/WebpLib/local.mk). EOBJS and GOBJS are the EC
+# and GCM variants derived by geos.mk before and have to be filtered in the
+# same way. So the Makefile stays pure mkmf output. The same applies to the
+# export core gwexp.c, gwodt.c and gwutil.c, included by exptproc.goc.
 OBJS := $(OBJS:Nodtscan.obj:Ngwexp.obj:Ngwodt.obj:Ngwutil.obj)
 EOBJS := $(EOBJS:Nodtscan.eobj:Ngwexp.eobj:Ngwodt.eobj:Ngwutil.eobj)
 GOBJS := $(GOBJS:Nodtscan.gobj:Ngwexp.gobj:Ngwodt.gobj:Ngwutil.gobj)
 #include <$(SYSMAKEFILE)>
-# Zusaetzliche Flags fuer den GOC-Compiler: -L odt sagt ihm,
-# zu welcher Library die erzeugten Objekte gehoeren (Name aus
-# odt.gp).
+# Flags for the GOC compiler: -L odt names the library, see odt.gp.
 XGOCFLAGS = -L odt

@@ -12,48 +12,40 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Leseanleitung: docx.gp ist die Projektdatei des Linkers
-# (Glue). Sie beschreibt, wie aus den uebersetzten Teilen
-# (manager.asm, imptproc.goc, exptproc.goc, docxscan.c) die
-# Library docx.lib wird: Name, Langname fuer die Anzeige,
-# Token, Art, Einsprungpunkt, benoetigte Libraries,
-# Sonder-Segmente und die exportierten Einsprungpunkte.
-# Eingebunden wird sie ueber local.mk (XGOCFLAGS = -L docx).
-# Installiert wird die Library als SYSTEM/IMPEX/DOCX.GEO;
-# erst dort findet Impex sie.
+# docx.gp is the parameter file for the linker (Glue). It describes how the
+# library is built from its compiled parts: name, long name, token, type,
+# entry point, required libraries, special segments and exported entry
+# points. local.mk refers to it (XGOCFLAGS = -L docx). The library is
+# installed as SYSTEM/IMPEX/DOCX.GEO, which is where Impex looks for it.
 name docx.lib
 
-# Langname, wie ihn GEOS anzeigt. Darunter die Token-Zeichen
-# "TLTX" (Translator, Text) und die Token-ID, die diese
-# Library im System eindeutig kennzeichnet.
+# Long name as displayed by GEOS, followed by the token characters "TLTX"
+# (translator, text) and the token ID that identify this library in the
+# system.
 longname "DOCX Translator"
 tokenchars "TLTX"
-# Token-ID 16481 (ODT-Translator: 16482): In allen .gp-Dateien
-# des Baums geprueft, keine Kollision. Da die Token-ID die
-# Hersteller-ID ist, wird der Maintainer um Bestaetigung
-# dieser Werte gebeten (siehe PR-Beschreibung).
+# Token ID 16481 (ODT translator: 16482): checked against all .gp files in
+# the tree, no collision. As the token ID is the manufacturer ID, the
+# maintainers are asked to confirm these values (see the PR description).
 tokenid 16481
 
-# Art: eine Library, von der es nur eine Instanz gibt
-# (single) - der Translator haelt seinen Zustand in
-# statischen Variablen (imptproc.goc) und darf nicht
-# mehrfach gleichzeitig laufen.
+# A library with a single instance: the translator keeps its state in static
+# variables (imptproc.goc) and must not run more than once at a time.
 type library, single
 
-# Einsprungpunkt beim Laden/Entladen der Library
-# (LibraryEntry in manager.asm, meldet nur Erfolg).
+# Entry point for loading/unloading the library (LibraryEntry in
+# manager.asm, just reports success).
 entry LibraryEntry
 
-# Benoetigte Libraries:
-# - geos/ui/impex/text: Kern, Oberflaeche, Translator-
-#   Rahmen und Textobjekte (Clipboard-Transfer).
-# - ansic: C-Laufzeit (string.h, stdio fuer fdopen im
-#   JPEG-Teil).
-# - minizip: ZIP stromweise lesen (DOCX ist ein ZIP).
-# - extgraph/color: Grafik und Farben fuer die Bilder.
-# - pnglib: PNG dekodieren, ijgjpeg: JPEG dekodieren.
-# Fehlt eine davon auf dem Zielsystem, laedt die Library
-# nicht; sie gehoeren alle zum FreeGEOS-Standardumfang.
+# Required libraries:
+# - geos/ui/impex/text: kernel, user interface, translator framework and
+#   text objects (transfer items).
+# - ansic: C runtime (string.h, stdio for fdopen in the JPEG part).
+# - minizip: read ZIP as a stream (DOCX is a ZIP).
+# - extgraph/color: graphics and colours for the images.
+# - pnglib: decode PNG, ijgjpeg: decode JPEG.
+# The library does not load if one of them is missing; all of them are part
+# of a standard FreeGEOS.
 library	geos
 library ui
 library impex
@@ -65,20 +57,15 @@ library color
 library pnglib
 library ijgjpeg
 
-# Das Segment ASM_FIXED (manager.asm) wird als fest
-# (fixed), nur lesbar und gemeinsam genutzt deklariert,
-# damit der ijgjpeg-Fehler-Ruecksprung nicht durch ein
-# verschobenes Segment ins Leere springt. Begruendung im
-# Kommentar direkt darunter und bei der Routine selbst.
-# festes Segment fuer set_error_handler (JPEG-Fehler-Ruecksprung,
-# wie im JPEG-Translator); RCI wuerde den Ruecksprung zerstoeren
+# ASM_FIXED (manager.asm) is a fixed, read-only, shared segment for
+# set_error_handler, as in the JPEG translator: the return path of an
+# ijgjpeg error must not lead into a segment that has moved, and RCI would
+# destroy it. See the comment at the routine itself.
 resource ASM_FIXED code read-only shared fixed
 
-# Die exportierten Einsprungpunkte, die Impex an der
-# Library aufruft (alle in manager.asm): UI-/Options-Stubs,
-# TransImport (die Arbeit), TransExport (Export) und
-# TransGetFormat (Dateierkennung am Inhalt). Was hier nicht
-# steht, ist von aussen nicht aufrufbar.
+# The entry points that Impex calls (all in manager.asm): UI/option stubs,
+# TransImport, TransExport and TransGetFormat (detection of the file by its
+# content).
 export TransGetImportUI
 export TransGetExportUI
 export TransInitImportUI

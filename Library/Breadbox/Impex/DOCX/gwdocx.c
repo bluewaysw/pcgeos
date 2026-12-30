@@ -14,26 +14,23 @@
  * limitations under the License.
  */
 
-/* gwdocx.c - Ausgabe als Word-Dokument (DOCX, ISO/IEC 29500).
- * Wird von gwexp.c eingebunden.
+/* gwdocx.c - output as a Word document (DOCX, ISO/IEC 29500). Included by
+ * gwexp.c.
  *
- * Leseanleitung:
- * Ein DOCX ist ein ZIP mit mehreren XML-Teilen:
- *   [Content_Types].xml           Art jedes Teils
- *   _rels/.rels                   wo das Hauptdokument liegt
- *   word/header1.xml, footer1.xml Kopf- und Fusszeile
- *   word/document.xml             der Text
- *   word/styles.xml, settings.xml Vorgaben
- *   word/_rels/...rels             Verweise (rIdN) auf Bilder usw.
- *   word/media/imageN.png         die Bilder
- * Formate stehen direkt am Text (w:rPr, w:pPr). Die Reihenfolge der
- * Elemente darin ist vorgeschrieben; Word lehnt Dateien mit falscher
- * Reihenfolge unter Umstaenden ab.
- * Masse: w:... in Twips (1/20 Punkt), also 1/8 Punkt mal 5/2.
- * Bilder in EMU, 12700 je Punkt.
- */
+ * Overview: A DOCX is a ZIP with several XML parts:
+ *   [Content_Types].xml           type of each part
+ *   _rels/.rels                   where to find the main document
+ *   word/header1.xml, footer1.xml header and footer
+ *   word/document.xml             the text
+ *   word/styles.xml, settings.xml defaults
+ *   word/_rels/...rels             references (rIdN) to images etc.
+ *   word/media/imageN.png         the images
+ * Formats are given directly at the text (w:rPr, w:pPr). The order of the
+ * elements in them is prescribed; Word may reject files with a wrong order.
+ * Units: w:... in twips (1/20 point), that is 1/8 point times 5/2. Images in EMU,
+ * 12700 per point. */
 
-#define TW(v) ((long)(v) * 5 / 2) /* 1/8 Punkt -> Twips */
+#define TW(v) ((long)(v) * 5 / 2) /* 1/8 point -> twips */
 
 GWCONST xmlHead[] = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n";
 GWCONST docNs[] =
@@ -52,7 +49,7 @@ GWCONST ctHead[] =
     "<Default Extension=\"png\" ContentType=\"image/png\"/>";
 GWCONST ctWord[] =
     ".xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.";
-/* Vorgaben: Abstaende 0, keine Absatzkontrolle - wie in GeoWrite */
+/* Defaults: no spacing, no widow control - as in GeoWrite */
 GWCONST stylesXml[] =
     "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
     "<w:docDefaults><w:rPrDefault><w:rPr>"
@@ -65,7 +62,7 @@ GWCONST stylesXml[] =
     "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\">"
     "<w:name w:val=\"Normal\"/><w:qFormat/></w:style></w:styles>";
 
-/* Name des Bildes imageNo im ZIP, z. B. word/media/image1.png */
+/* Name of image imageNo in the ZIP, e.g. word/media/image1.png */
 GWFN void BeImageName(char *out, unsigned imageNo)
 {
     GWCONST base[] = "word/media/image";
@@ -81,7 +78,7 @@ GWFN void BeImageName(char *out, unsigned imageNo)
     out[length] = 0;
 }
 
-/* <w:name w:val="zahl"/> */
+/* <w:name w:val="number"/> */
 GWFN void PutValueTag(const char *tagName, long value)
 {
     PutText("<w:");
@@ -90,7 +87,7 @@ GWFN void PutValueTag(const char *tagName, long value)
     PutText("/>");
 }
 
-/* Zeichenformat state->charFormat als w:rPr */
+/* Character format state->charFormat as w:rPr */
 GWFN void PutRunProps(void)
 {
     const GwChar *format = &state->charFormat;
@@ -131,7 +128,7 @@ GWFN void PutRunProps(void)
     PutText("</w:rPr>");
 }
 
-/* eine Kante des Absatzrahmens; w:sz zaehlt in 1/8 Punkt */
+/* one side of the paragraph border; w:sz is in 1/8 point */
 GWFN void PutBorder(const char *side)
 {
     const GwPara *para = &state->paraFormat;
@@ -147,8 +144,8 @@ GWFN void PutBorder(const char *side)
     PutText("\"/>");
 }
 
-/* Absatz beginnen: Umbruch, Absatzformat, Format der Absatzmarke. Die
- * Reihenfolge der Elemente in w:pPr schreibt der Standard vor. */
+/* Start a paragraph: break, paragraph format, format of the paragraph mark. The
+ * order of the elements in w:pPr is prescribed by the standard. */
 GWFN void BeParaStart(unsigned styleIndex, gwWord paraToken, gwWord charToken,
                       int breakBefore)
 {
@@ -161,7 +158,7 @@ GWFN void BeParaStart(unsigned styleIndex, gwWord paraToken, gwWord charToken,
     if (para->flags & GWP_KEEPTOG) PutText("<w:keepLines/>");
     if (breakBefore) para->spaceAbove = 0;
     if (breakBefore >= BRK_FIRST) breakBefore = BRK_NONE;
-    /* Umbruch: bei nur einer Spalte ist jeder Umbruch ein Seitenwechsel */
+    /* break: with a single column every break is a page break */
     if (!breakBefore && (para->flags & GWP_COLBREAK)) breakBefore = BRK_COL;
     if (breakBefore == BRK_COL && state->page.columns < 2) breakBefore = BRK_PAGE;
     if (state->part != GW_BODY) breakBefore = BRK_NONE;
@@ -221,18 +218,18 @@ GWFN void BeParaStart(unsigned styleIndex, gwWord paraToken, gwWord charToken,
             : para->justify == 3 ? "both"
                                  : "left");
     PutText("\"/>");
-    /* Format der Absatzmarke: gibt leeren Absaetzen ihre Hoehe */
+    /* format of the paragraph mark: gives empty paragraphs their height */
     LoadCharFormat(charToken);
     PutRunProps();
     PutText("</w:pPr>");
     if (breakBefore == BRK_COL) PutText("<w:r><w:br w:type=\"column\"/></w:r>");
 }
 
-/* Absatz beenden */
+/* end a paragraph */
 GWFN void BeParaEnd(void) { PutText("</w:p>"); }
 
-/* Ein Textlauf: w:r mit Format und w:t. Tab, Umbruch und Bild stehen
- * in w:r neben w:t; dafuer wird w:t kurz geschlossen. */
+/* A text run: w:r with format and w:t. Tab, break and image are next to w:t
+ * inside w:r, so w:t is closed for them. */
 GWFN void BeRunStart(unsigned styleIndex)
 {
     (void)styleIndex;
@@ -241,10 +238,10 @@ GWFN void BeRunStart(unsigned styleIndex)
     PutText("<w:t xml:space=\"preserve\">");
 }
 
-/* Textlauf beenden */
+/* end a text run */
 GWFN void BeRunEnd(void) { PutText("</w:t></w:r>"); }
 
-/* xml neben den Text setzen: w:t schliessen und danach neu oeffnen */
+/* put xml next to the text: close w:t and open it again afterwards */
 GWFN void PutBetweenText(const char *xml)
 {
     PutText("</w:t>");
@@ -252,15 +249,15 @@ GWFN void PutBetweenText(const char *xml)
     PutText("<w:t xml:space=\"preserve\">");
 }
 
-/* Tabulator */
+/* tab */
 GWFN void BeTab(void) { PutBetweenText("<w:tab/>"); }
 
-/* Zeilenwechsel im Absatz */
+/* line break within a paragraph */
 GWFN void BeLineBreak(void) { PutBetweenText("<w:br/>"); }
 GWFN void BeChar(gwByte c) { PutGeosChar(c, state->charFormat.family == 4); }
 
-/* Datums- und Zeitformat fuer Word; Reihenfolge wie DateTimeFormat.
- * Gross-M ist der Monat, klein-m die Minute. */
+/* Date and time format for Word; same order as DateTimeFormat. Upper case M is
+ * the month, lower case m the minute. */
 GWFN const char *DateFormat(gwWord format)
 {
     switch (format) {
@@ -286,7 +283,7 @@ GWFN const char *DateFormat(gwWord format)
     }
     return "dd.MM.yyyy";
 }
-/* Feld: w:fldSimple steht neben w:r, also den Lauf unterbrechen */
+/* Field: w:fldSimple is next to w:r, so interrupt the run */
 GWFN void BeField(gwWord charToken)
 {
     int isDate = 0;
@@ -333,7 +330,7 @@ GWCONST picNs[] =
     "<a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">"
     "<pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">"
     "<pic:nvPicPr>";
-/* Bild n an der Textstelle; Verweis ueber rId(100+n) */
+/* Image n at the text position; reference by rId(100+n) */
 GWFN void BeImage(unsigned imageNo)
 {
     long widthEmu = (long)state->graphic.width * 12700,
@@ -364,7 +361,7 @@ GWFN void BeImage(unsigned imageNo)
             "<w:t xml:space=\"preserve\">");
 }
 
-/* einen Verweis rId<id> auf target schreiben, type = letzter Teil der Art */
+/* write a reference rId<id> to target, type = last part of the type */
 GWFN void PutRelation(long id, const char *type, const char *target)
 {
     PutText("<Relationship Id=\"rId");
@@ -376,7 +373,7 @@ GWFN void PutRelation(long id, const char *type, const char *target)
     PutText(target);
     PutText("\"/>");
 }
-/* Verweise eines Teils: seine Bilder, beim Haupttext auch der Rest */
+/* References of a part: its images, for the main text also the rest */
 GWFN void PutPartRelations(const char *name)
 {
     unsigned imageNo;
@@ -386,7 +383,7 @@ GWFN void PutPartRelations(const char *name)
     for (imageNo = state->firstPartImage; imageNo < state->imageCount; imageNo++) {
         char imageName[32];
         BeImageName(imageName, imageNo + 1);
-        PutRelation(101L + imageNo, "image", imageName + 5); /* ohne "word/" */
+        PutRelation(101L + imageNo, "image", imageName + 5); /* without "word/" */
     }
     if (state->part == GW_BODY) {
         PutRelation(1, "styles", "styles.xml");
@@ -398,9 +395,9 @@ GWFN void PutPartRelations(const char *name)
     CloseEntry();
 }
 
-/* Seitenformat am Ende des Textes. Kopf- und Fusszeile stehen in
- * GeoWrite im Seitenrand; hier auf halber Hoehe, hoechstens 36 Punkt
- * vom Papierrand. */
+/* Page format at the end of the text. In GeoWrite the header and footer are in
+ * the page margin; here at half its height, at most 36 points from the edge of
+ * the paper. */
 GWFN void PutSection(void)
 {
     const GwPage *page = &state->page;
@@ -432,8 +429,8 @@ GWFN void PutSection(void)
     PutText(page->titlePage ? "/><w:titlePg/></w:sectPr>" : "/></w:sectPr>");
 }
 
-/* Kopf- oder Fusszeile als eigenen Teil samt Verweisen schreiben;
- * tag ist sein aeusserstes Element */
+/* Write a header or footer as a part of its own with its references; tag is its
+ * outermost element */
 GWFN void PutHeaderFooter(int part, const char *tag, const char *name,
                           const char *relsName)
 {
@@ -451,7 +448,7 @@ GWFN void PutHeaderFooter(int part, const char *tag, const char *name,
     if (state->imageCount > state->firstPartImage) PutPartRelations(relsName);
 }
 
-/* Art eines Teils in [Content_Types].xml eintragen */
+/* enter the type of a part into [Content_Types].xml */
 GWFN void PutPartType(const char *partName, const char *contentType)
 {
     PutText("<Override PartName=\"/word/");
@@ -461,7 +458,7 @@ GWFN void PutPartType(const char *partName, const char *contentType)
     PutText("+xml\"/>");
 }
 
-/* Alle Teile ausser den Bildern schreiben */
+/* Write all parts except the images */
 GWFN void BeDocument(void)
 {
     if (!OpenEntry("[Content_Types].xml", 0)) return;
@@ -507,9 +504,9 @@ GWFN void BeDocument(void)
             "wordprocessingml/2006/main\">");
     PutValueTag("defaultTabStop",
                 state->page.defaultTab ? TW(state->page.defaultTab) : 720);
-    /* Abstaende vor und nach Absaetzen zusammenzaehlen wie GeoWrite,
-     * nicht nur den groesseren nehmen. Ohne compatibilityMode meldet
-     * Word 2010 und neuer den "Kompatibilitaetsmodus". */
+    /* Add up the spacing after and before paragraphs like GeoWrite does, instead of
+     * using the larger one. Without compatibilityMode, Word 2010 and newer report
+     * "compatibility mode". */
     PutText(
         "<w:compat><w:doNotUseHTMLParagraphAutoSpacing/><w:compatSetting w:name=\"compatibilityMode\""
         " w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/>"

@@ -14,61 +14,41 @@
  * limitations under the License.
  */
 
-/* Leseanleitung: Diese Kopfdatei ist der Vertrag zwischen dem
- * portablen Scanner (odtscan.c, kennt nur XML und Stile) und dem
- * GEOS-Teil (imptproc.goc, kennt MiniZip, Textobjekt und Bilder).
- * Der Scanner liest Bytes ueber OdtHostReadByte und meldet
- * Absaetze, Textlaeufe und Bilder ueber die OdtHost*-Funktionen
- * zurueck; der GEOS-Teil stellt diese Funktionen bereit. Auf dem
- * Host (tests/hosttest.c) stellt ein Testprogramm dieselben
- * Funktionen bereit, deshalb ist der Scanner dort testbar.
- * Ablauf eines Imports: OdtScanReset, dann OdtScanStyles ueber
- * styles.xml, dann OdtScanImages als Vorscan ueber content.xml
- * (nur Bilder), dann OdtScanDocument als Hauptpass ueber
- * content.xml. Alle drei Scanner-Laeufe lesen denselben
- * Byte-Strom-Typ: jeweils genau eine XML-Datei aus dem ZIP.
- */
-/* ODT-Import fuer GeoWrite (FreeGEOS) - Scanner-Kern.
- * Portables C (auch auf dem Host testbar), keine GEOS-Abhaengigkeiten.
- */
-/* Include-Schutz: verhindert doppelte Deklarationen, weil
- * imptproc.goc diese Datei und danach odtscan.c einbindet.
- */
+/* Overview: this header is the interface between the portable scanner (odtscan.c,
+ * only knows XML and styles) and the GEOS part (imptproc.goc, knows MiniZip, text
+ * object and images). The scanner reads bytes by OdtHostReadByte and reports
+ * paragraphs, text runs and images through the OdtHost* functions provided by the
+ * GEOS part. Import: OdtScanReset, then OdtScanStyles for styles.xml, then
+ * OdtScanImages as a pre-scan of content.xml (images only), then OdtScanDocument
+ * as the main pass of content.xml. Each pass reads exactly one XML file of the
+ * ZIP. */
+/* ODT import for GeoWrite (FreeGEOS) - scanner core. Portable C (can also be
+ * tested on the host), no GEOS dependencies. */
+/* Include guard: imptproc.goc includes this file and then odtscan.c. */
 #ifndef ODTSCAN_H
 #define ODTSCAN_H
 
-/* Die folgenden Konstanten sind die gemeinsame Sprache fuer
- * Absatzausrichtung zwischen Scanner und Senke. Die Zahlenwerte
- * sind frei gewaehlt (nur Gleichheit zaehlt), sie stehen in
- * keiner Datei und duerfen sich aendern, solange beide Seiten
- * dieselbe Kopfdatei sehen.
- */
-/* Ausrichtung */
+/* Paragraph alignment, used by scanner and sink. The values are arbitrary. */
+/* alignment */
 #define ODT_JUST_LEFT    0
 #define ODT_JUST_CENTER  1
 #define ODT_JUST_RIGHT   2
 #define ODT_JUST_FULL    3
 
-/* Maximale Spalten einer Tabelle (Tabstopps = Spalten - 1) */
-/* Obergrenzen und Zielmass der Tabellenabbildung: Eine
- * Tabellenzeile wird ein Absatz, die Zellen trennt je ein Tab,
- * also braucht man hoechstens Spalten-1 Tabstopps. 16 Spalten
- * sind eine bewusst kleine, feste Grenze (feste Arrays statt
- * dynamischem Speicher); breitere Tabellen werden abgeschnitten.
- * 468 Punkte Textbreite = US-Letter (612 pt) minus je 1 Zoll
- * (72 pt) Rand links und rechts; das passt zum Seitenlayout,
- * das imptproc.goc in den Transfer schreibt.
- */
+/* maximum number of table columns (tab stops = columns - 1) */
+/* Limits and target width for tables: a row becomes one paragraph with a tab
+ * between cells, so at most columns-1 tab stops are needed. Wider tables than 16
+ * columns are truncated. 468 points text width = US letter (612 pt) minus 1 inch
+ * (72 pt) margin on both sides, matching the page layout that imptproc.goc writes
+ * to the transfer item. */
 #define ODT_MAX_COLS     16
-/* Textbreite der Zielseite in Punkten (Letter, 1 Zoll Rand) */
+/* text width of the target page in points (letter, margins of 1 inch) */
 #define ODT_TEXT_WIDTH_PT 468
 
-/* Zustand einer Schriftfarbe (OdtColor.state):
- * NONE  = keine Angabe, die Farbe des Elternstils gilt weiter
- * AUTO  = ausdruecklich "automatisch": schwarz, auch wenn der
- *         Elternstil eine Farbe vorgibt
- * RGB   = Farbe steht in red/green/blue (je 0..255)
- */
+/* State of a text colour (OdtColor.state):
+ * NONE  = not specified, the colour of the parent style applies
+ * AUTO  = explicitly "automatic": black, even if the parent style has a colour
+ * RGB   = the colour is in red/green/blue (0..255 each) */
 #define ODT_COLOR_NONE   0
 #define ODT_COLOR_AUTO   1
 #define ODT_COLOR_RGB    2
@@ -78,113 +58,84 @@ typedef struct {
     unsigned char red, green, blue;
 } OdtColor;
 
-/* Zeichenattribute eines Textlaufs: die drei Schriftschnitte,
- * die der Import uebernimmt, die Schriftfarbe, plus Schriftgroesse in halben
- * Punkten (ODF-ueblich, z. B. 24 = 12 pt). 0 bei der Groesse
- * heisst "nicht gesetzt", die Senke nimmt dann ihre
- * Standardgroesse. Weitere Eigenschaften (Schriftart,
- * Hoch-/Tiefstellung) werden bewusst nicht uebertragen.
- */
+/* Character attributes of a text run: bold, italic, underlined, the text colour
+ * and the font size in half points (24 = 12 pt). Size 0 means "not set", the sink
+ * uses its default. Other properties (font, superscript/subscript) are
+ * deliberately not imported. */
 typedef struct {
     int bold, italic, underline;
-    int sizeHalfPoints;      /* 0 = Standard */
-    OdtColor color;          /* Schriftfarbe */
+    int sizeHalfPoints;      /* 0 = default */
+    OdtColor color;          /* text colour */
 } OdtCharAttr;
 
-/* Absatzattribute, die der Scanner bei jedem Absatzbeginn an
- * die Senke meldet. listLevel -1 bedeutet "kein Listenpunkt",
- * sonst ist es die 0-basierte Listenebene und listLabel enthaelt
- * das bereits fertig formatierte Label (z. B. "1. " oder das
- * Aufzaehlungszeichen plus Leerzeichen, schon im
- * GEOS-Zeichensatz). inTableCell kennzeichnet eine
- * Tabellenzeile (ein Absatz fuer die ganze Zeile), tableHeader
- * deren Kopfzeile. nTabStops/tabStops tragen die aus den
- * Spaltenbreiten berechneten Tabulatorpositionen in Punkten ab
- * linkem Textrand; die Senke rechnet sie in GEOS-Einheiten um.
- */
+/* Paragraph attributes reported to the sink at the start of each paragraph.
+ * listLevel -1 means "no list item", otherwise it is the 0-based list level and
+ * listLabel contains the complete label (e.g. "1. " or bullet plus space, already
+ * in the GEOS character set). inTableCell marks a table row (one paragraph for
+ * the whole row), tableHeader a header row. nTabStops/tabStops are the tab
+ * positions calculated from the column widths, in points from the left edge of
+ * the text; the sink converts them to GEOS units. */
 typedef struct {
     int justification;       /* ODT_JUST_* */
     int headingLevel;        /* 0 = normal, 1..6 */
-    int listLevel;           /* -1 = keine Liste, sonst 0.. */
-    int inTableCell;         /* Absatz ist eine Tabellenzeile */
-    int tableHeader;         /* Kopfzeile einer Tabelle (fett) */
-    char listLabel[16];      /* z. B. "1. " oder Aufzaehlungszeichen + " " */
-    int nTabStops;           /* Tabstopps fuer Tabellenzeilen */
-    int tabStops[ODT_MAX_COLS - 1]; /* Positionen in Punkten ab linkem Rand */
-    OdtColor color;          /* Farbe des Absatzstils, fuer das Listenlabel */
+    int listLevel;           /* -1 = no list, otherwise 0.. */
+    int inTableCell;         /* paragraph is a table row */
+    int tableHeader;         /* header row of a table (bold) */
+    char listLabel[16];      /* e.g. "1. " or bullet + " " */
+    int nTabStops;           /* tab stops for table rows */
+    int tabStops[ODT_MAX_COLS - 1]; /* positions in points from the left margin */
+    OdtColor color;          /* colour of the paragraph style, for the list label */
 } OdtParaAttr;
 
-/* Direkte Host-Funktionen statt Funktionszeigern:
- * Funktionszeiger-Aufrufe haengen in GOC (verifiziert 15.12.2026). */
-/* Bytequelle des Scanners: liefert das naechste Byte der gerade
- * geoeffneten XML-Datei oder -1 am Dateiende bzw. bei einem
- * Lesefehler (beides wird gleich behandelt: Strom zu Ende).
- * Der Aufrufer muss vor jedem Scan-Lauf den gewuenschten
- * ZIP-Eintrag oeffnen; der Scanner weiss nicht, welche Datei
- * er gerade liest, nur der Modus (Stile/Bilder/Dokument)
- * unterscheidet die Laeufe.
- */
+/* Direct host functions instead of function pointers: calls through function
+ * pointers hang in GOC. */
+/* Byte source of the scanner: returns the next byte of the open XML file or -1 at
+ * the end of the file or after a read error (both are treated the same). The
+ * caller has to open the ZIP entry before each pass. */
 int OdtHostReadByte(void);
-/* Senken-Ereignisse in der Reihenfolge ihres Auftretens:
- * ParaBegin meldet einen neuen Absatz mit seinen Attributen,
- * TextRun einen zusammenhaengenden Lauf gleich formatierter
- * Zeichen (GEOS-Zeichensatz, nullterminiert) innerhalb des
- * Absatzes, ParaEnd das Absatzende. Der Zeiger para bzw.
- * geosText zeigt in Scanner-Speicher und ist nur waehrend des
- * Aufrufs gueltig; wer die Werte braucht, kopiert sie.
- */
+/* Events for the sink in the order of their occurrence: ParaBegin reports a new
+ * paragraph with its attributes, TextRun a run of characters of uniform format
+ * (GEOS character set, null-terminated), ParaEnd the end of the paragraph. The
+ * pointers refer to memory of the scanner and are only valid during the call. */
 void OdtHostParaBegin(const OdtParaAttr *para);
 void OdtHostTextRun(const char *geosText, const OdtCharAttr *attr);
 void OdtHostParaEnd(void);
-/* Bild im Hauptpass (Reihenfolge wie im Vorscan gemeldet).
- * widthPt/heightPt = Anzeigegroesse aus draw:frame, 0 = unbekannt. */
-/* Bild-Ereignisse, zweistufig wegen MiniZip: Waehrend eines
- * stromweisen Scans kann der ZIP-Leser nicht zu einem
- * Pictures/-Eintrag springen, ohne den XML-Strom zu verlieren.
- * Darum meldet der Vorscan (OdtScanImages) jedes Bild nur als
- * Referenz (OdtHostImageRef mit ZIP-Pfad), der Host dekodiert
- * alle Bilder danach, und der Hauptpass meldet dieselben Bilder
- * in exakt derselben Reihenfolge als OdtHostImage an der
- * richtigen Textstelle. Diese Reihenfolge-Gleichheit ist die
- * zentrale Invariante: Vorscan und Hauptpass muessen dieselben
- * draw:image-Elemente zaehlen (auch uebersprungene Formate
- * zaehlen mit, sie bleiben als Leerplatz in der Reihe).
- * widthPt/heightPt sind die Anzeigemasse aus draw:frame in
- * Punkten, 0 heisst unbekannt.
- */
+/* Image in the main pass (same order as reported in the pre-scan).
+ * widthPt/heightPt = display size from draw:frame, 0 = unknown. */
+/* Image events, in two steps because of MiniZip: during a scan the ZIP reader
+ * cannot switch to a Pictures/ entry without losing the XML stream. So the
+ * pre-scan (OdtScanImages) only reports each image as a reference
+ * (OdtHostImageRef with the ZIP path), the host decodes all images afterwards,
+ * and the main pass reports the same images in exactly the same order as
+ * OdtHostImage at the right position in the text. Pre-scan and main pass have to
+ * count the same draw:image elements (also those in unsupported formats, which
+ * stay as an empty place in the list). widthPt/heightPt are the display
+ * dimensions from draw:frame in points, 0 means unknown. */
 void OdtHostImage(int widthPt, int heightPt);
-/* Bild im Vorscan: ZIP-Eintrag (xlink:href) + Anzeigegroesse.
- * Der Host extrahiert/dekodiert die Bilder in dieser Reihenfolge,
- * weil MiniZip waehrend des Hauptpasses nicht umspringen kann. */
+/* Image in the pre-scan: ZIP entry (xlink:href) + display size. The host
+ * extracts/decodes the images in this order. */
 void OdtHostImageRef(const char *href, int widthPt, int heightPt);
 
-/* Stiltabelle leeren (vor styles.xml). */
-/* Die drei Scan-Laeufe plus Reset. Reset leert Stiltabelle und
- * Listenstil-Tabelle, damit Reste eines vorigen Imports (die
- * Library bleibt geladen) nicht in den naechsten hineinwirken.
- * styles.xml wird vor content.xml gelesen, weil content.xml
- * benannte Stile aus styles.xml per Namen referenziert;
- * Automatikstile stehen dagegen in content.xml selbst und
- * werden im Hauptpass (und schon im Vorscan nicht) mitgelesen.
- */
+/* clear the style table (before styles.xml) */
+/* The three passes and the reset. The reset clears both style tables, so that
+ * remains of a previous import (the library stays loaded) do not affect the next
+ * one. styles.xml is read before content.xml, because content.xml refers to named
+ * styles in styles.xml; automatic styles are in content.xml itself and are read
+ * in the main pass (but not in the pre-scan). */
 void OdtScanReset(void);
-/* styles.xml stromweise lesen und benannte Stile sammeln
- * (Absatz-/Zeichen-/Spalten- und Listenstile).
- * Rueckgabe 0 = ok (auch wenn Datei fehlt, entscheidet Aufrufer). */
+/* Read styles.xml as a stream and collect the named styles (paragraph, character,
+ * column and list styles). Returns 0 = ok. */
 int OdtScanStyles(void);
-/* content.xml Vorscan: nur Bildereignisse melden (OdtHostImageRef),
- * in exakt derselben Reihenfolge wie der Hauptpass sie meldet. */
+/* Pre-scan of content.xml: only report image events (OdtHostImageRef), in exactly
+ * the same order as in the main pass. */
 int OdtScanImages(void);
-/* content.xml stromweise scannen (Automatikstile werden mitgelesen).
- * Rueckgabe 0 = ok, 1 = kein office:document-content gefunden. */
+/* Scan content.xml as a stream (automatic styles are read as well). Returns 0 =
+ * ok, 1 = no office:document-content found. */
 int OdtScanDocument(void);
 
-/* Ein Unicode-Codepoint -> GEOS-Byte (0 = weglassen). */
-/* Zeichensatz-Umsetzung einzeln aufrufbar, damit Host-Tests sie
- * direkt pruefen koennen. Rueckgabe 0 heisst: Zeichen weglassen
- * (nur fuer Codepoint 0); alles Unbekannte wird zu '?', damit
- * kein Text still verschwindet.
- */
+/* One Unicode code point -> GEOS byte (0 = leave out). */
+/* Character conversion. 0 means: leave out (only for code point 0); anything
+ * unknown becomes '?', so that no text disappears silently. */
 unsigned char OdtUnicodeToGeos(unsigned long cp);
 
 #endif

@@ -14,22 +14,19 @@
  * limitations under the License.
  */
 
-/* gwodt.c - Ausgabe als OpenDocument-Text (ODT, ISO/IEC 26300).
- * Wird von gwexp.c eingebunden.
+/* gwodt.c - output as OpenDocument text (ODT, ISO/IEC 26300). Included by
+ * gwexp.c.
  *
- * Leseanleitung:
- * Ein ODT ist ein ZIP mit diesen Teilen:
- *   mimetype               muss als erstes und ungepackt darin stehen
- *   styles.xml             Seitenformat, Kopf- und Fusszeile
- *   content.xml            der Text
- *   Pictures/imageN.png    die Bilder
- *   META-INF/manifest.xml  Verzeichnis aller Teile
- * ODT kennt keine Formate direkt am Text, nur Vorlagen. Darum stehen
- * vor dem Text "automatische Vorlagen": T0, T1 ... fuer Zeichen und
- * P0, P1 ... fuer Absaetze (die Nummern aus FindCharStyle/FindParaStyle).
- * styles.xml und content.xml brauchen sie jeweils selbst.
- * Alle Masse werden in Punkt geschrieben.
- */
+ * Overview: An ODT is a ZIP with these parts:
+ *   mimetype               has to come first and uncompressed
+ *   styles.xml             page format, header and footer
+ *   content.xml            the text
+ *   Pictures/imageN.png    the images
+ *   META-INF/manifest.xml  list of all parts
+ * ODT has no formats directly at the text, only styles. So "automatic styles"
+ * precede the text: T0, T1 ... for characters and P0, P1 ... for paragraphs (the
+ * numbers from FindCharStyle/FindParaStyle). styles.xml and content.xml each need
+ * their own. All dimensions are written in points. */
 
 GWCONST odtNs[] =
     " xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\""
@@ -42,7 +39,7 @@ GWCONST odtNs[] =
     " xmlns:xlink=\"http://www.w3.org/1999/xlink\" office:version=\"1.2\">";
 GWCONST xmlHead[] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
 
-/* Name des Bildes imageNo im ZIP, z. B. Pictures/image1.png */
+/* Name of image imageNo in the ZIP, e.g. Pictures/image1.png */
 GWFN void BeImageName(char *out, unsigned imageNo)
 {
     GWCONST base[] = "Pictures/image";
@@ -58,7 +55,7 @@ GWFN void BeImageName(char *out, unsigned imageNo)
     out[length] = 0;
 }
 
-/* Attribut mit einem Mass; v in 1/8 Punkt, geschrieben als "12.375pt" */
+/* attribute with a dimension; value in 1/8 point, written as "12.375pt" */
 GWFN void PutAttrPoints(const char *name, long eighths)
 {
     int fraction;
@@ -80,7 +77,7 @@ GWFN void PutAttrPoints(const char *name, long eighths)
     PutText("pt\"");
 }
 
-/* Attribut mit einer Farbe: name="#RRGGBB" */
+/* attribute with a colour: name="#RRGGBB" */
 GWFN void PutAttrColor(const char *name, const GwColor *color)
 {
     PutChar(' ');
@@ -91,13 +88,13 @@ GWFN void PutAttrColor(const char *name, const GwColor *color)
 }
 
 
-/* Zeichenformat state->charFormat als style:text-properties. forParagraph = in einer
- * Absatzvorlage: nur Schrift und Groesse, denn alles Weitere wuerde
- * sich auf jeden Text im Absatz vererben. */
+/* Character format state->charFormat as style:text-properties. forParagraph = in
+ * a paragraph style: only font and size, because everything else would be
+ * inherited by all text in the paragraph. */
 GWFN void PutTextProps(int forParagraph)
 {
     const GwChar *format = &state->charFormat;
-    /* fo:font-family will Namen mit Leerzeichen in Hochkommas */
+    /* fo:font-family needs quotes around names with spaces */
     PutText("<style:text-properties fo:font-family=\"'");
     PutEscaped(format->font);
     PutText("'\"");
@@ -130,7 +127,7 @@ GWFN void PutTextProps(int forParagraph)
         PutNumber(format->widthPercent);
         PutText("%\"");
     }
-    if (format->spacing) { /* 1/20 Punkt */
+    if (format->spacing) { /* 1/20 point */
         int spacing = format->spacing;
         PutText(" fo:letter-spacing=\"");
         if (spacing < 0) {
@@ -145,13 +142,13 @@ GWFN void PutTextProps(int forParagraph)
     PutText("/>");
 }
 
-/* Rahmenlinie einer Seite (GWB_...), wenn der Absatz dort eine hat */
+/* border line of one side (GWB_...), if the paragraph has one there */
 GWFN void PutBorder(int side, const char *name)
 {
     const GwPara *para = &state->paraFormat;
     int width = para->borderWidth < 2 ? 2 : para->borderWidth;
     if (!(para->border & side)) return;
-    if (para->border & GWB_DOUBLE) width *= 3; /* zwei Linien und Luecke */
+    if (para->border & GWB_DOUBLE) width *= 3; /* two lines and a gap */
     PutChar(' ');
     PutText(name);
     PutText("=\"");
@@ -163,7 +160,7 @@ GWFN void PutBorder(int side, const char *name)
     PutChar('"');
 }
 
-/* Absatzvorlage P<i> */
+/* paragraph style P<index> */
 GWFN void PutParaStyle(unsigned index)
 {
     GwPara *para = &state->paraFormat;
@@ -214,7 +211,7 @@ GWFN void PutParaStyle(unsigned index)
     if (para->flags & GWP_BG) PutAttrColor("fo:background-color", &para->background);
     PutChar('>');
     if (para->tabCount) {
-        /* ODT zaehlt Tabstopps ab dem Absatzeinzug, GEOS ab dem Rand */
+        /* ODT counts tab stops from the paragraph indent, GEOS from the margin */
         PutText("<style:tab-stops>");
         for (tabNo = 0; tabNo < para->tabCount; tabNo++) {
             const GwTab *tab = &para->tabs[tabNo];
@@ -241,7 +238,7 @@ GWFN void PutParaStyle(unsigned index)
     PutText("</style:style>");
 }
 
-/* Datumsteil: Name eines number:...-Elements, bei lng die lange Form */
+/* part of a date: name of a number:... element, long form if requested */
 GWFN void PutDatePart(const char *name, int isLong)
 {
     PutText("<number:");
@@ -250,14 +247,14 @@ GWFN void PutDatePart(const char *name, int isLong)
     PutText("/>");
 }
 
-/* fester Text innerhalb einer Datumsvorlage */
+/* fixed text inside a date style */
 GWFN void PutDateText(const char *text)
 {
     PutText("<number:text>");
     PutText(text);
     PutText("</number:text>");
 }
-/* Datumsvorlagen D0 bis D20, Nummern wie DateTimeFormat */
+/* Date styles D0 to D20, numbers like DateTimeFormat */
 GWFN void PutDateStyles(void)
 {
     int format;
@@ -309,8 +306,7 @@ GWFN void PutDateStyles(void)
     }
 }
 
-/* automatische Vorlagen fuer Text; Vorlagen, die der jeweilige Teil
- * nicht benutzt, stoeren nicht */
+/* automatic styles for text; styles that a part does not use do no harm */
 GWFN void PutAutoStyles(void)
 {
     unsigned index;
@@ -327,7 +323,7 @@ GWFN void PutAutoStyles(void)
     PutDateStyles();
 }
 
-/* Absatz beginnen; sein Aussehen steht in der Vorlage P<styleIndex> */
+/* start a paragraph; its appearance is in style P<styleIndex> */
 GWFN void BeParaStart(unsigned styleIndex, gwWord paraToken, gwWord charToken,
                       int breakBefore)
 {
@@ -337,11 +333,11 @@ GWFN void BeParaStart(unsigned styleIndex, gwWord paraToken, gwWord charToken,
     PutText("<text:p text:style-name=\"P");
     PutNumber(styleIndex);
     PutText("\">");
-    state->afterSpace = 1; /* fuehrende Leerzeichen zaehlen sonst nicht */
+    state->afterSpace = 1; /* leading spaces do not count otherwise */
     state->pendingSpaces = 0;
 }
-/* Mehrere Leerzeichen fasst ODT zu einem zusammen; ab dem zweiten
- * stehen sie als text:s mit Anzahl. */
+/* ODT collapses several spaces into one; from the second one on they are written
+ * as text:s with a count. */
 GWFN void PutPendingSpaces(void)
 {
     if (state->pendingSpaces) {
@@ -352,10 +348,10 @@ GWFN void PutPendingSpaces(void)
     }
 }
 
-/* Absatz beenden */
+/* end a paragraph */
 GWFN void BeParaEnd(void) { PutText("</text:p>"); }
 
-/* Textlauf in der Vorlage T<styleIndex> beginnen */
+/* start a text run in style T<styleIndex> */
 GWFN void BeRunStart(unsigned styleIndex)
 {
     PutText("<text:span text:style-name=\"T");
@@ -363,14 +359,14 @@ GWFN void BeRunStart(unsigned styleIndex)
     PutText("\">");
 }
 
-/* Textlauf beenden */
+/* end a text run */
 GWFN void BeRunEnd(void)
 {
     PutPendingSpaces();
     PutText("</text:span>");
 }
 
-/* Tabulator */
+/* tab */
 GWFN void BeTab(void)
 {
     PutPendingSpaces();
@@ -378,7 +374,7 @@ GWFN void BeTab(void)
     state->afterSpace = 1;
 }
 
-/* Zeilenwechsel im Absatz */
+/* line break within a paragraph */
 GWFN void BeLineBreak(void)
 {
     PutPendingSpaces();
@@ -386,7 +382,7 @@ GWFN void BeLineBreak(void)
     state->afterSpace = 1;
 }
 
-/* ein Zeichen; Leerzeichen zaehlt PutPendingSpaces zusammen */
+/* one character; spaces are counted for PutPendingSpaces */
 GWFN void BeChar(gwByte c)
 {
     if (c == ' ') {
@@ -403,7 +399,7 @@ GWFN void BeChar(gwByte c)
     PutGeosChar(c, state->charFormat.family == 4);
 }
 
-/* Seitenzahl, Datum oder Uhrzeit als Feld */
+/* page number, date or time as a field */
 GWFN void BeField(gwWord charToken)
 {
     const char *tag = "text:page-number";
@@ -413,7 +409,7 @@ GWFN void BeField(gwWord charToken)
     state->afterSpace = 0;
     switch (state->graphic.field) {
     case GWF_PAGES: tag = "text:page-count"; break;
-    case GWF_SECTION: PutChar('1'); return; /* kennt ODT nicht */
+    case GWF_SECTION: PutChar('1'); return; /* does not exist in ODT */
     case GWF_CREATED:
         tag = "text:creation-date";
         isDate = 1;
@@ -450,7 +446,7 @@ GWFN void BeField(gwWord charToken)
     PutChar('>');
 }
 
-/* Bild im Text, verankert wie ein Zeichen */
+/* image in the text, anchored as a character */
 GWFN void BeImage(unsigned imageNo)
 {
     char name[32];
@@ -468,9 +464,9 @@ GWFN void BeImage(unsigned imageNo)
     PutText("\"/></draw:frame>");
 }
 
-/* Seitenformat. Ohne Kopfzeile ist der obere Rand der von GeoWrite.
- * Mit Kopfzeile teilt er sich: hoechstens 36 Punkt Papierrand, der
- * Rest ist Platz der Kopfzeile. Unten ebenso. */
+/* Page format. Without a header the top margin is that of GeoWrite. With a header
+ * it is split: at most 36 points of paper margin, the rest is space for the
+ * header. The same at the bottom. */
 GWFN void PutPageLayout(void)
 {
     const GwPage *page = &state->page;
@@ -490,7 +486,7 @@ GWFN void PutPageLayout(void)
         if (page->footerPos && page->footerPos < bottomMargin)
             bottomMargin = page->footerPos;
         footerHeight -= bottomMargin;
-        /* Platz bis zur Fusszeile; 14 Punkt bleiben fuer ihren Text */
+        /* space above the footer; 14 points remain for its text */
         if (page->footerPos)
             footerGap = footerHeight + bottomMargin - page->footerPos - 112;
         if (footerGap < 0) footerGap = 0;
@@ -532,7 +528,7 @@ GWFN void PutPageLayout(void)
     PutText("</style:page-layout>");
 }
 
-/* einen Teil in META-INF/manifest.xml eintragen */
+/* enter a part into META-INF/manifest.xml */
 GWFN void PutManifestEntry(const char *path, const char *type)
 {
     PutText("<manifest:file-entry manifest:full-path=\"");
@@ -542,7 +538,7 @@ GWFN void PutManifestEntry(const char *path, const char *type)
     PutText("\"/>");
 }
 
-/* Alle Teile ausser den Bildern schreiben */
+/* Write all parts except the images */
 GWFN void BeDocument(void)
 {
     unsigned imageNo;
@@ -577,7 +573,7 @@ GWFN void BeDocument(void)
         PutText("</style:footer>");
     }
     PutText("</style:master-page>");
-    /* erste Seite ohne Kopf- und Fusszeile, danach die normale */
+    /* first page without header and footer, followed by the normal one */
     if (state->page.titlePage)
         PutText("<style:master-page style:name=\"Erste\" style:page-layout-name=\"Seite\""
                 " style:next-style-name=\"Standard\"/>");

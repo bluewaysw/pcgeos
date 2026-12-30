@@ -14,77 +14,58 @@
  * limitations under the License.
  */
 
-/* DOCX-Import fuer GeoWrite (FreeGEOS) - Streaming-Scanner fuer
- * word/document.xml, word/numbering.xml und
- * word/_rels/document.xml.rels. Kein XML-Parser noetig: Tags werden
- * einzeln gelesen, unbekannte uebersprungen. Speicherbedarf konstant.
+/* DOCX import for GeoWrite (FreeGEOS) - streaming scanner for word/document.xml,
+ * word/numbering.xml and word/_rels/document.xml.rels. No XML parser is needed:
+ * tags are read one by one, unknown ones are skipped. Memory use is constant.
  *
- * Tabellen: jede Zeile wird ein Absatz, Zellen durch Tab getrennt,
- * Tabstopps aus w:tblGrid (Twips -> Punkt, auf Textbreite skaliert).
- * Mehrere Absaetze in einer Zelle werden mit Leerzeichen verbunden,
- * verschachtelte Tabellen als Text in die Zelle gefaltet.
- * Kopfzeile (w:tblHeader oder erste Zeile mit w:trPr) wird fett.
+ * Tables: each row becomes a paragraph, cells are separated by tabs, tab stops
+ * come from w:tblGrid (twips -> points, scaled to the text width). Several
+ * paragraphs in a cell are joined with spaces, nested tables are folded into the
+ * cell as text. The header row (w:tblHeader or a first row with w:trPr) becomes
+ * bold.
  *
- * Listen: w:numPr (numId/ilvl) + numbering.xml (abstractNum ->
- * numFmt je Ebene, Startwerte, lvlOverride). Zaehler je Liste/Ebene;
- * tiefere Ebenen werden bei jedem Punkt der hoeheren zurueckgesetzt.
- * Ohne numbering.xml: Aufzaehlungszeichen (wie bisher).
+ * Lists: w:numPr (numId/ilvl) + numbering.xml (abstractNum -> numFmt per level,
+ * start values, lvlOverride). Counters are kept per list and level; deeper levels
+ * are reset by each item of a higher one. Without numbering.xml: bullets.
  *
- * Bilder: a:blip r:embed bzw. v:imagedata r:id, Groesse aus
- * wp:extent/a:ext (EMU -> Punkt, 12700 EMU = 1 pt). Verankerte
- * (floatende) Bilder werden wie Inline-Bilder an ihrer Textstelle
- * eingefuegt. mc:Fallback wird uebersprungen (keine Dubletten).
- */
-/* Leseanleitung zu dieser Datei:
- * - docxscan.c ist der portable Kern des Imports: ein
- *   Streaming-Scanner, der die XML-Dateien eines DOCX byteweise
- *   liest und Ereignisse an den Host meldet (Vertrag in
- *   docxscan.h). Er baut keinen Baum und haelt nur den Zustand
- *   des aktuellen Absatzes/Laufs, daher konstanter Speicher -
- *   wichtig in GEOS mit seinem kleinen Heap und Stack.
- * - Einstieg ist scanLoop() ganz unten; die drei oeffentlichen
- *   Funktionen DocxScanRels/DocxScanNumbering/DocxScanDocument
- *   rufen ihn nur mit dem passenden Modus auf.
- * - scanLoop liest Tags und Text; handleTag() ist die grosse
- *   Weiche, die jedes Tag deutet (Absatz, Lauf, Tabelle, Liste,
- *   Bild, Eigenschaften). Text zwischen w:t-Tags laeuft ueber
- *   emitUtf8/emitEntity in den Puffer und wird mit flushText()
- *   als GEOS-Text an den Host gegeben.
- * - Der Zustand liegt in der Scanner-Struktur (static in
- *   scanLoop, weil der GEOS-Stack klein ist) plus den
- *   numbering.xml-Tabellen weiter unten, die ueber die beiden
- *   Paesse (Vorscan/Hauptlauf) erhalten bleiben muessen.
- * - Was der Scanner nicht kennt, ueberspringt er. Das ist
- *   Absicht: DOCX enthaelt viel, was GeoWrite nicht darstellen
- *   kann (Schriftarten, Textfelder, Fussnoten ...);
- *   der Text selbst soll trotzdem ankommen.
- * - Die Datei wird in GEOS direkt in imptproc.goc eingebunden
- *   (#include "docxscan.c"), auf dem Host als eigenes Modul
- *   fuer tests/hosttest.c uebersetzt. Darum kein GEOS-Code hier.
- */
+ * Images: a:blip r:embed or v:imagedata r:id, size from wp:extent/a:ext (EMU ->
+ * points, 12700 EMU = 1 pt). Anchored (floating) images are inserted at their
+ * text position like inline images. mc:Fallback is skipped (no duplicates). */
+/* Overview:
+ * - docxscan.c is the portable core of the import. It reads the XML files of a
+ *   DOCX byte by byte and reports events to the host (see docxscan.h). It does
+ *   not build a tree and only keeps the state of the current paragraph and run,
+ *   so memory use is constant - which matters with the small heap and stack of
+ *   GEOS.
+ * - The entry point is scanLoop() at the bottom; the public functions
+ *   DocxScanRels/DocxScanNumbering/DocxScanDocument call it with the right mode.
+ * - scanLoop reads tags and text; handleTag() interprets each tag (paragraph,
+ *   run, table, list, image, properties). Text between w:t tags goes through
+ *   emitUtf8/emitEntity into the buffer and is passed to the host as GEOS text by
+ *   flushText().
+ * - The state is in the Scanner structure (static in scanLoop because the GEOS
+ *   stack is small) plus the numbering.xml tables below, which have to survive
+ *   both passes (pre-scan and main pass).
+ * - What the scanner does not know, it skips. This is intended: DOCX contains a
+ *   lot that GeoWrite cannot display (fonts, text boxes, footnotes ...), but the
+ *   text itself should arrive.
+ * - In GEOS the file is included directly by imptproc.goc (#include
+ *   "docxscan.c"); on the host it is compiled as a module of its own for the
+ *   tests. So there is no GEOS code here. */
 #include <string.h>
 #include "docxscan.h"
 
-/* 468 pt = Letter-Breite 612 pt minus zweimal 72 pt Rand. Das
- * ist die Satzbreite, die AddPageLayout() in imptproc.goc in
- * den Transfer schreibt; Tabellen und Bilder werden auf diese
- * Breite begrenzt, damit nichts ueber den Rand laeuft. Wer das
- * Seitenlayout dort aendert, muss diesen Wert mitziehen (und
- * DOCX_TEXT_WIDTH in imptproc.goc).
- */
-/* Textbreite der Seite in Punkt (Letter 612 - 2x72 Rand, wie
- * AddPageLayout in imptproc.goc). Tabellen/Bilder werden darauf
- * begrenzt. */
+/* 468 pt = letter width 612 pt minus twice 72 pt margin. This is the text width
+ * that AddPageLayout() in imptproc.goc writes into the transfer item; tables and
+ * images are limited to it. If the page layout is changed there, this value has
+ * to follow (and DOCX_TEXT_WIDTH in imptproc.goc). */
+/* Text width of the page in points, see above. */
 #define DOCX_TEXT_WIDTH_PT 468
 
-/* Vorab-Deklarationen aller internen Funktionen. In reinem C
- * waeren sie teilweise entbehrlich, die GOC-Umgebung verlangt
- * sie aber vor der ersten Verwendung (gegenseitige Aufrufe wie
- * flushText <-> ensureRowPara inklusive). Scanner ist hier nur
- * als unvollstaendiger Typ bekannt; die Felder stehen weiter
- * unten bei der Strukturdefinition.
- */
-/* Prototypen (GOC braucht sie vor Verwendung) */
+/* Forward declarations of all internal functions. GOC needs them before the first
+ * use. Scanner is only known as an incomplete type here; its fields follow
+ * further below. */
+/* Prototypes (GOC needs them before use) */
 typedef struct Scanner Scanner;
 int nextByte(Scanner *s);
 void ungetByte(Scanner *s, int c);
@@ -106,24 +87,17 @@ void emitPendingSep(Scanner *s);
 void finalizeListPara(Scanner *s);
 int scanLoop(int mode);
 
-/* ---------- Zeichensatz: Unicode -> GEOS (Werte nach Vorlage
- * charset.goc des RTF-Translators, Ansi1252ToGeos) ---------- */
-/* Zweck: einen Unicode-Codepoint in das eine Byte des
- * GEOS-Zeichensatzes wandeln (GEOS kennt kein Unicode, Text
- * ist 8-Bit). Eingabe cp, Rueckgabe das GEOS-Byte, 0 fuer
- * "weglassen", '?' fuer alles nicht Darstellbare.
- * Ablauf: ASCII und die Steuerzeichen Tab/Zeilenende gehen
- * unveraendert durch. Alles andere steht in der Tabelle tab:
- * links der Unicode-Codepoint, rechts das GEOS-Byte. Die
- * Werte stammen aus charset.goc des RTF-Translators
- * (Ansi1252ToGeos), also derselben Zuordnung, die GEOS auch
- * beim RTF-Import benutzt - so sehen Umlaute, Anfuehrungs-
- * zeichen, Gedankenstriche usw. in GeoWrite gleich aus wie
- * aus anderen Importen. Die Suche ist linear; die Tabelle
- * ist klein und Text ist ueberwiegend ASCII, das genuegt.
- * Nicht in der Tabelle: z. B. griechische Buchstaben oder
- * Emoji - die werden '?', statt den Import abzubrechen.
- */
+/* ---------- Character set: Unicode -> GEOS (values from charset.goc of the RTF
+ * translator, Ansi1252ToGeos) ---------- */
+/* Convert a Unicode code point into the one byte of the GEOS character set.
+ * Returns 0 for "leave out" and '?' for anything that cannot be displayed. ASCII
+ * and the control characters tab/line end pass unchanged. All others are in the
+ * table tab: Unicode code point on the left, GEOS byte on the right. The values
+ * are those of charset.goc of the RTF translator (Ansi1252ToGeos), so umlauts,
+ * quotation marks and dashes look the same as in other imports. The search is
+ * linear; the table is small and text is mostly ASCII. Greek letters or emoji,
+ * for example, are not in the table and become '?' instead of aborting the
+ * import. */
 unsigned char DocxUnicodeToGeos(unsigned long cp)
 {
     static const struct { unsigned short cp; unsigned char geos; } tab[] = {
@@ -154,12 +128,10 @@ unsigned char DocxUnicodeToGeos(unsigned long cp)
         {0x201A,0xE2},{0x201C,0xD2},{0x201D,0xD3},{0x201E,0xE3},
         {0x2020,0xA0},{0x2021,0xE0},{0x2022,0xA5},{0x2026,0xC9},
         {0x2030,0xE4},{0x2039,0xDC},{0x203A,0xDD},{0x2122,0xAA},
-        {0x20AC,0xDB},   /* Euro = C_EURO_CHAR in char.def */
+        {0x20AC,0xDB},   /* euro = C_EURO_CHAR in char.def */
     };
-/* Ab hier die eigentliche Zuordnung: erst der schnelle Weg
- * fuer ASCII (0x20..0x7E) und Tab/CR/LF, dann die Tabelle.
- * Beachte: 0x7F (DEL) faellt bewusst durch und wird '?'.
- */
+/* First the fast path for ASCII (0x20..0x7E) and tab/CR/LF, then the table. 0x7F
+ * (DEL) deliberately falls through and becomes '?'. */
     unsigned i;
     if (cp >= 0x20 && cp < 0x7F) return (unsigned char)cp;
     if (cp == '\t' || cp == '\n' || cp == '\r') return (unsigned char)cp;
@@ -169,31 +141,23 @@ unsigned char DocxUnicodeToGeos(unsigned long cp)
     return '?';
 }
 
-/* Listenpraefix: Aufzaehlung je Ebene (• ◦ ▪ als GEOS-Bytes
- * A5/E1/A0-Naeherung) oder Nummer/Buchstabe/Roemisch + ". " */
-/* Zweck: das sichtbare Zeichen vor einem Listenpunkt bauen,
- * z. B. Aufzaehlungszeichen + Leerzeichen oder "3. ".
- * Eingabe ist der fertige DocxParaAttr (listKind/listFmt/
- * listNumber/listLevel aus finalizeListPara), Ausgabe der
- * nullterminierte GEOS-Text in buf (mind. 16 Byte) und seine
- * Laenge; 0 heisst kein Praefix.
- * Die Ziffern/Buchstaben entstehen rueckwaerts in tmp (Einer
- * zuerst) und werden am Ende umgedreht nach buf kopiert -
- * der uebliche Trick, weil man die Stellenzahl vorher nicht
- * kennt. Roemische Zahlen sind die Ausnahme: Sie entstehen
- * vorwaerts und werden direkt kopiert (siehe dort).
- */
+/* List label: a bullet per level (approximated by the GEOS bytes A5/E1/2D) or
+ * number/letter/roman numeral + ". " */
+/* Build the visible label of a list item, e.g. bullet + space or "3. ". Input is
+ * the complete DocxParaAttr (listKind/listFmt/listNumber/ listLevel from
+ * finalizeListPara), output the null-terminated GEOS text in buf (at least 16
+ * bytes) and its length; 0 means no label. Digits and letters are created
+ * backwards in tmp (ones first), as their number is not known in advance, and
+ * then copied to buf in reverse. Roman numerals are created forwards and copied
+ * directly. */
 int DocxFormatListPrefix(const DocxParaAttr *para, char *buf)
 {
     int n = para->listNumber, len = 0, i;
     char tmp[16]; int tl = 0;
-/* Aufzaehlung: Das Zeichen wechselt mit der Ebene
- * (0xA5 Punkt, 0xE1 kleiner Punkt, 0x2D Bindestrich als
- * Naeherung fuer die Word-Zeichen, die GEOS nicht alle hat).
- * listLevel % 3 wiederholt die drei Zeichen fuer tiefere
- * Ebenen; ein negatives Level (sollte nicht vorkommen)
- * faellt auf das erste Zeichen zurueck.
- */
+/* Bullet: the character changes with the level (0xA5 bullet, 0xE1 small dot, 0x2D
+ * hyphen, as an approximation of the Word characters, not all of which exist in
+ * GEOS). listLevel % 3 repeats them for deeper levels; a negative level (should
+ * not happen) uses the first one. */
     if (para->listKind == DOCX_LIST_BULLET) {
         static const unsigned char bullets[3] = {0xA5, 0xE1, 0x2D};
         buf[0] = (char)bullets[para->listLevel < 0 ? 0 :
@@ -207,16 +171,11 @@ int DocxFormatListPrefix(const DocxParaAttr *para, char *buf)
         char base = para->listFmt == DOCX_FMT_LOWER_LETTER ? 'a' : 'A';
         if (n < 1) n = 1;
         while (n > 0) { n--; tmp[tl++] = (char)(base + n % 26); n /= 26; }
-/* Roemische Zahlen: gierig von gross nach klein abziehen
- * (1000 M, 900 CM, ...), so entstehen auch die subtraktiven
- * Formen IV/IX/XL richtig. Begrenzt auf 1..3999, darueber
- * gibt es in dieser Schreibweise nichts mehr. Das Ergebnis
- * steht in rev und wird nach tmp umgedreht, damit es
- * vorwaerts lesbar ist; fuer Kleinschreibung danach noch
- * in Kleinbuchstaben wandeln. Weil tmp hier schon vorwaerts
- * ist, wird es sofort nach buf kopiert und zurueckgegeben,
- * statt unten noch einmal umgedreht zu werden.
- */
+/* Roman numerals: subtract greedily from large to small (1000 M, 900 CM, ...),
+ * which also gives the subtractive forms IV/IX/XL. Limited to 1..3999. The result
+ * is in rev and is copied to tmp so that it reads forwards, converted to lower
+ * case if required, then copied to buf and returned right away instead of being
+ * reversed again below. */
     } else if (para->listFmt == DOCX_FMT_LOWER_ROMAN ||
                para->listFmt == DOCX_FMT_UPPER_ROMAN) {
         static const struct { int v; const char *s; } rom[] = {
@@ -235,11 +194,11 @@ int DocxFormatListPrefix(const DocxParaAttr *para, char *buf)
         while (rl > 0) tmp[tl++] = rev[--rl];
         if (para->listFmt == DOCX_FMT_LOWER_ROMAN)
             for (i = 0; i < tl; i++) tmp[i] = (char)(tmp[i] - 'A' + 'a');
-        /* tmp ist jetzt vorwaerts; unten nicht umdrehen */
+        /* tmp reads forwards now; do not reverse below */
         for (i = 0; i < tl; i++) buf[len++] = tmp[i];
         buf[len++] = '.'; buf[len++] = ' '; buf[len] = 0;
         return len;
-    } else { /* dezimal */
+    } else { /* decimal */
         if (n < 0) n = 0;
         if (n == 0) tmp[tl++] = '0';
         while (n > 0) { tmp[tl++] = (char)('0' + n % 10); n /= 10; }
@@ -249,39 +208,32 @@ int DocxFormatListPrefix(const DocxParaAttr *para, char *buf)
     return len;
 }
 
-/* ---------- numbering.xml-Daten (bleiben ueber die Paesse) --- */
-/* Daten aus word/numbering.xml, die ueber die Paesse hinweg
- * bleiben muessen. Word trennt zwei Dinge:
- * - abstractNum: die Vorlage einer Liste - je Ebene (0..8)
- *   das Format (bullet/decimal/...) und der Startwert.
- * - num: eine konkrete Liste im Dokument (numId aus w:numPr),
- *   die auf eine Vorlage zeigt und eigene Startwerte
- *   ueberschreiben kann (lvlOverride/startOverride). Der
- *   laufende Zaehler je Ebene liegt hier in NumDef, weil
- *   mehrere Listen dieselbe Vorlage benutzen koennen, aber
- *   getrennt zaehlen muessen.
- * Die Obergrenzen (48 Vorlagen, 64 Listen, 9 Ebenen) sind
- * feste Arrays statt dynamischem Speicher: In GEOS ist das
- * vorhersagbar, und mehr Listen hat ein normales Dokument
- * nicht. Was darueber liegt, wird still ignoriert bzw.
- * zaehlt als Aufzaehlung weiter (finalizeListPara).
- * id/numId = -1 heisst "Platz frei"; DocxResetNumbering und
- * DocxScanNumbering setzen alle Plaetze darauf zurueck.
- * numberingLoaded merkt, ob es ueberhaupt eine numbering.xml
- * gab; ohne sie bleibt jede Liste eine Aufzaehlung.
- */
+/* ---------- numbering.xml data (kept across the passes) --- */
+/* Data from word/numbering.xml that has to survive the passes. Word distinguishes
+ * two things:
+ * - abstractNum: the template of a list - format (bullet/decimal/...) and start
+ *   value for each level (0..8).
+ * - num: a concrete list in the document (numId in w:numPr) that refers to a
+ *   template and may override start values (lvlOverride/startOverride). The
+ *   counter per level is kept here in NumDef because several lists can use the
+ *   same template but have to count separately.
+ * The limits (48 templates, 64 lists, 9 levels) are fixed arrays instead of
+ * dynamic memory. Anything beyond is silently ignored and treated as a bullet
+ * list (finalizeListPara). id/numId = -1 means "slot free"; DocxResetNumbering
+ * and DocxScanNumbering reset all slots. numberingLoaded tells whether there was
+ * a numbering.xml at all; without it every list is a bullet list. */
 #define MAX_ABSTRACT 48
 #define MAX_NUMS     64
 #define MAX_LEVELS   9
 typedef struct {
-    int id;                       /* abstractNumId, -1 = frei */
+    int id;                       /* abstractNumId, -1 = free */
     unsigned char fmt[MAX_LEVELS];
     short start[MAX_LEVELS];
 } AbstractNum;
 typedef struct {
-    int numId;                    /* -1 = frei */
+    int numId;                    /* -1 = free */
     int abstractId;
-    short overrideStart[MAX_LEVELS]; /* -1 = keiner */
+    short overrideStart[MAX_LEVELS]; /* -1 = none */
     short counter[MAX_LEVELS];
     unsigned char started[MAX_LEVELS];
 } NumDef;
@@ -289,14 +241,10 @@ static AbstractNum abstracts[MAX_ABSTRACT];
 static NumDef numDefs[MAX_NUMS];
 static int numberingLoaded;
 
-/* Vorlage zur abstractNumId suchen; mit create=1 bei Bedarf
- * einen freien Platz belegen. Rueckgabe 0, wenn nicht
- * gefunden und nicht angelegt (oder Tabelle voll). Die
- * lineare Suche genuegt bei hoechstens 48 Eintraegen.
- * Wichtig: Ein neu belegter Platz behaelt die Format-/
- * Startwerte, die DocxScanNumbering vorher eingetragen hat
- * (UNKNOWN/1); findAbstract setzt nur die id.
- */
+/* Find the template for abstractNumId; with create=1 occupy a free slot if
+ * necessary. Returns 0 if not found and not created (or table full). Note: a new
+ * slot keeps the format/start values that DocxScanNumbering has filled in before
+ * (UNKNOWN/1); findAbstract only sets the id. */
 AbstractNum *findAbstract(int id, int create)
 {
     int i;
@@ -307,13 +255,10 @@ AbstractNum *findAbstract(int id, int create)
         if (abstracts[i].id < 0) { abstracts[i].id = id; return &abstracts[i]; }
     return 0;
 }
-/* Wie findAbstract, aber fuer konkrete Listen (numId).
- * Beim Anlegen werden abstractId auf -1 (noch keine Vorlage
- * bekannt) und alle overrideStart auf -1 (kein eigener
- * Startwert) gesetzt; Zaehler/started stehen schon auf 0,
- * weil die Tabellen statisch und damit nullinitialisiert
- * sind bzw. DocxScanDocument sie zuruecksetzt.
- */
+/* Like findAbstract, but for concrete lists (numId). When creating one,
+ * abstractId (no template known yet) and all overrideStart (no start value of its
+ * own) are set to -1; counter/started are already 0, because the tables are
+ * static or have been reset by DocxScanDocument. */
 NumDef *findNum(int numId, int create)
 {
     int i, j;
@@ -330,24 +275,20 @@ NumDef *findNum(int numId, int create)
     return 0;
 }
 
-/* ---------- styles.xml-Daten (nur Schriftfarben) ---------- */
-/* Schriftfarben der Formatvorlagen aus word/styles.xml. Word
- * faerbt damit z. B. Ueberschriften und Hyperlinks blau, ohne
- * dass am Text selbst eine Farbe steht.
- * Je Vorlage werden nur Kennung (w:styleId), Grundlage
- * (w:basedOn) und Farbe behalten. Statt der Namen steht eine
- * 32-Bit-Pruefzahl in der Tabelle (styleHash): 12 Byte je
- * Vorlage, und lange Namen muessen nicht gekuerzt werden.
- * - styleDefaults: Farbe aus w:docDefaults, gilt fuer alles
- * - styleDefaultId: Standard-Absatzvorlage (w:default="1"),
- *   gilt fuer Absaetze ohne w:pStyle
- * Mehr als MAX_COLOR_STYLES Vorlagen fallen still weg, der Text
- * bleibt dann schwarz.
- */
+/* ---------- styles.xml data (text colours only) ---------- */
+/* Text colours of the styles in word/styles.xml. Word uses them for blue headings
+ * and hyperlinks, for example, without any colour at the text itself. Only id
+ * (w:styleId), base style (w:basedOn) and colour are kept per style. Instead of
+ * the names the table holds a 32-bit hash (styleHash): 12 bytes per style, and
+ * long names need not be truncated.
+ * - styleDefaults: colour from w:docDefaults, applies to everything
+ * - styleDefaultId: default paragraph style (w:default="1"), applies to
+ *   paragraphs without w:pStyle
+ * Styles beyond MAX_COLOR_STYLES are silently dropped, their text stays black. */
 #define MAX_COLOR_STYLES 200
 typedef struct {
     unsigned long id;             /* styleHash(w:styleId) */
-    unsigned long base;           /* styleHash(w:basedOn), 0 = keine */
+    unsigned long base;           /* styleHash(w:basedOn), 0 = none */
     DocxColor color;
 } ColorStyle;
 static ColorStyle colorStyles[MAX_COLOR_STYLES];
@@ -355,9 +296,8 @@ static int colorStyleCount;
 static DocxColor styleDefaults;
 static unsigned long styleDefaultId;
 
-/* Pruefzahl eines Vorlagennamens, h = h * 31 + Zeichen (als
- * Schieben und Abziehen geschrieben). 0 heisst "keine Vorlage"
- * und kommt deshalb als Ergebnis nicht vor. */
+/* Hash of a style name, h = h * 31 + character (written as shift and subtract). 0
+ * means "no style" and is never returned. */
 unsigned long styleHash(const char *id)
 {
     unsigned long h = 7;
@@ -365,11 +305,9 @@ unsigned long styleHash(const char *id)
     return h ? h : 1;
 }
 
-/* Schriftfarbe der Vorlage id nach col holen. Nennt die Vorlage
- * selbst keine Farbe, gilt die ihrer Grundlage usw. (hoechstens
- * 10 Stufen, damit eine fehlerhafte Datei mit einem Kreis nicht
- * haengen bleibt). Ohne Treffer bleibt col unveraendert.
- */
+/* Get the text colour of style id into col. If the style has no colour of its
+ * own, that of its base style applies, and so on (at most 10 levels, so that a
+ * cycle in a broken file does not hang). col stays unchanged if nothing is found. */
 void styleColor(unsigned long id, DocxColor *col)
 {
     int depth, i;
@@ -385,14 +323,11 @@ void styleColor(unsigned long id, DocxColor *col)
     }
 }
 
-/* Farbe eintragen (auch fuer docold.c).
- * Zwei Farben werden als "automatisch" behandelt:
- * - Schwarz: ist die Standardfarbe von GeoWrite, so entstehen
- *   keine unnoetigen Zeichenformate.
- * - (Fast) Weiss: steht in Word auf dunklem Grund, z. B. in
- *   Tabellenkoepfen. Den Grund uebernimmt der Import nicht, der
- *   Text waere auf weissem Papier unsichtbar.
- */
+/* Set a colour (also used by docold.c). Two colours are treated as "automatic":
+ * - Black: it is the default of GeoWrite, so no unnecessary character formats are
+ *   created.
+ * - (Almost) white: used by Word on a dark background, e.g. in table headers. The
+ *   background is not imported, so the text would be invisible on white paper. */
 void DocxSetColor(DocxColor *col, int red, int green, int blue)
 {
     col->red = (unsigned char)red; col->green = (unsigned char)green;
@@ -402,9 +337,8 @@ void DocxSetColor(DocxColor *col, int red, int green, int blue)
         col->state = DOCX_COLOR_AUTO;
 }
 
-/* Farbwert aus w:color w:val lesen: "auto" oder sechs
- * Hexziffern RRGGBB. Alles andere laesst col unveraendert.
- */
+/* Read a colour value from w:color w:val: "auto" or six hex digits RRGGBB.
+ * Anything else leaves col unchanged. */
 void parseColor(const char *val, DocxColor *col)
 {
     unsigned char rgb[3]; int i, d;
@@ -423,106 +357,90 @@ void parseColor(const char *val, DocxColor *col)
 }
 
 /* ---------- Scanner ---------- */
-/* Die Scan-Modi von scanLoop: Haupttext, Beziehungen
- * (document.xml.rels), Nummerierung (numbering.xml) und
- * Formatvorlagen (styles.xml, nur Farben).
- * Der Vorscan ist kein eigener Modus, sondern MODE_DOCUMENT
- * mit imagesOnly=1 (in scanLoop als mode 3 uebergeben).
- */
+/* The scan modes of scanLoop: main text, relationships (document.xml.rels),
+ * numbering (numbering.xml) and styles (styles.xml, colours only). The pre-scan
+ * is not a mode of its own but MODE_DOCUMENT with imagesOnly=1 (passed to
+ * scanLoop as mode 3). */
 #define MODE_DOCUMENT 0
 #define MODE_RELS     1
 #define MODE_NUMBERING 2
-#define MODE_STYLES   4      /* 3 ist der Vorscan, siehe scanLoop */
+#define MODE_STYLES   4      /* 3 is the pre-scan, see scanLoop */
 
-/* Der gesamte Zustand eines Scan-Durchlaufs. Alles, was der
- * Scanner sich zwischen zwei Tags merken muss, steht hier;
- * es gibt keine weiteren globalen Variablen ausser den
- * numbering-Tabellen oben.
- * - mode/imagesOnly: welcher Scan laeuft; imagesOnly ist der
- *   Vorscan, der nur Bilder meldet.
- * - pushback: 1-Byte-Rueckgabepuffer fuer nextByte/ungetByte,
- *   -2 heisst leer (-1 waere schon "Dateiende").
- * - para/run: Absatz- und Laufformat des aktuellen Absatzes
- *   bzw. Laufs (w:pPr bzw. w:rPr fuellen sie).
- * - inPara/inRun/inText: wo wir gerade sind. Nur Text
- *   innerhalb von w:t zaehlt; alles andere ist Markup.
- * - inParaPr/inRunPr und prDepth: in Eigenschaften-Bloecken
- *   (w:pPr, w:rPr, w:tblPr ...). prDepth zaehlt alle *Pr-
- *   Bloecke mit, damit z. B. ein w:tab in den Tabstopp-
- *   Definitionen nicht als Tab-Zeichen im Text landet.
- * - fallbackDepth: in mc:Fallback. Word legt dort eine
- *   Ersatzdarstellung desselben Bildes ab; ohne Ueberspringen
- *   kaeme jedes Bild doppelt.
- * - delDepth: in w:del (geloeschter Text der Aenderungs-
- *   verfolgung). Geloeschtes gehoert nicht ins Dokument.
- * - paraNumId/paraListFinalized/styleIsList: Listeninfo des
- *   aktuellen Absatzes; finalized verhindert, dass der
- *   Zaehler zweimal weiterzaehlt (pPr-Ende und Absatzende
- *   rufen beide finalizeListPara).
- * - Tabellenfelder: tableDepth (nur Ebene 1 wird Zeilen-
- *   Absatz, Verschachteltes wird Text), gridCols/gridCount
- *   (Spaltenbreiten aus w:tblGrid in Twips, 1/20 pt),
- *   cellWidths (Ersatz aus den w:tcW der ersten Zeile),
- *   firstRow/rowHeader/rowHasTrPr (Kopfzeile fett),
- *   rowStarted (Zeilen-Absatz schon gemeldet?),
- *   cellIndex/curSpan/prevSpan (Spaltenposition inkl.
- *   verbundener Zellen w:gridSpan), pendingTabs/pendingSpace
- *   (Trennzeichen, die erst bei Inhalt ausgegeben werden).
- * - extentWpt/extentHpt: Bildgroesse aus wp:extent/a:ext in
- *   Punkt, gemerkt bis zum folgenden a:blip/v:imagedata.
- * - curAbstractId/curLvl/curNumId/curOverrideLvl: Position
- *   im numbering.xml-Scan (in welcher Vorlage/Liste/Ebene).
- * - emptyTag: das aktuelle Tag ist ein leeres Element (<x/>),
- *   es folgt also kein End-Tag.
- * - paraColor: Schriftfarbe der Absatzvorlage; jeder Lauf des
- *   Absatzes beginnt damit.
- * - changeDepth: in w:rPrChange/w:pPrChange. Dort steht das
- *   alte Format vor einer verfolgten Aenderung; dessen Farbe
- *   darf die neue nicht ueberschreiben.
- * - curStyle/inDefaults/inCondFmt: Position im styles.xml-Scan
- *   (Index in colorStyles oder -1, in w:docDefaults, in den
- *   bedingten Formaten einer Tabellenvorlage).
- * - textBuf/textLen: Puffer fuer den laufenden Text; wird
- *   bei jedem Tag und bei Fuellung mit flushText abgegeben,
- *   damit der Host Text immer mit dem Format des Laufs
- *   bekommt, zu dem er gehoert.
- */
+/* The complete state of a scan. Everything the scanner has to remember between
+ * two tags is here; apart from the numbering tables above there are no other
+ * global variables.
+ * - mode/imagesOnly: which scan is running; imagesOnly is the pre-scan, which
+ *   only reports images.
+ * - pushback: one-byte buffer for nextByte/ungetByte, -2 means empty (-1 would be
+ *   "end of file").
+ * - para/run: format of the current paragraph and run (from w:pPr/w:rPr).
+ * - inPara/inRun/inText: where we are. Only text inside w:t counts, everything
+ *   else is markup.
+ * - inParaPr/inRunPr and prDepth: inside property blocks (w:pPr, w:rPr, w:tblPr
+ *   ...). prDepth counts all *Pr blocks, so that a w:tab in a tab stop definition
+ *   does not end up as a tab character in the text.
+ * - fallbackDepth: inside mc:Fallback, where Word stores an alternative
+ *   representation of the same image; it would be imported twice.
+ * - delDepth: inside w:del (text deleted with change tracking).
+ * - paraNumId/paraListFinalized/styleIsList: list data of the current paragraph;
+ *   finalized keeps the counter from being advanced twice (both the end of pPr
+ *   and of the paragraph call finalizeListPara).
+ * - Table fields: tableDepth (only level 1 becomes row paragraphs, nested tables
+ *   become text), gridCols/gridCount (column widths from w:tblGrid in twips, 1/20
+ *   pt), cellWidths (fallback from the w:tcW of the first row),
+ *   firstRow/rowHeader/rowHasTrPr (bold header row), rowStarted (row paragraph
+ *   already reported?), cellIndex/curSpan/prevSpan (column position including
+ *   merged cells, w:gridSpan), pendingTabs/pendingSpace (separators that are only
+ *   output when content follows).
+ * - extentWpt/extentHpt: image size from wp:extent/a:ext in points, kept until
+ *   the following a:blip/v:imagedata.
+ * - curAbstractId/curLvl/curNumId/curOverrideLvl: position in the numbering.xml
+ *   scan.
+ * - emptyTag: the current tag is an empty element (<x/>), so no end tag follows.
+ * - paraColor: text colour of the paragraph style; each run of the paragraph
+ *   starts with it.
+ * - changeDepth: inside w:rPrChange/w:pPrChange, which hold the old format before
+ *   a tracked change; its colour must not override the new one.
+ * - curStyle/inDefaults/inCondFmt: position in the styles.xml scan (index in
+ *   colorStyles or -1, inside w:docDefaults, inside the conditional formats of a
+ *   table style).
+ * - textBuf/textLen: buffer for the current text; passed on by flushText at each
+ *   tag and when full, so that the host always gets text with the format of the
+ *   run it belongs to. */
 struct Scanner {
     int mode, imagesOnly;
-    int pushback;            /* -2 = leer */
+    int pushback;            /* -2 = empty */
     DocxParaAttr para;
     DocxCharAttr run;
     int inPara, inRun, inText, inParaPr, inRunPr, sawDocument;
-    int prDepth;             /* in irgendwelchen *Pr-Eigenschaften */
-    int fallbackDepth;       /* mc:Fallback (Dubletten vermeiden) */
-    int delDepth;            /* geloeschter Text (Aenderungsverfolgung) */
-    /* Liste des aktuellen Absatzes */
+    int prDepth;             /* inside any *Pr properties */
+    int fallbackDepth;       /* mc:Fallback (avoid duplicates) */
+    int delDepth;            /* deleted text (change tracking) */
+    /* list of the current paragraph */
     int paraNumId, paraListFinalized, styleIsList;
-    /* Tabelle (nur aeusserste Ebene wird Zeilen-Absatz) */
+    /* table (only the outermost level becomes row paragraphs) */
     int tableDepth, inGrid, inTrPr, inTcPr;
-    int gridCols[16], gridCount;         /* Twips */
+    int gridCols[16], gridCount;         /* twips */
     int firstRow, rowHeader, rowHasTrPr, rowStarted;
     int cellIndex, cellParaCount, curSpan, prevSpan;
-    int pendingTabs;                     /* Tab-Trenner vor Zelle */
-    int pendingSpace;                    /* Absatztrenner in Zelle */
-    int cellWidths[16], cellWidthCount;  /* tcW der 1. Zeile, Twips */
-    /* Bild */
+    int pendingTabs;                     /* tab before a cell */
+    int pendingSpace;                    /* separator between paragraphs in a cell */
+    int cellWidths[16], cellWidthCount;  /* tcW of the first row, twips */
+    /* image */
     int extentWpt, extentHpt;
-    /* numbering.xml-Scan */
+    /* numbering.xml scan */
     int curAbstractId, curLvl, curNumId, curOverrideLvl;
-    /* Schriftfarbe */
+    /* text colour */
     int emptyTag, changeDepth;
     DocxColor paraColor;
     int curStyle, inDefaults, inCondFmt;
     char textBuf[256]; int textLen;
 };
 
-/* Naechstes Eingabebyte holen: erst den Rueckgabepuffer
- * leeren, sonst den Host fragen (ZIP-Eintrag). -1 = Ende.
- * ungetByte legt ein Byte zurueck; gebraucht wird das nur
- * in emitUtf8, wenn ein Byte doch nicht zur UTF-8-Sequenz
- * gehoerte und normal weiterverarbeitet werden muss.
- */
+/* Get the next input byte: from the pushback buffer if there is one, otherwise
+ * from the host (ZIP entry). -1 = end. ungetByte returns a byte; only emitUtf8
+ * needs this, if a byte turns out not to belong to the UTF-8 sequence and has to
+ * be processed normally. */
 int nextByte(Scanner *s)
 {
     if (s->pushback != -2) { int c = s->pushback; s->pushback = -2; return c; }
@@ -530,18 +448,15 @@ int nextByte(Scanner *s)
 }
 void ungetByte(Scanner *s, int c) { s->pushback = c; }
 
-/* Trennzeichen (Tab vor Zelle / Leerzeichen zwischen Zellabsaetzen)
- * erst ausgeben, wenn wirklich Inhalt folgt. */
-/* Zweck: vorgemerkte Trennzeichen einer Tabelle ausgeben -
- * Tabs vor der naechsten Zelle, Leerzeichen zwischen zwei
- * Absaetzen derselben Zelle. Sie werden erst hier, also bei
- * wirklichem Inhalt, ausgegeben, damit leere Zellen/Absaetze
- * keine ueberfluessigen Trenner erzeugen (Ausnahme: leere
- * Zelle, siehe tc-Endtag in handleTag). Ausgegeben wird mit
- * neutralem Zeichenformat, damit ein Tab nicht fett/kursiv
- * des Nachbarlaufs erbt. Im Vorscan (imagesOnly) faellt alles
- * weg, dort zaehlt nur die Bildreihenfolge.
- */
+/* Output separators (tab before a cell / space between paragraphs of a cell) only
+ * when content really follows. */
+/* Output the pending separators of a table: tabs before the next cell, spaces
+ * between two paragraphs of a cell. This is only done when there is content, so
+ * that empty cells/paragraphs do not create superfluous separators (exception:
+ * empty cell, see the tc end tag in handleTag). A neutral character format is
+ * used so that a tab does not inherit bold/italic from the neighbouring run.
+ * Nothing is output in the pre-scan (imagesOnly), where only the order of the
+ * images matters. */
 void emitPendingSep(Scanner *s)
 {
     static const DocxCharAttr plain = {0, 0, 0, 0};
@@ -553,16 +468,12 @@ void emitPendingSep(Scanner *s)
     if (n > 0) { sep[n] = 0; DocxHostTextRun(sep, &plain); }
 }
 
-/* Zweck: den gesammelten Textpuffer als einen Textlauf an
- * den Host geben und leeren. Aufgerufen vor jedem Tag, am
- * Lauf-/Absatzende und wenn der Puffer voll ist - so bleibt
- * die Reihenfolge Text/Bild/Trennzeichen erhalten und jeder
- * Lauf behaelt sein Format.
- * In mc:Fallback und w:del wird der Text verworfen statt
- * gemeldet. In einer Tabelle wird vorher sichergestellt,
- * dass der Zeilen-Absatz gemeldet ist (ensureRowPara) und
- * die Trennzeichen vor diesem Inhalt stehen (emitPendingSep).
- */
+/* Pass the collected text to the host as one text run and empty the buffer.
+ * Called before each tag, at the end of a run/paragraph and when the buffer is
+ * full, so that the order of text, images and separators is kept and each run
+ * keeps its format. Inside mc:Fallback and w:del the text is discarded. In a
+ * table the row paragraph is reported first if necessary (ensureRowPara) and the
+ * separators are output before this content (emitPendingSep). */
 void flushText(Scanner *s)
 {
     if (s->textLen > 0) {
@@ -575,11 +486,8 @@ void flushText(Scanner *s)
         s->textLen = 0;
     }
 }
-/* Ein fertiges GEOS-Byte in den Textpuffer legen; 0 heisst
- * weglassen (DocxUnicodeToGeos). Ist der Puffer fast voll,
- * wird er vorher abgegeben - ein Zeichen geht dabei nie
- * verloren, der Host bekommt nur zwei Laeufe statt einem.
- */
+/* Put a complete GEOS byte into the text buffer; 0 means leave out
+ * (DocxUnicodeToGeos). If the buffer is almost full it is flushed before. */
 void emitGeos(Scanner *s, unsigned char g)
 {
     if (g == 0) return;
@@ -587,19 +495,13 @@ void emitGeos(Scanner *s, unsigned char g)
     s->textBuf[s->textLen++] = (char)g;
 }
 
-/* UTF-8-Sequenz ab erstem Byte dekodieren und ausgeben. */
-/* Zweck: eine UTF-8-Sequenz dekodieren, deren erstes Byte
- * schon gelesen ist, und das Zeichen als GEOS-Byte ausgeben.
- * DOCX-XML ist UTF-8; GEOS-Text ist 8-Bit, darum dieser
- * Schritt fuer jedes Textzeichen.
- * Ablauf: Aus den obersten Bits des ersten Bytes ergibt sich,
- * wie viele Folgebytes (je 10xxxxxx) noch kommen; ihre
- * jeweils 6 Nutzbits werden an den Codepoint angehaengt.
- * Ungueltiges (falsches Startbyte, fehlendes Folgebyte)
- * wird zu '?' und der Scanner macht weiter, statt das ganze
- * Dokument abzulehnen. Ein Byte, das nicht zur Sequenz
- * passte, geht per ungetByte zurueck in den Strom.
- */
+/* Decode a UTF-8 sequence starting with its first byte and output it. */
+/* Decode a UTF-8 sequence whose first byte has already been read, and output the
+ * character as a GEOS byte. The top bits of the first byte tell how many
+ * continuation bytes (10xxxxxx) follow; their 6 bits each are appended to the
+ * code point. Invalid input (wrong start byte, missing continuation byte) becomes
+ * '?' and the scanner goes on instead of rejecting the document. A byte that did
+ * not belong to the sequence is returned by ungetByte. */
 void emitUtf8(Scanner *s, int first)
 {
     unsigned long cp; int extra, i, c;
@@ -616,14 +518,11 @@ void emitUtf8(Scanner *s, int first)
     emitGeos(s, DocxUnicodeToGeos(cp));
 }
 
-/* Entity nach '&' aufloesen (bis ';'), ausgeben. */
-/* Zweck: eine XML-Entity nach dem '&' aufloesen (bis zum
- * ';') und als GEOS-Byte ausgeben: die fuenf vordefinierten
- * (amp/lt/gt/quot/apos) und numerische (&#228; bzw. &#xE4;),
- * die ueber DocxUnicodeToGeos laufen. Unbekannte Entities
- * werden '?'. Der Name ist auf 15 Zeichen begrenzt; laengere
- * sind in DOCX nicht zu erwarten und wuerden als '?' enden.
- */
+/* Resolve an entity after '&' (up to ';') and output it. */
+/* Resolve an XML entity after the '&' (up to the ';') and output it as a GEOS
+ * byte: the five predefined ones (amp/lt/gt/quot/apos) and numeric ones (&#228;
+ * or &#xE4;), which go through DocxUnicodeToGeos. Unknown entities become '?', as
+ * do names longer than 15 characters. */
 void emitEntity(Scanner *s)
 {
     char name[16]; int n = 0, c;
@@ -647,25 +546,16 @@ void emitEntity(Scanner *s)
     } else emitGeos(s, '?');
 }
 
-/* Attribut name="..." (oder name='...') aus Tag-Inhalt holen.
- * Der Name muss an einer Wortgrenze stehen (Leerzeichen davor),
- * damit z. B. "Id" nicht in "r:id" oder "Target" nicht in
- * "TargetMode" trifft. */
-/* Zweck: den Wert eines Attributs aus dem Tag-Inhalt holen,
- * z. B. w:val="center" oder r:embed="rId5". Rueckgabe 1 und
- * Wert in out (nullterminiert, auf outSize begrenzt), sonst 0.
- * Das ist bewusst kein XML-Parser, sondern eine Textsuche mit
- * zwei Schutzregeln: Der Name muss an einer Wortgrenze
- * stehen (Taganfang oder Leerzeichen/Tab davor) und direkt
- * von =" oder =' gefolgt sein. So trifft "Id" nicht das
- * "id" in "r:id" und "Target" nicht "TargetMode". Beide
- * Anfuehrungszeichen werden akzeptiert, weil Generatoren
- * beide schreiben duerfen.
- * Grenze des Verfahrens: Ein Attributwert, der zufaellig
- * ' name="..."' enthaelt, koennte falsch treffen; in den
- * hier gelesenen Attributen (IDs, Zahlen, Stilnamen) kommt
- * das praktisch nicht vor.
- */
+/* Get attribute name="..." (or name='...') from the contents of a tag. The name
+ * must be at a word boundary (preceded by a space), so that "Id" does not match
+ * "r:id" and "Target" does not match "TargetMode". */
+/* Get the value of an attribute from the contents of a tag, e.g. w:val="center"
+ * or r:embed="rId5". Returns 1 and the value in out (null-terminated, limited to
+ * outSize), otherwise 0. This is a text search, not an XML parser: the name must
+ * be at a word boundary and directly followed by =" or =' (generators may use
+ * either). Limitation: an attribute value that happens to contain ' name="..."'
+ * could match; this does not occur in the attributes read here (ids, numbers,
+ * style names). */
 int attrGet(const char *tag, const char *name, char *out, int outSize)
 {
     int nl = (int)strlen(name), n = 0;
@@ -683,14 +573,11 @@ int attrGet(const char *tag, const char *name, char *out, int outSize)
     }
     return 0;
 }
-/* Kurzform fuer das haeufigste Attribut: w:val, ersatzweise
- * val ohne Namensraum (manche Generatoren lassen das Praefix
- * weg). attrLong/attrValInt darunter lesen Zahlenwerte:
- * attrLong sucht das genannte Attribut und wandelt die
- * Ziffern (mit optionalem Minus) in eine Zahl; alles andere
- * im Wert wird uebersprungen, ohne Ziffern gilt der
- * Vorgabewert dflt. attrValInt ist dasselbe fuer w:val/val.
- */
+/* Shorthand for the most frequent attribute: w:val, or val without a namespace
+ * (some generators omit the prefix). attrLong/attrValInt below read numbers:
+ * attrLong converts the digits (with an optional minus) of the given attribute
+ * and skips anything else; without digits the default dflt applies. attrValInt
+ * does the same for w:val/val. */
 int attrVal(const char *tag, char *out, int outSize)
 {
     if (attrGet(tag, "w:val", out, outSize)) return 1;
@@ -712,12 +599,10 @@ int attrValInt(const char *tag, int dflt)
 {
     return (int)attrLong(tag, "w:val", attrLong(tag, "val", dflt));
 }
-/* Wahrheitswert eines Schalters wie w:b oder w:tblHeader:
- * Ohne w:val heisst das Element "an" (Word schreibt dann nur
- * <w:b/>), mit w:val="false"/"0"/"off" heisst es "aus" -
- * so kann ein Lauf eine vom Stil geerbte Fettschrift wieder
- * abschalten. Alles andere gilt als an.
- */
+/* Boolean value of a switch such as w:b or w:tblHeader: without w:val the element
+ * means "on" (Word just writes <w:b/>), with w:val="false"/"0"/ "off" it means
+ * "off", so that a run can switch off bold inherited from the style. Anything
+ * else counts as on. */
 int boolVal(const char *tag)  /* w:b / w:b w:val="false" */
 {
     char buf[16];
@@ -725,20 +610,13 @@ int boolVal(const char *tag)  /* w:b / w:b w:val="false" */
     return strcmp(buf, "false") && strcmp(buf, "0") && strcmp(buf, "off");
 }
 
-/* Tabstopps berechnen: Die Position der Spaltengrenze ist
- * die Summe der Breiten davor, von Twips in Punkt geteilt.
- * Ist die Tabelle breiter als die Satzbreite (468 pt),
- * werden alle Positionen proportional gestaucht, damit die
- * letzte Spalte noch auf die Seite passt. Mindestabstand
- * 6 pt je Spalte und hoechstens bis 12 pt vor dem rechten
- * Rand, damit schmale/kaputte Angaben keine unbrauchbaren
- * Tabstopps geben; diese Grenzwerte sind Erfahrungswerte.
- * Nur streng wachsende Positionen werden uebernommen, weil
- * GeoWrite Tabstopps in aufsteigender Reihenfolge erwartet.
- * cum laeuft als Summe der bisherigen Breiten mit; beachte,
- * dass es erst nach der Positionsberechnung erhoeht wird,
- * posTwips also die Grenze hinter Spalte i ist.
- */
+/* Calculate the tab stops: the position of a column boundary is the sum of the
+ * widths before it, converted from twips to points. If the table is wider than
+ * the text (468 pt), all positions are scaled down so that the last column still
+ * fits on the page. The minimum distance is 6 pt per column, the maximum position
+ * 12 pt before the right margin, so that narrow or broken values do not give
+ * useless tab stops; these limits are empirical. Only strictly increasing
+ * positions are used, because GeoWrite expects tab stops in ascending order. */
 void DocxSetTabs(DocxParaAttr *para, const int *widths, int n)
 {
     long total = 0, cum = 0; int i;
@@ -759,23 +637,17 @@ void DocxSetTabs(DocxParaAttr *para, const int *widths, int n)
     }
 }
 
-/* Tabellenzeile als Absatz melden (beim ersten Inhalt), Tabstopps
- * aus tblGrid bzw. tcW der ersten Zeile, auf Textbreite skaliert. */
-/* Zweck: die aktuelle Tabellenzeile als Absatz an den Host
- * melden, sobald ihr erster Inhalt ansteht (Text oder Bild).
- * Vorher ist nicht bekannt, ob die Zeile ueberhaupt Inhalt
- * hat und ob sie Kopfzeile ist; rowStarted sorgt dafuer,
- * dass die Meldung nur einmal je Zeile kommt. Im Vorscan
- * gibt es keine Absaetze, dort kehrt die Funktion sofort
- * zurueck.
- * Der Absatz bekommt isTableRow/inTableCell gesetzt (Host:
- * kein Listenpraefix, Tabstopps setzen) und forceBold fuer
- * die Kopfzeile: entweder ausdruecklich w:tblHeader oder -
- * als Naeherung - die erste Zeile, wenn sie Eigenschaften
- * (w:trPr) hat. Diese Heuristik ist eine Annahme, kein
- * Word-Standard; sie trifft die ueblichen Tabellen mit
- * formatierter erster Zeile.
- */
+/* Report a table row as a paragraph (at its first content), with tab stops from
+ * tblGrid or the tcW of the first row, scaled to the text width. */
+/* Report the current table row to the host as a paragraph as soon as its first
+ * content (text or image) is due. Before that it is not known whether the row has
+ * any content and whether it is a header row; rowStarted makes sure that it is
+ * only reported once. There are no paragraphs in the pre-scan, where the function
+ * returns immediately. The paragraph gets isTableRow/inTableCell (host: no list
+ * label, set tab stops) and forceBold for a header row: either w:tblHeader or, as
+ * an approximation, the first row if it has properties (w:trPr). This is a
+ * heuristic, not a Word rule; it covers the usual tables with a formatted first
+ * row. */
 void ensureRowPara(Scanner *s)
 {
     DocxParaAttr pa; int n;
@@ -787,49 +659,38 @@ void ensureRowPara(Scanner *s)
     pa.inTableCell = 1;
     pa.isTableRow = 1;
     pa.forceBold = s->rowHeader || (s->firstRow && s->rowHasTrPr);
-/* Spaltenbreiten waehlen: bevorzugt w:tblGrid (die
- * Spaltendefinition der Tabelle), sonst die w:tcW-Breiten
- * der ersten Zeile. Beides in Twips (1/20 Punkt). Mit
- * weniger als zwei Spalten gibt es keine Tabstopps; eine
- * einspaltige Tabelle ist einfach Text.
- */
+/* Choose the column widths: preferably w:tblGrid (the column definitions of the
+ * table), otherwise the w:tcW widths of the first row, both in twips (1/20
+ * point). With less than two columns there are no tab stops; a single-column
+ * table is just text. */
     if (s->gridCount >= 2) { widths = s->gridCols; n = s->gridCount; }
     else { widths = s->cellWidths; n = s->cellWidthCount; }
     DocxSetTabs(&pa, widths, n);
     DocxHostParaBegin(&pa);
 }
 
-/* Liste des Absatzes abschliessen (nach pPr): Format aus
- * numbering.xml, Zaehler fortschreiben, Attribute erneut melden. */
-/* Zweck: die Listenangaben eines Absatzes abschliessen,
- * sobald seine Eigenschaften (w:pPr) komplett gelesen sind,
- * und das Ergebnis erneut als DocxHostParaBegin melden.
- * Erst hier stehen numId und Ebene fest, also kann erst hier
- * in numbering.xml nachgeschlagen und der Zaehler
- * fortgeschrieben werden.
- * Ablauf: Nur einmal je Absatz (paraListFinalized), nie im
- * Vorscan (der darf nicht zaehlen, sonst stuende der
- * Hauptlauf bei falschen Nummern). Ein Absatz, der nur ueber
- * seinen Stil als Liste erkennbar ist (styleIsList, z. B.
- * ListParagraph ohne w:numPr), wird Ebene 0. Ohne
- * numbering.xml oder ohne Treffer bleibt es bei der Vorgabe
- * Aufzaehlung. Mit Treffer entscheidet das Format der Ebene:
- * NONE = kein Zeichen, bullet = Aufzaehlung, sonst Nummer
- * mit Zaehler: Erster Punkt einer Ebene startet beim
- * Startwert (lvlOverride vor abstractNum-Start vor 1),
- * jeder weitere zaehlt eins hoch. Tiefere Ebenen werden
- * zurueckgesetzt, damit eine Unterliste beim naechsten
- * Oberpunkt wieder von vorn beginnt - so zaehlt auch Word.
- * Ebenen ueber 8 werden auf 8 begrenzt (Word kennt 0..8).
- */
+/* Complete the list data of the paragraph (after pPr): format from numbering.xml,
+ * advance the counter, report the attributes again. */
+/* Complete the list data of a paragraph once its properties (w:pPr) have been
+ * read, and report the result again as DocxHostParaBegin. Only now numId and
+ * level are known, so only now numbering.xml can be consulted and the counter
+ * advanced. This happens once per paragraph (paraListFinalized) and never in the
+ * pre-scan (which must not count, or the main pass would show wrong numbers). A
+ * paragraph that is a list only by its style (styleIsList, e.g. ListParagraph
+ * without w:numPr) gets level 0. Without numbering.xml or without a match it
+ * stays a bullet. Otherwise the format of the level decides: NONE = no label,
+ * bullet = bullet, anything else a number. The first item of a level starts at
+ * the start value (lvlOverride before abstractNum start before 1), each further
+ * one counts up by one. Deeper levels are reset, so that a sublist starts again
+ * after the next item of the higher level, as in Word. Levels above 8 are limited
+ * to 8. */
 void finalizeListPara(Scanner *s)
 {
     int lvl = s->para.listLevel;
     if (s->paraListFinalized || s->imagesOnly) return;
     s->paraListFinalized = 1;
-/* w:numId w:val="0" heisst "ausdruecklich keine Liste": Word und
- * LibreOffice schalten damit bei einem Absatz (oft Ueberschriften)
- * die Liste der Vorlage ab. */
+/* w:numId w:val="0" explicitly means "no list": Word and LibreOffice use it to
+ * switch off the list of the style for a paragraph (often headings). */
     if (s->paraNumId == 0) {
         s->para.listLevel = -1;
         DocxHostParaBegin(&s->para);
@@ -841,7 +702,7 @@ void finalizeListPara(Scanner *s)
     }
     if (lvl < 0) return;
     if (lvl >= MAX_LEVELS) lvl = MAX_LEVELS - 1;
-    s->para.listKind = DOCX_LIST_BULLET;   /* Vorgabe ohne numbering */
+    s->para.listKind = DOCX_LIST_BULLET;   /* default without numbering */
     s->para.listFmt = DOCX_FMT_BULLET;
     if (s->paraNumId >= 0 && numberingLoaded) {
         NumDef *num = findNum(s->paraNumId, 1);
@@ -869,18 +730,13 @@ void finalizeListPara(Scanner *s)
     DocxHostParaBegin(&s->para);
 }
 
-/* Zweck: ein Bild-Tag melden - a:blip mit r:embed (DrawingML,
- * der Normalfall) oder v:imagedata mit r:id (aelteres VML).
- * Die vorher gemerkte Groesse aus wp:extent/a:ext geht mit;
- * danach wird sie zurueckgesetzt, damit das naechste Bild
- * nicht die Masse des vorigen erbt.
- * In mc:Fallback und w:del wird nichts gemeldet (Ersatzbild
- * bzw. geloeschtes Bild). Vor dem Bild wird der Textpuffer
- * abgegeben und in Tabellen Zeilen-Absatz plus Trennzeichen
- * sichergestellt, damit das Bild an der richtigen Stelle im
- * Textfluss landet. Ob das Bild dekodierbar ist, entscheidet
- * spaeter der Host; der Scanner meldet nur die Beziehung.
- */
+/* Report an image tag: a:blip with r:embed (DrawingML, the usual case) or
+ * v:imagedata with r:id (older VML), together with the size remembered from
+ * wp:extent/a:ext. The size is reset afterwards so that the next image does not
+ * inherit it. Nothing is reported inside mc:Fallback and w:del. The text buffer
+ * is flushed before, and in tables the row paragraph and separators are output,
+ * so that the image ends up at the right position in the text. Whether the image
+ * can be decoded is up to the host; the scanner only reports the relationship. */
 void handleImageTag(Scanner *s, char *tag, const char *attrName)
 {
     char rid[64];
@@ -895,25 +751,17 @@ void handleImageTag(Scanner *s, char *tag, const char *attrName)
     s->extentWpt = 0; s->extentHpt = 0;
 }
 
-/* Zweck: ein einzelnes Tag deuten - die zentrale Weiche des
- * Scanners. Eingabe ist der Tag-Inhalt ohne die spitzen
- * Klammern, z. B. 'w:p', '/w:p' (End-Tag) oder
- * 'w:jc w:val="center"'. Leere Elemente (<w:br/>) hat
- * scanLoop vorher in Start-Tags verwandelt.
- * Zuerst wird der Name bis zum ersten Leerzeichen/Schraeg-
- * strich ausgeschnitten. Das Namensraum-Praefix (w:, a:, wp:
- * ...) wird abgeschnitten, weil nur der lokale Name die
- * Bedeutung traegt und Generatoren die Praefixe frei waehlen
- * duerfen. Einzige Ausnahme: mc:Fallback muss als Ganzes
- * erkannt werden, weil es auch ein w:fallback geben koennte
- * und nur die Markup-Compatibility-Variante die Dublette ist.
- * Danach verzweigt die Funktion nach Scan-Modus: Beziehungen,
- * Nummerierung oder Haupttext. Unbekannte Tags fallen am
- * Ende einfach durch und werden ignoriert.
- */
+/* Interpret a single tag. Input is the contents of the tag without the angle
+ * brackets, e.g. 'w:p', '/w:p' (end tag) or 'w:jc w:val="center"'. scanLoop has
+ * already turned empty elements (<w:br/>) into start tags. The name is extracted
+ * up to the first space or slash. The namespace prefix (w:, a:, wp: ...) is
+ * removed, because only the local name matters and generators may choose the
+ * prefixes. The only exception is mc:Fallback, which has to be recognised as a
+ * whole. Then the function branches by scan mode: relationships, numbering,
+ * styles or main text. Unknown tags fall through and are ignored. */
 void handleTag(Scanner *s, char *tag)
 {
-    /* tag ohne < > ; fuehrendes '/' = End-Tag, '/' am Ende = leer */
+    /* tag without < > ; leading '/' = end tag, '/' at the end = empty */
     int endTag = (tag[0] == '/');
     char *name = tag + (endTag ? 1 : 0);
     char nameBuf[32]; int ni = 0;
@@ -923,8 +771,8 @@ void handleTag(Scanner *s, char *tag)
         nameBuf[ni] = name[ni]; ni++;
     }
     nameBuf[ni] = 0; name = nameBuf;
-    /* Namensraum-Praefix abschneiden (w:p -> p), ausser wo der
-     * Praefix die Bedeutung traegt (mc:Fallback). */
+    /* Remove the namespace prefix (w:p -> p), unless the prefix carries the meaning
+     * (mc:Fallback). */
     if (!strcmp(name, "mc:Fallback")) {
         if (!endTag) s->fallbackDepth++;
         else if (s->fallbackDepth) s->fallbackDepth--;
@@ -932,14 +780,11 @@ void handleTag(Scanner *s, char *tag)
     }
     { char *colon = strchr(name, ':'); if (colon) name = colon + 1; }
 
-/* Modus Beziehungen (word/_rels/document.xml.rels): Jedes
- * Relationship-Element liefert Id und Target; beides geht an
- * DocxHostRel. Der Host merkt sich die Zuordnung, damit er
- * spaeter zu r:embed="rId5" die Datei media/image1.png im
- * ZIP findet. TargetMode="External" wird hier nicht
- * ausgewertet; externe Ziele erkennt der Host am Ziel selbst
- * (ResolveMediaPath in imptproc.goc).
- */
+/* Relationships (word/_rels/document.xml.rels): each Relationship element gives
+ * Id and Target, which are passed to DocxHostRel. The host remembers them so that
+ * it can find media/image1.png in the ZIP for r:embed="rId5" later.
+ * TargetMode="External" is not evaluated here; the host recognises external
+ * targets by the target itself (ResolveMediaPath in imptproc.goc). */
     if (s->mode == MODE_RELS) {
         if (!endTag && !strcmp(name, "Relationship")) {
             char id[64], target[160];
@@ -949,24 +794,16 @@ void handleTag(Scanner *s, char *tag)
         }
         return;
     }
-/* Modus Nummerierung (word/numbering.xml): Der Scanner
- * merkt sich, in welcher Vorlage (abstractNum), Liste (num)
- * und Ebene (lvl/lvlOverride) er gerade ist, und traegt die
- * gefundenen Werte in die Tabellen ein:
- * - abstractNumId im num-Block verbindet Liste und Vorlage.
- * - numFmt je Ebene wird auf die DOCX_FMT_...-Werte
- *   abgebildet; unbekannte Zaehlformate (z. B. japanische
- *   Zahlen) werden dezimal, statt die Liste zu verlieren.
- *   Die Teilstring-Pruefung auf "Roman"/"Letter" faengt
- *   Varianten wie "upperLetter" schon oben ab und dient als
- *   Netz fuer Schreibweisen mit Zusatz.
- * - start ist der Startwert der Ebene in der Vorlage,
- *   startOverride der eigene Startwert einer konkreten
- *   Liste (geht in finalizeListPara vor).
- * Achtung bei "num": Das Element heisst auch in anderen
- * Zusammenhaengen so; nur ausserhalb einer abstractNum
- * (curAbstractId < 0) ist es eine konkrete Liste.
- */
+/* Numbering (word/numbering.xml): the scanner keeps track of the current template
+ * (abstractNum), list (num) and level (lvl/lvlOverride) and fills in the tables:
+ * - abstractNumId in a num block connects list and template.
+ * - numFmt per level is mapped to the DOCX_FMT_... values; unknown formats (e.g.
+ *   Japanese numbers) become decimal instead of losing the list. The substring
+ *   check for "Roman"/"Letter" is a safety net for variants.
+ * - start is the start value of the level in the template, startOverride the one
+ *   of a concrete list (takes precedence in finalizeListPara).
+ * Note that "num" is also used in other contexts; it is only a concrete list
+ * outside of an abstractNum (curAbstractId < 0). */
     if (s->mode == MODE_NUMBERING) {
         if (!endTag && !strcmp(name, "abstractNum"))
             s->curAbstractId = (int)attrLong(tag, "w:abstractNumId", -1);
@@ -999,7 +836,7 @@ void handleTag(Scanner *s, char *tag)
             else if (!strcmp(val, "none")) fmt = DOCX_FMT_NONE;
             else if (strstr(val, "Roman")) fmt = DOCX_FMT_UPPER_ROMAN;
             else if (strstr(val, "Letter")) fmt = DOCX_FMT_LOWER_LETTER;
-            else fmt = DOCX_FMT_DECIMAL;  /* sonstige Zaehlformate */
+            else fmt = DOCX_FMT_DECIMAL;  /* other number formats */
             if (abs && s->curLvl >= 0 && s->curLvl < MAX_LEVELS)
                 abs->fmt[s->curLvl] = (unsigned char)fmt;
         }
@@ -1020,12 +857,10 @@ void handleTag(Scanner *s, char *tag)
         return;
     }
 
-/* Modus Formatvorlagen (word/styles.xml): je w:style einen
- * Eintrag in colorStyles anlegen und w:basedOn und w:color
- * eintragen. w:color ausserhalb eines w:style gehoert zu
- * w:docDefaults. Die bedingten Formate der Tabellenvorlagen
- * (w:tblStylePr, z. B. weisse Kopfzeile) bleiben aussen vor.
- */
+/* Styles (word/styles.xml): create an entry in colorStyles for each w:style and
+ * fill in w:basedOn and w:color. A w:color outside of w:style belongs to
+ * w:docDefaults. The conditional formats of table styles (w:tblStylePr, e.g. a
+ * white header row) are ignored. */
     if (s->mode == MODE_STYLES) {
         if (!strcmp(name, "docDefaults")) s->inDefaults = !endTag;
         else if (!strcmp(name, "tblStylePr")) {
@@ -1059,12 +894,10 @@ void handleTag(Scanner *s, char *tag)
         return;
     }
 
-/* Leere Behaelter (<w:rPr/>, <w:shd .../>, <w:del .../>) haben
- * kein End-Tag. Die Zaehler prDepth/delDepth unten wuerden fuer
- * sie nur hoch- und nie wieder heruntergezaehlt; danach fehlten
- * alle Tabs und Zeilenumbrueche (prDepth) oder sogar der ganze
- * weitere Text (delDepth). Sie enthalten nichts, also weg.
- */
+/* Empty containers (<w:rPr/>, <w:shd .../>, <w:del .../>) have no end tag. The
+ * counters prDepth/delDepth below would be incremented but never decremented for
+ * them; after that all tabs and line breaks (prDepth) or even all remaining text
+ * (delDepth) would be lost. They contain nothing, so skip them. */
     if (s->emptyTag &&
         (!strcmp(name, "shd") || !strcmp(name, "del") ||
          !strcmp(name, "rPr") || !strcmp(name, "pPr") ||
@@ -1073,15 +906,12 @@ void handleTag(Scanner *s, char *tag)
          !strcmp(name, "rPrChange") || !strcmp(name, "pPrChange")))
         return;
 
-/* Modus Haupttext (word/document.xml). Die Reihenfolge der
- * Zweige ist wichtig: Eigenschaften-Bloecke (pPr/rPr/tblPr/
- * sectPr/numPr/shd) und Tabellen-Tags werden vor den
- * allgemeinen Absatz-/Lauf-Tags geprueft, und Tags mit
- * gleichem lokalen Namen aus verschiedenen Namensraeumen
- * (z. B. a:ext und wp:extent) werden gemeinsam behandelt.
- * sawDocument merkt sich, ob ueberhaupt ein document-Element
- * kam; scanLoop macht daraus die Fehler-Rueckgabe.
- */
+/* Main text (word/document.xml). The order of the branches matters: property
+ * blocks (pPr/rPr/tblPr/sectPr/numPr/shd) and table tags are checked before the
+ * general paragraph and run tags, and tags with the same local name in different
+ * namespaces (e.g. a:ext and wp:extent) are treated together. sawDocument
+ * remembers whether there was a document element at all; scanLoop turns this into
+ * its error result. */
     /* ---- document.xml ---- */
     if (!endTag && !strcmp(name, "document")) s->sawDocument = 1;
     else if (!strcmp(name, "del")) {
@@ -1092,15 +922,11 @@ void handleTag(Scanner *s, char *tag)
         if (!endTag) s->changeDepth++;
         else if (s->changeDepth) s->changeDepth--;
     }
-/* Tabellenanfang/-ende. Nur die aeusserste Tabelle
- * (tableDepth 0 -> 1) setzt Spalten/Zeilen-Zustand zurueck
- * und wird in Zeilen-Absaetze umgesetzt. Eine verschachtelte
- * Tabelle wird als Text in die umgebende Zelle gefaltet:
- * pendingSpace trennt sie vom bisherigen Zellinhalt, ihre
- * Zeilen/Zellen erzeugen keine eigenen Absaetze (die
- * tr/tc-Zweige unten verlangen tableDepth == 1), ihr Text
- * laeuft aber normal durch flushText.
- */
+/* Start/end of a table. Only the outermost table (tableDepth 0 -> 1) resets the
+ * column/row state and is converted to row paragraphs. A nested table is folded
+ * into the surrounding cell as text: pendingSpace separates it from the previous
+ * contents, its rows and cells do not create paragraphs (the tr/tc branches below
+ * require tableDepth == 1), but its text goes through flushText as usual. */
     else if (!strcmp(name, "tbl")) {
         if (!endTag) {
             if (s->tableDepth == 0) {
@@ -1108,7 +934,7 @@ void handleTag(Scanner *s, char *tag)
                 s->firstRow = 1; s->rowStarted = 0;
                 s->pendingTabs = 0; s->pendingSpace = 0;
             } else if (!s->imagesOnly) {
-                s->pendingSpace = 1;  /* verschachtelt: als Text falten */
+                s->pendingSpace = 1;  /* nested: fold as text */
             }
             s->tableDepth++;
         } else if (s->tableDepth) {
@@ -1122,16 +948,11 @@ void handleTag(Scanner *s, char *tag)
             s->gridCols[s->gridCount++] =
                 (int)attrLong(tag, "w:w", attrLong(tag, "w", 0));
     }
-/* Zeilenanfang/-ende der aeussersten Tabelle. Am Anfang wird
- * der Zeilenzustand zurueckgesetzt (Spalte 0, noch keine
- * Kopfzeile, Absatz noch nicht gemeldet). Am Ende: Eine
- * voellig leere Zeile wird als leerer Absatz erhalten
- * (Zeilen-Absatz melden und ein Leerzeichen als Inhalt,
- * damit der Host den Absatz auch anlegt), sonst nur das
- * Absatzende melden. firstRow faellt danach weg, damit
- * Kopfzeilen-Heuristik und tcW-Sammlung nur fuer Zeile 1
- * gelten.
- */
+/* Start/end of a row of the outermost table. The row state is reset at the start.
+ * At the end an empty row is kept as an empty paragraph (report the row paragraph
+ * with a space as its content, so that the host creates it); otherwise only the
+ * end of the paragraph is reported. firstRow is cleared afterwards, so that the
+ * header heuristic and the collection of tcW only apply to row 1. */
     else if (!strcmp(name, "tr") && s->tableDepth == 1) {
         if (!endTag) {
             s->cellIndex = 0; s->prevSpan = 1;
@@ -1140,7 +961,7 @@ void handleTag(Scanner *s, char *tag)
         } else {
             if (!s->imagesOnly) {
                 if (!s->rowStarted) {
-                    /* leere Zeile als leerer Absatz erhalten */
+                    /* keep an empty row as an empty paragraph */
                     ensureRowPara(s);
                     { static const DocxCharAttr plain = {0,0,0,0};
                       DocxHostTextRun(" ", &plain); }
@@ -1158,22 +979,18 @@ void handleTag(Scanner *s, char *tag)
     }
     else if (!endTag && s->inTrPr && !strcmp(name, "tblHeader"))
         s->rowHeader = boolVal(tag);
-/* Zellenanfang/-ende. Vor jeder Zelle ausser der ersten
- * werden so viele Tabs vorgemerkt, wie die vorige Zelle
- * Spalten breit war (prevSpan aus w:gridSpan): Der Text der
- * Zelle landet damit am Tabstopp seiner Spalte, auch wenn
- * davor verbundene Zellen lagen. Am Zellenende wird ein
- * noch offener Tab auch ohne Inhalt ausgegeben, damit eine
- * leere Zelle die folgenden Spalten nicht verschiebt.
- * cellIndex zaehlt in Spalten, nicht in Zellen.
- */
+/* Start/end of a cell. Before each cell except the first, as many tabs are queued
+ * as the previous cell had columns (prevSpan from w:gridSpan), so that the text
+ * ends up at the tab stop of its column even after merged cells. At the end of
+ * the cell a pending tab is output even without content, so that an empty cell
+ * does not shift the following columns. cellIndex counts columns, not cells. */
     else if (!strcmp(name, "tc") && s->tableDepth == 1) {
         if (!endTag) {
             s->cellParaCount = 0; s->curSpan = 1;
             if (s->cellIndex > 0) s->pendingTabs = s->prevSpan;
         } else {
-            /* leere Zelle: Tab trotzdem ausgeben, damit die
-             * folgenden Spalten an ihrem Tabstopp landen */
+            /* empty cell: output the tab anyway, so that the following columns are at
+             * their tab stops */
             if (s->pendingTabs > 0 && !s->imagesOnly) {
                 ensureRowPara(s);
                 emitPendingSep(s);
@@ -1197,24 +1014,20 @@ void handleTag(Scanner *s, char *tag)
             s->cellWidths[s->cellWidthCount++] =
                 (int)attrLong(tag, "w:w", 0);
     }
-/* Absatzanfang. In einer Tabellenzelle ist das kein neuer
- * GeoWrite-Absatz: Mehrere Absaetze derselben Zelle werden
- * mit einem Leerzeichen verbunden (pendingSpace ab dem
- * zweiten). Ausserhalb einer Tabelle beginnt ein echter
- * Absatz: Eigenschaften zuruecksetzen (listLevel -1 = keine
- * Liste, keine numId) und sofort mit den Anfangswerten
- * melden; w:pPr meldet danach die ergaenzten Werte erneut,
- * der Host nimmt die letzte Meldung vor dem ersten Inhalt.
- * Im Vorscan wird nichts gemeldet.
- * paraColor beginnt mit der Farbe der Standard-Absatzvorlage;
- * ein w:pStyle ersetzt sie unten.
- */
+/* Start of a paragraph. In a table cell this is not a new GeoWrite paragraph:
+ * several paragraphs of a cell are joined with a space (pendingSpace from the
+ * second one on). Outside of a table a real paragraph starts: reset the
+ * properties (listLevel -1 = no list, no numId) and report it with the initial
+ * values at once; w:pPr reports the completed values again, and the host uses the
+ * last report before the first content. Nothing is reported in the pre-scan.
+ * paraColor starts with the colour of the default paragraph style; a w:pStyle
+ * replaces it below. */
     else if (!endTag && !strcmp(name, "p")) {
         s->paraColor = styleDefaults;
         styleColor(styleDefaultId, &s->paraColor);
         if (s->tableDepth > 0) {
-            /* Absatz in Tabellenzelle: kein eigener Absatz,
-             * Folgeabsaetze mit Leerzeichen verbinden */
+            /* paragraph in a table cell: not a paragraph of its own, join following
+             * ones with a space */
             if (s->cellParaCount > 0) s->pendingSpace = 1;
             s->cellParaCount++;
             s->inPara = 1;
@@ -1237,16 +1050,12 @@ void handleTag(Scanner *s, char *tag)
         }
         s->inPara = 0;
     }
-/* Absatz-Eigenschaften: inParaPr schaltet die Auswertung von
- * jc/pStyle/ilvl/numId unten frei, prDepth zaehlt mit (siehe
- * tab/br unten). Am Ende von w:pPr ist die Liste des
- * Absatzes vollstaendig bekannt, also finalizeListPara -
- * aber nur ausserhalb von Tabellen, dort gibt es keine
- * Listen-Absaetze. rPr darunter ist dasselbe fuer den Lauf
- * (b/i/u/sz), tblPr/sectPr/numPr/shd werden nur mitgezaehlt,
- * damit ihre Inhalte nicht als Text oder Tab missdeutet
- * werden; ihre Werte selbst braucht der Import nicht.
- */
+/* Paragraph properties: inParaPr enables jc/pStyle/ilvl/numId below, prDepth is
+ * counted as well (see tab/br below). At the end of w:pPr the list data of the
+ * paragraph is complete, so finalizeListPara is called - but only outside of
+ * tables, where there are no list paragraphs. rPr is the same for the run
+ * (b/i/u/sz). tblPr/sectPr/numPr/shd are only counted so that their contents are
+ * not mistaken for text or tabs; the import does not need their values. */
     else if (!strcmp(name, "pPr")) {
         s->inParaPr = !endTag;
         s->prDepth += endTag ? -1 : 1;
@@ -1263,14 +1072,11 @@ void handleTag(Scanner *s, char *tag)
         s->prDepth += endTag ? -1 : 1;
         if (s->prDepth < 0) s->prDepth = 0;
     }
-/* Laufanfang/-ende (w:r): Das Zeichenformat wird je Lauf neu
- * begonnen, weil Word jeden Lauf mit seinen eigenen w:rPr
- * beschreibt und nichts vom vorigen Lauf erbt; nur die Farbe
- * beginnt mit der der Absatzvorlage. Am Laufende
- * wird der Text abgegeben, solange das Format noch das
- * dieses Laufs ist. w:t darunter schaltet den eigentlichen
- * Text frei; nur dort darf scanLoop Zeichen sammeln.
- */
+/* Start/end of a run (w:r). The character format starts afresh for each run,
+ * because Word describes each run by its own w:rPr; only the colour starts with
+ * that of the paragraph style. At the end of the run the text is flushed while
+ * the format is still that of this run. w:t enables the actual text; only there
+ * scanLoop may collect characters. */
     else if (!endTag && !strcmp(name, "r")) {
         memset(&s->run, 0, sizeof(s->run)); s->inRun = 1;
         s->run.color = s->paraColor;
@@ -1280,16 +1086,13 @@ void handleTag(Scanner *s, char *tag)
         if (!endTag) s->inText = 1;
         else { flushText(s); s->inText = 0; }
     }
-    /* Bild: Groesse merken (wp:extent / a:ext in EMU), dann blip */
-/* Bildgroesse merken: wp:extent (inline/verankert) oder
- * a:ext (Form) geben Breite/Hoehe in EMU an; 12700 EMU sind
- * 1 Punkt. Die Werte bleiben im Scanner, bis das folgende
- * a:blip/v:imagedata sie abholt (handleImageTag). drawing/
- * pict darunter setzen die Masse zurueck, damit eine neue
- * Zeichnung nicht die Groesse der vorigen erbt. Verankerte
- * (floatende) Bilder bekommen keine Sonderbehandlung: Sie
- * landen an ihrer Textstelle wie Inline-Bilder.
- */
+    /* Image: remember the size (wp:extent / a:ext in EMU), then blip */
+/* Remember the image size: wp:extent (inline/anchored) or a:ext (shape) give
+ * width/height in EMU; 12700 EMU are 1 point. The values stay in the scanner
+ * until the following a:blip/v:imagedata uses them (handleImageTag). drawing/pict
+ * reset them, so that a new drawing does not inherit the size of the previous
+ * one. Anchored (floating) images are not treated specially: they end up at their
+ * text position like inline images. */
     else if (!endTag && (!strcmp(name, "extent") || !strcmp(name, "ext"))) {
         long cx = attrLong(tag, "cx", 0), cy = attrLong(tag, "cy", 0);
         if (cx > 0) s->extentWpt = (int)(cx / 12700);
@@ -1302,32 +1105,23 @@ void handleTag(Scanner *s, char *tag)
     else if (!endTag && (!strcmp(name, "drawing") || !strcmp(name, "pict"))) {
         s->extentWpt = 0; s->extentHpt = 0;
     }
-    /* tab/br nur im Lauftext: <w:tabs><w:tab .../></w:tabs> in den
-     * Absatz-Eigenschaften definiert nur Tabstopps und darf keine
-     * Tab-Zeichen erzeugen (Word/LibreOffice schreiben das bei
-     * Listen so). */
-/* Tab im Lauftext wird das Zeichen '\t' im Textpuffer, ein
- * Zeilenumbruch '\r': GeoWrite kennt keinen Umbruch innerhalb
- * eines Absatzes, '\n' zeigte es gar nicht an. In Tabellen waere
- * damit die Zeile zerrissen, dort wird er ein Leerzeichen. Die prDepth-Pruefung ist
- * wichtig: In den Absatz-Eigenschaften definiert
- * <w:tabs><w:tab .../></w:tabs> nur Tabstopps und darf kein
- * Tab-Zeichen erzeugen (Word/LibreOffice schreiben das bei
- * Listen so - das war ein echter Fehler im LibreOffice-Test).
- */
+    /* tab/br only in the text of a run: <w:tabs><w:tab .../></w:tabs> in the
+     * paragraph properties just defines tab stops and must not create tab characters
+     * (Word/LibreOffice write this for lists). */
+/* A tab in the text becomes '\t' in the text buffer, a line break '\r': GeoWrite
+ * has no line break within a paragraph and would not display '\n'. In tables this
+ * would tear the row apart, so it becomes a space there. The prDepth check is
+ * important, see above. */
     else if (!endTag && s->prDepth == 0 && !strcmp(name, "tab"))
         emitGeos(s, '\t');
     else if (!endTag && s->prDepth == 0 &&
              (!strcmp(name, "br") || !strcmp(name, "cr")))
         emitGeos(s, s->tableDepth > 0 ? ' ' : '\r');
-/* Ausrichtung aus w:jc: center/right/end/both werden auf die
- * DOCX_JUST_...-Werte abgebildet, alles andere (left, start,
- * distribute ...) bleibt linksbuendig. Nach jeder Aenderung
- * wird der Absatz erneut gemeldet, damit der Host den
- * aktuellen Stand hat, bevor Inhalt kommt. In Tabellen wird
- * die Ausrichtung der Zellabsaetze nicht uebernommen; die
- * Zeile bekommt das Format aus ensureRowPara.
- */
+/* Alignment from w:jc: center/right/end/both are mapped to the DOCX_JUST_...
+ * values, anything else (left, start, distribute ...) stays left-aligned. The
+ * paragraph is reported again after each change, so that the host is up to date
+ * before content follows. The alignment of paragraphs in table cells is not used;
+ * the row gets its format from ensureRowPara. */
     else if (s->inParaPr && s->tableDepth == 0 && !endTag &&
              !strcmp(name, "jc")) {
         if (attrVal(tag, val, sizeof(val))) {
@@ -1337,19 +1131,15 @@ void handleTag(Scanner *s, char *tag)
         }
         if (!s->imagesOnly) DocxHostParaBegin(&s->para);
     }
-/* Absatzstil aus w:pStyle: Heading1..6 (auch kleingeschrieben
- * und als "berschrift..." ohne Umlaut, wie Word den deutschen
- * Stilnamen ohne U+00DC ablegt) wird Ueberschriftenebene;
- * die Ziffer ist das letzte Zeichen des Stilnamens, ohne
- * Ziffer gilt Ebene 1. Ein Stil mit "List"/"list" im Namen
- * (z. B. ListParagraph, ListBullet) markiert den Absatz als
- * Listenpunkt, auch wenn kein w:numPr folgt; eine Ziffer am
- * Ende wird als Ebene gelesen (ListBullet2 -> Ebene 1).
- * Von allen Stilen, auch den hier nicht genannten (Quote,
- * Title, eigene) und denen in Tabellenzellen, wird die
- * Schriftfarbe aus styles.xml uebernommen (styleColor), ihre
- * uebrige Formatierung nicht.
- */
+/* Paragraph style from w:pStyle: Heading1..6 (also in lower case and as
+ * "berschrift...", as Word stores the German style name without its U+00DC)
+ * becomes the heading level; the digit is the last character of the style name,
+ * without a digit it is level 1. A style with "List"/"list" in its name (e.g.
+ * ListParagraph, ListBullet) marks the paragraph as a list item even without
+ * w:numPr; a digit at the end gives the level (ListBullet2 -> level 1). The text
+ * colour of all styles, including those not mentioned here (Quote, Title, custom
+ * ones) and those in table cells, is taken from styles.xml (styleColor), their
+ * other formatting is not. */
     else if (s->inParaPr && !endTag && !strcmp(name, "pStyle")) {
         int have = attrVal(tag, val, sizeof(val));
         if (have && !s->changeDepth) {
@@ -1364,7 +1154,7 @@ void handleTag(Scanner *s, char *tag)
                 s->para.headingLevel = (last >= '1' && last <= '6') ? last - '0' : 1;
                 if (!s->imagesOnly) DocxHostParaBegin(&s->para);
             } else if (strstr(val, "List") || strstr(val, "list")) {
-                /* z. B. ListParagraph/ListBullet ohne numPr */
+                /* e.g. ListParagraph/ListBullet without numPr */
                 char last = val[strlen(val) - 1];
                 s->styleIsList = 1;
                 if (last >= '1' && last <= '9' && s->para.listLevel < 0)
@@ -1372,12 +1162,9 @@ void handleTag(Scanner *s, char *tag)
             }
         }
     }
-/* Listenebene (w:ilvl) und Listen-ID (w:numId) aus w:numPr.
- * Beide stehen in den Absatz-Eigenschaften; ausgewertet
- * werden sie erst in finalizeListPara am pPr-Ende, weil ihre
- * Reihenfolge im XML nicht fest ist. Eine numId ohne ilvl
- * bedeutet Ebene 0.
- */
+/* List level (w:ilvl) and list id (w:numId) from w:numPr. They are only evaluated
+ * by finalizeListPara at the end of pPr, because their order in the XML is not
+ * fixed. A numId without ilvl means level 0. */
     else if (s->inParaPr && s->tableDepth == 0 && !endTag &&
              !strcmp(name, "ilvl")) {
         s->para.listLevel = attrValInt(tag, 0);
@@ -1387,17 +1174,13 @@ void handleTag(Scanner *s, char *tag)
         s->paraNumId = attrValInt(tag, -1);
         if (s->para.listLevel < 0) s->para.listLevel = 0;
     }
-/* Zeichenformat des Laufs aus w:rPr: fett (w:b), kursiv
- * (w:i), unterstrichen (w:u, ausser w:val="none") und
- * Schriftgroesse (w:sz in halben Punkt). boolVal wertet
- * w:val="false" als aus. Schriftart (w:rFonts) und alles
- * Weitere wird ignoriert; GeoWrite bekommt eine einheitliche
- * Schrift (siehe imptproc.goc).
- * Schriftfarbe: w:rStyle (Zeichenvorlage, z. B. Hyperlink)
- * steht im XML immer vor w:color, die Angabe am Text gewinnt
- * also. Ein w:rPr innerhalb von w:pPr beschreibt die Absatz-
- * marke; deren Farbe bekommt das Listenzeichen.
- */
+/* Character format of the run from w:rPr: bold (w:b), italic (w:i), underlined
+ * (w:u, unless w:val="none") and font size (w:sz in half points). boolVal takes
+ * w:val="false" as off. The font (w:rFonts) and everything else is ignored;
+ * GeoWrite gets a uniform font (see imptproc.goc). Text colour: w:rStyle
+ * (character style, e.g. Hyperlink) always precedes w:color in the XML, so the
+ * value at the text wins. A w:rPr inside w:pPr describes the paragraph mark; its
+ * colour is used for the list label. */
     else if (s->inRunPr && !endTag && !s->changeDepth &&
              (!strcmp(name, "color") || !strcmp(name, "rStyle"))) {
         DocxColor *col = s->inParaPr ? &s->para.color : &s->run.color;
@@ -1415,26 +1198,19 @@ void handleTag(Scanner *s, char *tag)
     }
     else if (s->inRunPr && !endTag && !strcmp(name, "sz"))
         s->run.sizeHalfPoints = attrValInt(tag, 0);
-    /* alles andere: ignorieren */
+    /* anything else: ignore */
 }
 
-/* Zweck: einen kompletten Scan-Durchlauf fahren - Bytes
- * lesen, Tags und Text trennen, handleTag aufrufen.
- * Eingabe mode: MODE_RELS, MODE_NUMBERING, MODE_STYLES, MODE_DOCUMENT
- * oder 3 fuer den Vorscan (Dokument, nur Bilder).
- * Rueckgabe 0 = in Ordnung, 1 = kein w:document gesehen
- * (nur im Dokument-Modus; rels/numbering sind optional und
- * melden immer 0).
- * Der Scanner-Zustand ist static, weil die Struktur mit
- * Textpuffer fuer den kleinen GEOS-Stack zu gross ist; ein
- * gleichzeitiger zweiter Scan ist nicht vorgesehen (Impex
- * ruft den Translator einzeln auf).
- * Anfangswerte: kein Rueckgabebyte, keine Liste, keine
- * aktuelle Vorlage/Liste, Spaltenbreite 1.
- */
+/* Run a complete scan: read bytes, separate tags and text, call handleTag. mode
+ * is MODE_RELS, MODE_NUMBERING, MODE_STYLES, MODE_DOCUMENT or 3 for the pre-scan
+ * (document, images only). Returns 0 = ok, 1 = no w:document seen (document mode
+ * only; the other files are optional and always give 0). The scanner state is
+ * static, because the structure with its text buffer is too large for the small
+ * GEOS stack; Impex calls the translator one at a time, so there is no second
+ * scan at the same time. */
 int scanLoop(int mode)
 {
-    static Scanner s; int c; /* static: GEOS-Stack ist klein */
+    static Scanner s; int c; /* static: the GEOS stack is small */
     int imagesOnly = (mode == 3);
     memset(&s, 0, sizeof(s));
     s.mode = imagesOnly ? MODE_DOCUMENT : mode;
@@ -1446,24 +1222,16 @@ int scanLoop(int mode)
     s.curStyle = -1;
     s.curOverrideLvl = 0; s.prevSpan = 1; s.curSpan = 1;
 
-/* Hauptschleife ueber den Byte-Strom. Bei '<' beginnt ein
- * Tag: Es wird bis zum '>' gelesen, wobei ein '>' innerhalb
- * von Anfuehrungszeichen (Attributwert) nicht zaehlt. Der
- * Tag-Puffer ist 1024 Byte; laengere Tags werden abgeschnitten
- * weiterverarbeitet (die gesuchten Attribute stehen vorne).
- * <?xml ...?> und <!-- ... --> / <!DOCTYPE ...> werden
- * uebersprungen. Ein Schraegstrich am Ende (<w:br/>) wird
- * entfernt, damit leere Elemente wie Start-Tags behandelt
- * werden - fuer die hier gelesenen Elemente ist das richtig,
- * weil ihr Ende nichts ausloest. Vor jedem Tag wird der
- * Textpuffer abgegeben, damit Reihenfolge und Format stimmen.
- * Ausserhalb von Tags zaehlen nur Zeichen innerhalb von w:t
- * im Dokument-Modus: '&' beginnt eine Entity, alles andere
- * ist UTF-8-Text. Text ausserhalb von w:t (Einrueckung,
- * Kommentare, andere Elemente) wird ignoriert.
- * Endet der Strom mitten in einem Tag, bricht die Schleife
- * ab; der Rest gilt als nicht vorhanden.
- */
+/* Main loop over the byte stream. '<' starts a tag, which is read up to the '>';
+ * a '>' inside quotation marks (attribute value) does not count. The tag buffer
+ * has 1024 bytes; longer tags are truncated (the attributes we need are at the
+ * front). <?xml ...?>, <!-- ... --> and <!DOCTYPE ...> are skipped. A slash at
+ * the end (<w:br/>) is removed so that empty elements are treated like start
+ * tags. The text buffer is flushed before each tag, so that order and format are
+ * right. Outside of tags only characters inside w:t in document mode count: '&'
+ * starts an entity, everything else is UTF-8 text. Other text (indentation,
+ * comments, other elements) is ignored. If the stream ends inside a tag, the loop
+ * stops. */
     while ((c = nextByte(&s)) >= 0) {
         if (c == '<') {
             static char tag[1024]; int n = 0; int quote = 0;
@@ -1475,7 +1243,7 @@ int scanLoop(int mode)
             if (c < 0) break;
             tag[n] = 0;
             if (tag[0] == '?' || tag[0] == '!') continue;
-            /* leeres Element <w:br/> wie Start-Tag behandeln */
+            /* treat an empty element <w:br/> like a start tag */
             s.emptyTag = n > 0 && tag[n - 1] == '/';
             if (s.emptyTag) tag[n - 1] = 0;
             flushText(&s);
@@ -1484,38 +1252,33 @@ int scanLoop(int mode)
             if (c == '&') emitEntity(&s);
             else emitUtf8(&s, c);
         }
-        /* Text ausserhalb w:t ignorieren */
+        /* ignore text outside of w:t */
     }
     flushText(&s);
     if (s.mode == MODE_DOCUMENT) return s.sawDocument ? 0 : 1;
     return 0;
 }
 
-/* Die oeffentlichen Einstiege (Vertrag in docxscan.h).
- * DocxScanRels liest die Beziehungen, DocxResetNumbering
- * leert die Listen-Tabellen vor einem Import,
- * DocxScanNumbering liest numbering.xml und DocxScanDocument
- * den Haupttext (imagesOnly=1: Vorscan nur fuer Bilder).
- */
+/* The public entry points (see docxscan.h). DocxScanRels reads the relationships,
+ * DocxResetNumbering clears the list tables before an import, DocxScanNumbering
+ * reads numbering.xml and DocxScanDocument the main text (imagesOnly=1: pre-scan
+ * for images only). */
 int DocxScanRels(void) { return scanLoop(MODE_RELS); }
 
-/* Farbtabelle der Formatvorlagen leeren. Vor jedem Import
- * aufrufen, damit ohne styles.xml keine Farben eines vorherigen
- * Dokuments weiterwirken. */
+/* Clear the colour table of the styles. To be called before each import, so that
+ * without styles.xml no colours of a previous document remain. */
 void DocxResetStyles(void)
 {
     colorStyleCount = 0;
     styleDefaultId = 0;
     memset(&styleDefaults, 0, sizeof(styleDefaults));
 }
-/* Schriftfarben der Formatvorlagen aus styles.xml einlesen. */
+/* Read the text colours of the styles from styles.xml. */
 int DocxScanStyles(void) { return scanLoop(MODE_STYLES); }
 
-/* Listen-Tabellen leeren: alle Plaetze frei (-1) und
- * numberingLoaded aus. Aufrufen, bevor optional
- * DocxScanNumbering laeuft, damit ohne numbering.xml keine
- * Listen eines vorherigen Imports weiterwirken.
- */
+/* Clear the list tables: all slots free (-1), numberingLoaded off. To be called
+ * before the optional DocxScanNumbering, so that without numbering.xml no lists
+ * of a previous import remain. */
 void DocxResetNumbering(void)
 {
     int i;
@@ -1524,15 +1287,11 @@ void DocxResetNumbering(void)
     for (i = 0; i < MAX_NUMS; i++) numDefs[i].numId = -1;
 }
 
-/* Nummerierung einlesen: Vorher alle Vorlagen auf Format
- * UNKNOWN und Start 1 zuruecksetzen und alle Listen
- * freigeben, damit Reste eines frueheren Imports nicht in
- * Ebenen stehen bleiben, die diese numbering.xml gar nicht
- * definiert. numberingLoaded wird gesetzt, bevor gelesen
- * wird; auch eine leere/kaputte numbering.xml gilt damit als
- * "vorhanden", liefert aber nur UNKNOWN-Formate, also
- * Aufzaehlungen wie ohne Datei.
- */
+/* Read the numbering. All templates are first reset to format UNKNOWN and start 1
+ * and all lists are freed, so that nothing of a previous import remains in levels
+ * which this numbering.xml does not define. numberingLoaded is set before
+ * reading; an empty or broken numbering.xml counts as present but only gives
+ * UNKNOWN formats, that is bullets. */
 int DocxScanNumbering(void)
 {
     int i, j;
@@ -1548,18 +1307,12 @@ int DocxScanNumbering(void)
     return scanLoop(MODE_NUMBERING);
 }
 
-/* Haupttext scannen. Vor dem Hauptlauf (imagesOnly=0) werden
- * die Zaehler aller Listen zurueckgesetzt, damit Vorscan und
- * Hauptlauf - und ein zweiter Import - gleich zaehlen. Der
- * Vorscan selbst zaehlt nicht, weil finalizeListPara dort
- * abgeschaltet ist; er muss die Zaehler also auch nicht
- * anfassen.
- */
+/* Scan the main text. Before the main pass (imagesOnly=0) the counters of all
+ * lists are reset, so that a second import counts the same. The pre-scan does not
+ * count (finalizeListPara is disabled there) and leaves them alone. */
 int DocxScanDocument(int imagesOnly)
 {
-    /* Zaehler je Liste zuruecksetzen, damit Vorscan und Hauptlauf
-     * (und ein zweiter Import) gleich zaehlen. Der Vorscan selbst
-     * zaehlt nicht (finalizeListPara ist dort abgeschaltet). */
+    /* Reset the counters of each list, see above. */
     int i, j;
     if (!imagesOnly)
         for (i = 0; i < MAX_NUMS; i++)

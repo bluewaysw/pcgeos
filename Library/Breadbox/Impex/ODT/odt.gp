@@ -12,47 +12,38 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Leseanleitung: Die .gp-Datei ist die Geode-Definition, aus der
-# die Werkzeuge den Library-Kopf erzeugen: Name, Token,
-# Bibliotheks-Abhaengigkeiten, Ressourcen und die exportierten
-# Einsprungpunkte. Der eigentliche Code steht in manager.asm
-# (Einspruenge, InfoResource), imptproc.goc (Import),
-# exptproc.goc (Export) und odtscan.c (XML-Scanner).
-# Wird odt.lib als SYSTEM/IMPEX/ODT.GEO installiert, findet
-# Impex sie ueber Token und InfoResource.
+# The .gp file is the definition of the geode: name, token, required
+# libraries, resources and exported entry points. The code is in manager.asm
+# (entry points, InfoResource), imptproc.goc (import), exptproc.goc (export)
+# and odtscan.c (XML scanner). The library is installed as
+# SYSTEM/IMPEX/ODT.GEO, which is where Impex looks for it.
 name odt.lib
 
-# Anzeigename der Library im System (nicht der Formatname im
-# Import-Dialog; der steht in der InfoResource in manager.asm).
+# Long name of the library in the system (not the name of the format in the
+# import dialog, which is in the InfoResource in manager.asm).
 longname "ODT Translator"
-# Token: vier Zeichen plus Zahl identifizieren die Geode
-# eindeutig im System. TLTX ist die Token-Familie der
-# Text-Translatoren (wie RTF/DOCX).
+# Token: four characters plus a number identify the geode in the system.
+# TLTX is used by the text translators (like RTF/DOCX).
 tokenchars "TLTX"
-# Token-ID 16482 (DOCX-Translator: 16481): In allen .gp-Dateien
-# des Baums geprueft, keine Kollision. Da die Token-ID die
-# Hersteller-ID ist, wird der Maintainer um Bestaetigung
-# dieser Werte gebeten (siehe PR-Beschreibung).
+# Token ID 16482 (DOCX translator: 16481): checked against all .gp files in
+# the tree, no collision. As the token ID is the manufacturer ID, the
+# maintainers are asked to confirm these values (see the PR description).
 tokenid 16482
 
-# Es ist eine Library (keine Anwendung), "single" heisst: eine
-# einzige Instanz fuer alle Aufrufer. Zustand in globalen
-# Variablen (zipGlobal, sinkGlobal, Stiltabellen) ist deshalb
-# nur fuer einen Import zur Zeit sicher; Impex ruft Translatoren
-# nacheinander auf, das ist hier die tragende Annahme.
+# A library with a single instance for all callers. So its state in global
+# variables (zipGlobal, sinkGlobal, style tables) is only safe for one
+# import at a time; Impex calls translators one after the other.
 type library, single
 
-# Einsprung beim Laden der Library (in manager.asm). Er meldet
-# nur Erfolg; die eigentliche Formatbeschreibung haengt als
-# InfoResource im INIT-Segment daneben.
+# Entry point for loading the library (in manager.asm); just reports
+# success.
 entry LibraryEntry
 
-# Abhaengigkeiten: Jede hier genannte Library muss in SYSTEM
-# vorhanden sein, sonst laedt der Translator gar nicht.
-# geos/ui/impex/text sind Kern und Textsystem (Textobjekt,
-# Transfer), ansic die C-Laufzeit, minizip der ZIP-Leser,
-# extgraph/color Grafik-Hilfen, pnglib und ijgjpeg die
-# Bild-Dekodierer fuer eingebettete PNG-/JPEG-Bilder.
+# Required libraries; if one is missing, the translator does not load.
+# geos/ui/impex/text are kernel and text system (text object, transfer
+# items), ansic the C runtime, minizip the ZIP reader and writer,
+# extgraph/color graphics helpers, pnglib and ijgjpeg the decoders for
+# embedded PNG/JPEG images.
 library	geos
 library ui
 library impex
@@ -64,19 +55,16 @@ library color
 library pnglib
 library ijgjpeg
 
-# Die eine Assembler-Ressource, die fest im Speicher bleiben
-# muss ("fixed"): Sie enthaelt set_error_handler fuer ijgjpeg.
-# Die JPEG-Library springt bei Fehlern per longjmp in den dort
-# gespeicherten Kontext; waere der Code beweglich oder
-# auslagerbar, koennte der Sprung ins Leere gehen. "shared"
-# erlaubt mehreren Aufrufern denselben Code.
+# The one assembler resource that has to stay fixed in memory: it contains
+# set_error_handler for ijgjpeg. The JPEG library jumps back to the context
+# saved there after an error; if the code were movable or discardable, the
+# jump could lead into nowhere.
 resource ASM_FIXED code read-only shared fixed
 
-# Die von Impex erwarteten Einsprungpunkte. Alle zeigen auf
-# Routinen in manager.asm: TransImport/TransExport/
-# TransGetFormat leiten an die GOC-Prozeduren weiter, die
-# UI-/Options-Funktionen sind Stubs, weil dieser Translator
-# keine eigenen Dialoge oder Optionen anbietet.
+# The entry points expected by Impex, all in manager.asm: TransImport/
+# TransExport/TransGetFormat pass the call on to the GOC procedures, the
+# UI/option functions are stubs, because this translator has no dialogs or
+# options of its own.
 export TransGetImportUI
 export TransGetExportUI
 export TransInitImportUI

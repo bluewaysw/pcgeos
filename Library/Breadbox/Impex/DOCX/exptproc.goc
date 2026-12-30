@@ -14,27 +14,24 @@
  * limitations under the License.
  */
 
-/* DOCX-Export aus GeoWrite (FreeGEOS) - Impex-Anbindung.
+/* DOCX export from GeoWrite (FreeGEOS) - connection to Impex.
  *
- * Leseanleitung:
- * - Impex ruft ueber TransExport (manager.asm) die Funktion
- *   ExportProcedure ganz unten auf. Der ExportFrame nennt die schon
- *   geoeffnete Zieldatei und den Text als "Transfer Item", dasselbe
- *   Format wie in der Zwischenablage.
- * - Was daraus geschrieben wird, bestimmt der portable Kern
- *   gwexp.c mit gwdocx.c. Er wird unten eingebunden und ruft die
- *   GwHost...-Funktionen dieser Datei auf (Vertrag in gwexp.h).
- * - Aufbau eines Transfer Items (TextTransferBlockHeader):
- *     TTBH_text                    HugeArray mit den Zeichen
- *     TTBH_...AttrRuns             HugeArrays: ab Position X gilt
- *                                  Format Nummer (Token) Y
- *     TTBH_...AttrElements         die Formate selbst (ElementArray)
- *     TTBH_pageSetup               Seitenformat, von GeoWrite ergaenzt
- *   Es wird direkt gelesen, ein eigenes Textobjekt ist nicht noetig.
- * - ZIP schreibt MiniZip, PNG die pnglib; beide gehoeren zu FreeGEOS.
- * - Kopf- und Fusszeilen sowie frei auf der Seite liegende Grafik
- *   uebergibt GeoWrite beim Export nicht. Sie fehlen deshalb.
- */
+ * Overview:
+ * - Impex calls ExportProcedure at the bottom via TransExport (manager.asm). The
+ *   ExportFrame supplies the output file, already open, and the text as a
+ *   transfer item, the format also used by the clipboard.
+ * - What is written is up to the portable core gwexp.c with gwdocx.c. It is
+ *   included below and calls the GwHost... functions of this file (see gwexp.h).
+ * - Structure of a transfer item (TextTransferBlockHeader):
+ *     TTBH_text                    huge array with the characters
+ *     TTBH_...AttrRuns             huge arrays: from position X on, format
+ *                                  number (token) Y applies
+ *     TTBH_...AttrElements         the formats themselves (element array)
+ *     TTBH_pageSetup               page format, added by GeoWrite
+ *   It is read directly, no text object is needed.
+ * - ZIP is written by MiniZip, PNG by pnglib; both are part of FreeGEOS.
+ * - GeoWrite does not pass on headers, footers and graphics that are placed
+ *   freely on the page, so these are missing. */
 @include <stdapp.goh>
 @include <Objects/vTextC.goh>
 @include <impex.goh>
@@ -53,30 +50,30 @@
 #include <zip.h>
 #include "gwexp.h"
 
-/* ---- Zustand eines Exports ----
- * static: Die Library ist "single", Impex ruft sie nacheinander auf. */
+/* ---- State of an export ----
+ * static: the library is "single", Impex calls it one at a time. */
 
-/* Lauf durch ein ...Runs-HugeArray: token gilt bis vor Position next */
+/* Walks through a ...Runs huge array: token applies up to position next */
 typedef struct {
-    VMBlockHandle runs; /* 0 = gibt es nicht */
+    VMBlockHandle runs; /* 0 = does not exist */
     dword index, next;
     word token;
 } RunCursor;
 
-static VMFileHandle transferFile; /* Datei mit dem Transfer Item */
-static VMBlockHandle textBlock;   /* HugeArray mit den Zeichen */
-static VMBlockHandle charElements, paraElements, graphicElements; /* die Formate */
-static RunCursor charCursor, paraCursor, graphicCursor;           /* wo welches gilt */
-static dword readPos, textLength; /* Leseposition, Textlaenge */
-static char *lockedText;          /* gesperrtes Textstueck oder 0 */
-static MemHandle zipDesc;         /* MiniZip-Deskriptor */
-static MemHandle coreMemory;      /* Arbeitsspeicher des Kerns */
+static VMFileHandle transferFile; /* file with the transfer item */
+static VMBlockHandle textBlock;   /* huge array with the characters */
+static VMBlockHandle charElements, paraElements, graphicElements; /* the formats */
+static RunCursor charCursor, paraCursor, graphicCursor;           /* which one applies where */
+static dword readPos, textLength; /* read position, text length */
+static char *lockedText;          /* locked piece of text or 0 */
+static MemHandle zipDesc;         /* MiniZip descriptor */
+static MemHandle coreMemory;      /* working memory of the core */
 
-/* ---- Text lesen ---- */
+/* ---- Reading the text ---- */
 
-/* Den Lauf auf Eintrag cursor->index setzen und nachsehen, wo der naechste
- * beginnt. Der letzte Eintrag eines Laufes steht hinter dem Textende
- * (TEXT_ADDRESS_PAST_END) und gilt fuer kein Zeichen mehr. */
+/* Set the cursor to entry cursor->index and find out where the next one starts.
+ * The last entry is behind the end of the text (TEXT_ADDRESS_PAST_END) and does
+ * not apply to any character. */
 void LoadRun(RunCursor *cursor)
 {
     TextRunArrayElement *run;
@@ -91,13 +88,13 @@ void LoadRun(RunCursor *cursor)
     if (!HugeArrayLock(transferFile, cursor->runs, cursor->index + 1, (void **)&run,
                        &size))
         return;
-    /* WordAndAHalf: 24-Bit-Zahl aus einem Wort und einem Byte */
+    /* WordAndAHalf: 24-bit number consisting of a word and a byte */
     cursor->next = ((dword)(byte)run->TRAE_position.WAAH_high << 16) |
                    (word)run->TRAE_position.WAAH_low;
     HugeArrayUnlock(run);
 }
 
-/* den Lauf bis zur Leseposition weiterschalten */
+/* advance the cursor to the read position */
 void SeekRun(RunCursor *cursor)
 {
     while (cursor->next <= readPos) {
@@ -106,17 +103,17 @@ void SeekRun(RunCursor *cursor)
     }
 }
 
-/* das zuletzt gelieferte Textstueck freigeben */
+/* unlock the piece of text supplied last */
 void UnlockText(void)
 {
     if (lockedText) HugeArrayUnlock(lockedText);
     lockedText = 0;
 }
 
-/* an den Anfang des Textes */
+/* go to the start of the text */
 void GwHostRewind(int part)
 {
-    (void)part; /* hier gibt es nur den Haupttext */
+    (void)part; /* there is only the main text here */
     UnlockText();
     readPos = 0;
     charCursor.index = paraCursor.index = graphicCursor.index = 0;
@@ -125,8 +122,8 @@ void GwHostRewind(int part)
     LoadRun(&graphicCursor);
 }
 
-/* Naechstes Textstueck: so weit, wie der HugeArray-Block reicht und
- * kein Format wechselt. Es bleibt bis zum naechsten Aufruf gesperrt. */
+/* Next piece of text: up to the end of the huge array block or the next change of
+ * format. It stays locked until the next call. */
 int GwHostNext(GwRun *run)
 {
     dword count;
@@ -155,10 +152,10 @@ int GwHostNext(GwRun *run)
     return 1;
 }
 
-/* ---- Formate lesen ---- */
+/* ---- Reading the formats ---- */
 
-/* Element token eines ElementArrays sperren. Danach VMUnlock(*mh).
- * 0 = gibt es nicht (dann ist nichts gesperrt). */
+/* Lock element token of an element array. VMUnlock(*memHandle) afterwards. 0 =
+ * does not exist (nothing is locked then). */
 void *LockElement(VMBlockHandle block, word token, MemHandle *memHandle)
 {
     LMemBlockHeader *header;
@@ -175,7 +172,7 @@ void *LockElement(VMBlockHandle block, word token, MemHandle *memHandle)
     return element;
 }
 
-/* ColorQuad mit Raster in eine RGB-Farbe umrechnen */
+/* Convert a ColorQuad with its pattern to an RGB colour */
 void ReadColorQuad(GwColor *color, const ColorQuad *quad, byte mask)
 {
     if (quad->CQ_info == CF_RGB) {
@@ -191,7 +188,7 @@ void ReadColorQuad(GwColor *color, const ColorQuad *quad, byte mask)
     GwBlend(color, GwMaskPercent(mask));
 }
 
-/* Zeichenformat token aus VisTextCharAttr uebersetzen */
+/* Translate character format token from VisTextCharAttr */
 void GwHostChar(gwWord token, GwChar *format)
 {
     MemHandle memHandle;
@@ -199,17 +196,17 @@ void GwHostChar(gwWord token, GwChar *format)
     const char *pcName;
     word fontID, styles;
     memset(format, 0, sizeof(GwChar));
-    if (!attr) { /* sollte nicht vorkommen */
+    if (!attr) { /* should not happen */
         strcpy(format->font, "Times New Roman");
         format->halfPoints = 24;
         return;
     }
     fontID = attr->VTCA_fontID;
-    format->family = (gwByte)((fontID >> 9) & 7); /* FontFamily der FontID */
-    /* WBFixed: ganze Punkt und 1/256 Punkt */
+    format->family = (gwByte)((fontID >> 9) & 7); /* FontFamily of the FontID */
+    /* WBFixed: whole points and 1/256 point */
     format->halfPoints =
         attr->VTCA_pointSize.WBF_int * 2 + (attr->VTCA_pointSize.WBF_frac + 64) / 128;
-    format->flags = attr->VTCA_textStyles & 0x7f; /* Bits wie GWC_... */
+    format->flags = attr->VTCA_textStyles & 0x7f; /* bits like GWC_... */
     styles = attr->VTCA_extendedStyles;
     if (styles & VTES_ALL_CAP) format->flags |= GWC_ALLCAP;
     if (styles & VTES_SMALL_CAP) format->flags |= GWC_SMALLCAP;
@@ -220,10 +217,10 @@ void GwHostChar(gwWord token, GwChar *format)
         ReadColorQuad(&format->background, &attr->VTCA_bgColor, attr->VTCA_bgGrayScreen);
     }
     ReadColorQuad(&format->color, &attr->VTCA_color, attr->VTCA_grayScreen);
-    /* Laufweite: 1/256 der Schriftgroesse, hier in 1/20 Punkt */
+    /* track kerning: 1/256 of the font size, here in 1/20 point */
     format->spacing =
         (int)((long)attr->VTCA_trackKerning * format->halfPoints * 10 / 256);
-    format->widthPercent = attr->VTCA_fontWidth; /* Prozent */
+    format->widthPercent = attr->VTCA_fontWidth; /* percent */
     VMUnlock(memHandle);
     pcName = GwPcFont(fontID);
     if (pcName)
@@ -239,8 +236,7 @@ void GwHostChar(gwWord token, GwChar *format)
     }
 }
 
-/* Absatzformat token aus VisTextParaAttr uebersetzen; Masse sind auf
- * beiden Seiten 1/8 Punkt */
+/* Translate paragraph format token from VisTextParaAttr; both sides use 1/8 point */
 void GwHostPara(gwWord token, GwPara *format)
 {
     MemHandle memHandle;
@@ -280,9 +276,9 @@ void GwHostPara(gwWord token, GwPara *format)
         ReadColorQuad(&format->background, &attr->VTPA_bgColor, attr->VTPA_bgGrayScreen);
         if (format->background.red == 255 && format->background.green == 255 &&
             format->background.blue == 255)
-            format->flags &= ~GWP_BG; /* weiss = keiner */
+            format->flags &= ~GWP_BG; /* white = none */
     }
-    /* Die Tabstopps stehen direkt hinter der Struktur */
+    /* The tab stops follow directly after the structure */
     tab = (Tab *)(attr + 1);
     format->tabCount = attr->VTPA_numberOfTabs;
     if (format->tabCount > GW_MAX_TABS) format->tabCount = GW_MAX_TABS;
@@ -295,7 +291,7 @@ void GwHostPara(gwWord token, GwPara *format)
     VMUnlock(memHandle);
 }
 
-/* Grafik token: Bild, Feld (Seitenzahl, Datum) oder fester Text */
+/* Graphic token: image, field (page number, date) or fixed text */
 void GwHostGraphic(gwWord token, GwGraphic *graphic)
 {
     MemHandle memHandle;
@@ -303,8 +299,8 @@ void GwHostGraphic(gwWord token, GwGraphic *graphic)
     memset(graphic, 0, sizeof(GwGraphic));
     if (!source) return;
     if (source->VTG_type == VTGT_GSTRING) {
-        /* nur Grafik in einem eigenen VM-Block; andere legt GeoWrite
-         * in Dokumenten nicht an */
+        /* only graphics in a VM block of their own; GeoWrite does not create others in
+         * documents */
         if (source->VTG_vmChain && !(word)source->VTG_vmChain) {
             graphic->kind = GWG_IMAGE;
             graphic->width = source->VTG_size.XYS_width;
@@ -313,8 +309,8 @@ void GwHostGraphic(gwWord token, GwGraphic *graphic)
     } else if (source->VTG_type == VTGT_VARIABLE &&
                source->VTG_data.VTGD_variable.VTGV_manufacturerID ==
                    MANUFACTURER_ID_GEOWORKS) {
-        /* Private Daten: Formatnummer, bei festem Datum dahinter
-         * FileDate (Jahr ab 1980, Monat, Tag gepackt) und FileTime */
+        /* Private data: number of the format; for a fixed date followed by FileDate
+         * (year from 1980, month, day packed) and FileTime */
         word *privateData = (word *)source->VTG_data.VTGD_variable.VTGV_privateData;
         word type = source->VTG_data.VTGD_variable.VTGV_type;
         graphic->kind = GWG_FIELD;
@@ -343,12 +339,12 @@ void GwHostGraphic(gwWord token, GwGraphic *graphic)
     VMUnlock(memHandle);
 }
 
-/* ---- Bilder ---- */
+/* ---- Images ---- */
 
-/* Einen GString als Bitmap zeichnen, 24 Bit, scale-fach vergroessert.
- * Zeichnen wie das Textobjekt selbst (DrawGraphicGString in
- * tgGraphic.asm): Transformation anwenden, zum Versatz gehen, dort den
- * GString abspielen. Rueckgabe: Bitmap-Block in transferFile oder 0. */
+/* Draw a GString as a bitmap, 24 bit, enlarged by scale. Draws like the text
+ * object itself (DrawGraphicGString in tgGraphic.asm): apply the transformation,
+ * move to the offset, play the GString there. Returns the bitmap block in
+ * transferFile or 0. */
 VMBlockHandle DrawImage(VisTextGraphic *graphic, word width, word height, word scale)
 {
     GStateHandle gstate, gstring;
@@ -376,8 +372,8 @@ VMBlockHandle DrawImage(VisTextGraphic *graphic, word width, word height, word s
     return bitmap;
 }
 
-/* Grafik als PNG in den offenen ZIP-Eintrag schreiben. pnglib schreibt
- * nur in Dateien, darum der Umweg ueber eine Temp-Datei. */
+/* Write a graphic as PNG into the open ZIP entry. pnglib only writes to files,
+ * hence the temporary file. */
 int GwHostImage(gwWord token)
 {
     static unsigned char buf[1024];
@@ -395,12 +391,12 @@ int GwHostImage(gwWord token)
     width = graphic.VTG_size.XYS_width;
     height = graphic.VTG_size.XYS_height;
     if (!width || !height || width > 2000 || height > 2000) return 0;
-    /* doppelt so fein wie der Bildschirm, wenn das Bild nicht riesig ist */
+    /* twice the screen resolution unless the image is huge */
     if (width <= 600 && height <= 850) scale = 2;
     bitmap = DrawImage(&graphic, width, height, scale);
     if (!bitmap) return 0;
     path[0] = 0;
-    /* 14 Bytes: Platz fuer den Namen, den FileCreateTempFile anhaengt */
+    /* 14 bytes: space for the name appended by FileCreateTempFile */
     FileConstructFullPath(&pathPtr, PATH_BUFFER_SIZE, SP_TEMP_FILES, "", TRUE);
     tempFile =
         FileCreateTempFile(path,
@@ -425,16 +421,15 @@ int GwHostImage(gwWord token)
     return ok;
 }
 
-/* ---- ZIP schreiben und Speicher ---- */
+/* ---- Writing the ZIP, memory ---- */
 
-/* ZIP-Eintrag beginnen */
+/* start a ZIP entry */
 int GwHostOpen(const char *name, int uncompressed)
 {
     zip_fileinfo info;
     TimerDateAndTime now;
     memset(&info, 0, sizeof(info));
-    /* FileDateAndTime: Datum im unteren, Uhrzeit im oberen Wort,
-     * gepackt wie bei DOS */
+    /* FileDateAndTime: date in the low word, time in the high word, packed as in DOS */
     TimerGetDateAndTime(&now);
     info.fDaT =
         ((dword)(((word)now.TDAT_hours << 11) | ((word)now.TDAT_minutes << 5) |
@@ -446,23 +441,23 @@ int GwHostOpen(const char *name, int uncompressed)
                                Z_DEFAULT_COMPRESSION) == ZIP_OK;
 }
 
-/* Daten in den offenen Eintrag schreiben */
+/* write data to the open entry */
 int GwHostWrite(const char *bytes, unsigned count)
 {
     return ZipWriteInFileInZip(zipDesc, (void *)bytes, count) == ZIP_OK;
 }
 
-/* ZIP-Eintrag abschliessen */
+/* finish the ZIP entry */
 int GwHostClose(void) { return ZipCloseFileInZip(zipDesc) == ZIP_OK; }
 
-/* Arbeitsspeicher des Kerns: ein gesperrter Block, mit Nullen gefuellt */
+/* Working memory of the core: a locked block filled with zeros */
 void *GwHostAlloc(unsigned size)
 {
     coreMemory = MemAlloc(size, HF_SWAPABLE, HAF_LOCK | HAF_ZERO_INIT);
     return coreMemory ? MemDeref(coreMemory) : 0;
 }
 
-/* ... und wieder freigeben */
+/* ... and free it again */
 void GwHostFree(void *memory)
 {
     (void)memory;
@@ -470,14 +465,14 @@ void GwHostFree(void *memory)
     coreMemory = 0;
 }
 
-/* Der portable Kern. Eingebunden statt einzeln uebersetzt, weil
- * Aufrufe ueber die GOC/C-Grenze hinweg Aerger machen (siehe BUILD.md). */
+/* The portable core. It is included instead of being compiled separately, because
+ * calls across the GOC/C boundary cause trouble. */
 #include "gwutil.c"
 #include "gwexp.c"
 
-/* ---- Einstieg ---- */
+/* ---- Entry point ---- */
 
-/* Seitenformat aus dem Transfer Item; fehlt es, gilt A4 mit 1 Zoll Rand */
+/* Page format from the transfer item; A4 with margins of 1 inch if missing */
 void ReadPageSetup(GwPage *page, VMBlockHandle block)
 {
     MemHandle memHandle;
@@ -504,8 +499,8 @@ void ReadPageSetup(GwPage *page, VMBlockHandle block)
     VMUnlock(memHandle);
 }
 
-/* Zweck: das Transfer Item des ExportFrames in die Zieldatei schreiben.
- * Rueckgabe: TransError in AX, TE_NO_ERROR bei Erfolg. */
+/* Write the transfer item of the ExportFrame to the output file. Returns a
+ * TransError in AX, TE_NO_ERROR if successful. */
 word _pascal _export ExportProcedure(ExportFrame *frame)
 {
     TextTransferBlockHeader *header;
@@ -536,8 +531,7 @@ word _pascal _export ExportProcedure(ExportFrame *frame)
     if (!zipDesc) return TE_OUT_OF_MEMORY;
     result = GwExportDocx(&page);
     UnlockText();
-    /* schreibt das Inhaltsverzeichnis des ZIPs; die Datei selbst
-     * schliesst Impex */
+    /* writes the central directory of the ZIP; the file itself is closed by Impex */
     if (ZipCloseArchive(zipDesc, &entryCount, 0, FALSE) != ZIP_OK && !result)
         result = GW_EWRITE;
     zipDesc = 0;

@@ -12,36 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# DOCX Translator - in den FreeGEOS-Baum unter
-# Library/Breadbox/Impex/DOCX einhaengen (wie RTF daneben).
-# Leseanleitung: Diese Datei haengt das Projekt in den
-# FreeGEOS-Baum ein, wenn es unter Library/Breadbox/Impex/DOCX
-# liegt (neben RTF). Sie zieht die System-Make-Regeln
-# (SYSMAKEFILE) ein, die aus den Quellen (manager.asm,
-# imptproc.goc, exptproc.goc, olddoc.goc, docxscan.c, docold.c,
-# gwexp.c, gwdocx.c, gwutil.c) und der Projekt-
-# datei docx.gp die Library docx.lib bauen.
-# Der Scanner docxscan.c wird von imptproc.goc per #include
-# direkt eingebunden und darf kein eigenes Objekt werden
-# (sonst doppelte Symbole beim Linken). mkmf traegt ihn aber
-# in die OBJS-Zeile des generierten Makefiles ein, weil es
-# jede .c-Datei als eigenes Modul ansieht. Darum wird
-# docxscan.obj hier wieder herausgefiltert (Muster wie in
-# Library/WebpLib/local.mk). EOBJS und GOBJS sind die von
-# geos.mk schon vorher abgeleiteten EC- bzw. GCM-Varianten
-# und muessen genauso gefiltert werden. So bleibt das
-# Makefile reine mkmf-Ausgabe und muss nicht von Hand
-# korrigiert werden.
-# Fuer docold.c (altes DOC-Format) gilt dasselbe; es wird von
-# olddoc.goc eingebunden.
-# Ebenso der Export-Kern gwexp.c, gwdocx.c und gwutil.c; ihn bindet
-# exptproc.goc ein.
+# DOCX translator. The system make rules (SYSMAKEFILE) build the library
+# from the sources and docx.gp.
+#
+# docxscan.c is included by imptproc.goc and must not become an object of
+# its own (duplicate symbols when linking). But mkmf enters every .c file
+# into the OBJS line of the generated Makefile, so docxscan.obj is filtered
+# out again here (as in Library/WebpLib/local.mk). EOBJS and GOBJS are the
+# EC and GCM variants derived by geos.mk before and have to be filtered in
+# the same way. So the Makefile stays pure mkmf output. The same applies to
+# docold.c (old DOC format), included by olddoc.goc, and to the export core
+# gwexp.c, gwdocx.c and gwutil.c, included by exptproc.goc.
 OBJS := $(OBJS:Ndocxscan.obj:Ndocold.obj:Ngwexp.obj:Ngwdocx.obj:Ngwutil.obj)
 EOBJS := $(EOBJS:Ndocxscan.eobj:Ndocold.eobj:Ngwexp.eobj:Ngwdocx.eobj:Ngwutil.eobj)
 GOBJS := $(GOBJS:Ndocxscan.gobj:Ndocold.gobj:Ngwexp.gobj:Ngwdocx.gobj:Ngwutil.gobj)
 #include <$(SYSMAKEFILE)>
-# GOC-Compiler-Flags fuer dieses Projekt: -L docx bindet die
-# Library-Beschreibung docx.gp ein (Name, Token, benoetigte
-# Libraries, Exporte). Mehr ist hier nicht einzustellen;
-# alles Weitere steht in docx.gp.
+# Flags for the GOC compiler: -L docx names the library, see docx.gp.
 XGOCFLAGS = -L docx
