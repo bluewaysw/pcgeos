@@ -333,7 +333,8 @@ ASM_FIXED       ends
 ; Masken-Chunk, ein leerer Objektzeiger (D_OPTR 0, kein
 ; eigenes UI), zwei Nullworte (reserviert, Bedeutung aus der
 ; Vorlage uebernommen) und die Faehigkeits-Flags. 0C000h
-; heisst Import und Export (08000h waere nur Import). Das letzte Nullwort beendet die Liste
+; heisst Import und Export (08000h waere nur Import). Das letzte Nullwort
+; beendet die Liste
 ; (keine weiteren Formate). Namens- und Masken-Chunk sind
 ; nullterminierte Zeichenketten: "OpenDocument Text (ODT)"
 ; erscheint im Dialog, "*.odt" filtert die Dateiauswahl.

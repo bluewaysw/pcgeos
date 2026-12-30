@@ -237,7 +237,8 @@ ASM     ends
 ; an der es Translatoren zuordnet. Je Format: Name-Chunk,
 ; Masken-Chunk (Dateimuster), kein UI-Objekt (D_OPTR 0),
 ; zwei Nullworte (reserviert) und die Faehigkeiten: 08000h
-; heisst nur Import, 0C000h Import und Export. Die Liste endet mit einem Nullwort.
+; heisst nur Import, 0C000h Import und Export. Die Liste endet mit einem
+; Nullwort.
 ; Zwei Formate: DOCX und das alte DOC (Word 97 bis 2003).
 ; Die Reihenfolge ist wichtig, GetFormat (imptproc.goc) liefert
 ; die Nummer: 0 = DOCX, 1 = DOC. Namen und Masken stehen als Chunks
