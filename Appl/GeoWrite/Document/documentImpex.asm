@@ -432,8 +432,9 @@ DWP <	push	ax							>
 	pop	si
 	pop	bx				;bx = file
 
-	; Add the header and footer
+	; Add the document dates, and the header and footer
 
+	call	StoreDocumentDates
 	call	AddHeaderFooterInfo
 
 	; Lock down the TextTransferBlockHeader, and add a block that contains
@@ -668,11 +669,22 @@ haveFooter:
 	pop	si
 
 	or	ax, info.HFI_header.high
-	jz	done				;neither has any text
+	LONG jz	done				;neither has any text
+
+	mov	bx, transferFile
+	mov	ax, info.HFI_header.high
+	tst	ax
+	jz	noHeaderText
+	call	StoreDocumentDates
+noHeaderText:
+	mov	ax, info.HFI_footer.high
+	tst	ax
+	jz	noFooterText
+	call	StoreDocumentDates
+noFooterText:
 
 	; copy the HeaderFooterInfo to the transfer file
 
-	mov	bx, transferFile
 	clr	ax				;no user id
 	mov	cx, size HeaderFooterInfo
 	call	VMAlloc				;ax = vm block
@@ -873,6 +885,124 @@ done:
 	.leave
 	ret
 FindMainSection	endp
+
+COMMENT @----------------------------------------------------------------------
+
+FUNCTION:	StoreDocumentDates
+
+DESCRIPTION:	Store the creation and modification date of the document in
+		the date variables of a text transfer format
+
+CALLED BY:	WriteDocumentExport, AddHeaderFooterInfo
+
+PASS:
+	*ds:si - document object
+	bx - transfer file
+	ax - vm block of the TextTransferBlockHeader
+
+RETURN:
+	none
+
+DESTROYED:
+	none
+
+PSEUDO CODE/STRATEGY:
+	A variable of type VTVT_STORED_DATE_TIME has its FileDate and
+	FileTime in VTGV_privateData, behind the format.  For the creation
+	and modification date these two words are not used, because we get
+	the date from the document when drawing it.  A translation library
+	cannot do that, so fill them in for it.
+
+------------------------------------------------------------------------------@
+StoreDocumentDates	proc	near
+	class	WriteDocumentClass
+creationDate	local	FileDateAndTime
+modificationDate local	FileDateAndTime
+	uses	ax, bx, cx, dx, si, di, ds, es
+	.enter
+
+	push	ax, bx
+
+	; get the dates, see GetCreationTime and GetModificationTime
+
+	mov	di, ds:[si]
+	add	di, ds:[di].GenDocument_offset
+	mov	bx, ds:[di].GDI_fileHandle
+	segmov	es, ss
+	lea	di, creationDate
+	mov	cx, size creationDate
+	mov	ax, FEA_CREATION
+	call	FileGetHandleExtAttributes
+	jnc	gotCreation
+	clr	creationDate.FDAT_date		;unknown
+	clr	creationDate.FDAT_time
+gotCreation:
+	call	LockMapBlockDS
+	mov	ax, ds:[MBH_revisionStamp].FDAT_date
+	mov	modificationDate.FDAT_date, ax
+	mov	ax, ds:[MBH_revisionStamp].FDAT_time
+	mov	modificationDate.FDAT_time, ax
+	call	VMUnlockDS
+
+	pop	ax, bx
+
+	; find the graphic elements, which include the variables
+
+	push	bp
+	call	VMLock
+	mov	ds, ax
+	mov	ax, ds:[TTBH_graphicElements].high
+	call	VMUnlock
+	pop	bp
+	tst	ax
+	jz	done
+
+	push	bp
+	call	VMLock
+	mov	dx, bp				;dx = memory handle
+	pop	bp
+	mov	ds, ax
+	mov	si, ds:[VM_ELEMENT_ARRAY_CHUNK]	;ds:si = ChunkArrayHeader
+	mov	cx, ds:[si].CAH_count
+	jcxz	unlock
+	mov	bx, ds:[si].CAH_elementSize
+	add	si, ds:[si].CAH_offset		;ds:si = first element
+
+elementLoop:
+	cmp	ds:[si].REH_refCount.WAAH_high, EA_FREE_ELEMENT
+	je	next
+	cmp	ds:[si].VTG_type, VTGT_VARIABLE
+	jne	next
+	cmp	ds:[si].VTG_data.VTGD_variable.VTGV_manufacturerID,
+						MANUFACTURER_ID_GEOWORKS
+	jne	next
+	lea	di, creationDate
+	cmp	ds:[si].VTG_data.VTGD_variable.VTGV_type,
+						VTVT_CREATION_DATE_TIME
+	je	store
+	lea	di, modificationDate
+	cmp	ds:[si].VTG_data.VTGD_variable.VTGV_type,
+						VTVT_MODIFICATION_DATE_TIME
+	jne	next
+store:
+	mov	ax, ss:[di].FDAT_date
+	mov	{word} ds:[si].VTG_data.VTGD_variable.VTGV_privateData[2], ax
+	mov	ax, ss:[di].FDAT_time
+	mov	{word} ds:[si].VTG_data.VTGD_variable.VTGV_privateData[4], ax
+next:
+	add	si, bx
+	loop	elementLoop
+
+unlock:
+	push	bp
+	mov	bp, dx
+	call	VMDirty
+	call	VMUnlock
+	pop	bp
+done:
+	.leave
+	ret
+StoreDocumentDates	endp
 
 
 if	_DWP
