@@ -1815,9 +1815,12 @@ TTBH_firstLMem	label	word
     TTBH_names		dword		;vm block handle
     TTBH_pageSetup	dword		;vm block handle
 TTBH_lastLMem	label	word
+    TTBH_reservedVM	dword	8 dup (0)	;the first one is used by Foam
+						; to chain transfer items
+    TTBH_documentInfo	dword		;vm block handle (TransferDocumentInfo)
+					; or 0 if none
     TTBH_headerFooter	dword		;vm block handle (HeaderFooterInfo)
 					; or 0 if none
-    TTBH_reservedVM	dword	9 dup (0)
 TextTransferBlockHeader	ends
 ;
 ;	This is the structure stored in TTBH_pageSetup
@@ -1861,6 +1864,20 @@ HeaderFooterInfo	struct
 	HFI_footerBounds	Rectangle
 	HFI_reserved		word	8 dup (0)
 HeaderFooterInfo	ends
+;
+;	This is the structure stored in TTBH_documentInfo.  It is supplied by
+;	applications that export a document (e.g. GeoWrite), and is optional:
+;	translation libraries must deal with TTBH_documentInfo being 0.
+;
+;	There is one per document; it is only set for the main text, not for
+;	the header and footer.
+;
+TransferDocumentInfo	struct
+	TDI_meta		VMChainLink
+	TDI_creation		FileDateAndTime	;0 if unknown
+	TDI_modification	FileDateAndTime	;0 if unknown
+	TDI_reserved		word	8 dup (0)
+TransferDocumentInfo	ends
 ;---
 
 global	VTFClearSmartQuotes:far
