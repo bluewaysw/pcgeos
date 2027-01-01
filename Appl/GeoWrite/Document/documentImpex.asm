@@ -597,7 +597,7 @@ info		local	HeaderFooterInfo
 	rep	stosb
 	mov	info.HFI_meta.VMCT_meta.VMCL_next, VM_CHAIN_TREE
 	mov	info.HFI_meta.VMCT_offset, offset HFI_header
-	mov	info.HFI_meta.VMCT_count, 2
+	mov	info.HFI_meta.VMCT_count, 6	;header, footer, HFI_reservedVM
 
 	; get the page setup of the main section
 
@@ -623,7 +623,7 @@ info		local	HeaderFooterInfo
 	mov	info.HFI_pageSetup.PSI_rightMargin, ax
 	mov	ax, es:[di].SAE_bottomMargin
 	mov	info.HFI_pageSetup.PSI_bottomMargin, ax
-	mov	ax, es:[di].SAE_masterPages[0]
+	mov	ax, es:[di].SAE_masterPages[0]	;the left one, if there are two
 	mov	masterPage, ax
 	call	VMUnlockES
 
