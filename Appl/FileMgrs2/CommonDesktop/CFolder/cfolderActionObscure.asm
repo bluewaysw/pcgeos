@@ -1450,24 +1450,18 @@ COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 		GetDrivesTruePath
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-SYNOPSIS:	If the destination file is a drive link, make the destination
-		path reflect the true path of the disk, not the path of the
-		link to the disk.
+SYNOPSIS:	Resolve a drive link to the root of its target drive.
 
-CALLED BY:	ProcessDragFileListItem
+CALLED BY:	ProcessDragFileListItem, FileOpenESDI
 
-PASS:		ds:si - path of drive link
-		dx    - diskhandle of drive link
+PASS:		ds:si - path of drive link in a writable PathName buffer
+		dx    - disk handle of drive link
 
-RETURN:		ds:si - path of evaluated drive link (root of a drive)
-		dx    - diskhandle of evauluated drive link
+RETURN:		ds:si - path of drive root in the same buffer
+		dx    - disk handle of drive root
 
-			On Error of the FileConstructActualPath,
-				ds:si and dx
-			will remain the original drive link.  Later
-			evaluation will probably fail and the error
-			will be handled then appropriately, as this
-			routine and its caller aren't equipt to do so.
+		If resolution fails, the buffer and DX keep the original
+		link path and disk handle for the caller's error handling.
 
 DESTROYED:	nothing
 
@@ -1480,14 +1474,12 @@ REVISION HISTORY:
 	dlitwin	7/23/93    	Initial version
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
-GetDrivesTruePath	proc	near
+GetDrivesTruePath	proc	far
 	uses	ax, bx, cx, es, di
 	.enter
 
 	;
-	; Allocate a temporary path buffer on the heap because we already
-	; have a path on the stack (passed in ds:si actually), and two paths
-	; can get quite large (about .5k).
+	; Use a heap buffer to keep stack use small.
 	;
 	call	ShellAllocPathBuffer
 
