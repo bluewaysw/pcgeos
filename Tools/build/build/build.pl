@@ -90,6 +90,12 @@ if ( "$var{shipfiles}" ) {
     }
 }
 
+# Stop before image creation if file generation failed.
+if ( $errorcount ) {
+    &PrintErrorsAndWarnings();
+    exit 1;
+}
+
 #
 # Create images here.
 #
@@ -114,3 +120,5 @@ if (! (&UseResedit() && ($var{action} =~ /create_trans_files/i))) {
 if (&UseResedit()) {
     &PrintReseditErrorsAndWarnings();
 }
+
+exit( $errorcount ? 1 : 0 );

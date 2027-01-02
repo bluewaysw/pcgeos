@@ -924,7 +924,8 @@ sub RmTree {
 	}
 
 	if ( ! $var{"syntaxtest"} ){
-	    $ok = rmtree($_[0], 0, 1);
+	    # Clear read-only attributes before deletion on Windows.
+	    $ok = rmtree($_[0], 0, 0);
 	}
     }
     return $ok;
