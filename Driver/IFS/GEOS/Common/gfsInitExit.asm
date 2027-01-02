@@ -332,7 +332,7 @@ GFSReOpenAllGeodes_callback	proc	far
 	call	MemLock			;lock the coreblock
 	mov	ds, ax			;ds = coreblock for geode
 	tst	ds:[GH_geoHandle]	;If the geode is XIPed, don't bother
-	jz	finishUp		; reopening the fucking thing
+	LONG jz	finishUp		; reopening the fucking thing
 
 	segmov	es, cs, ax		;es:di = lookup table
 	mov	di, (offset geodeInfoList) - (size GeodeInfoListEntry)
@@ -524,18 +524,22 @@ bootstrapPathKeyStr	char	'bootstrapPath', 0
 
 GFSForgetBootstrapDir	proc	near
 
-	bootstrapPath	local	PathName
-	expandedPath	local	PathName
 	lastTopLevelChar	local	word
 	topLevelLength	local	word
 
 		.enter
 
 	;
-	; Fetch the name for the drive; use the default if nothing specified
-	; 
-		segmov	es, ss, di		;es:di = destination buffer
-		lea	di, bootstrapPath
+	; The scheduler cannot borrow stack space. Keep both paths off
+	; its stack while the kernel sends the path change notification.
+	;
+		mov	ax, 2 * size PathName
+		mov	cx, ALLOC_DYNAMIC_LOCK
+		call	MemAlloc
+		LONG jc	exit
+		push	bx			; Save the block handle.
+		mov	es, ax
+		clr	di			; Read the INI path into the first buffer.
 
 		segmov	ds, cs, si
 		mov	si, offset gfsKeyStr2	;ds:si = category string
@@ -548,7 +552,7 @@ GFSForgetBootstrapDir	proc	near
 				(size PathName)
 		call	InitFileReadString
 		pop	bp
-		jc	done			;skip if not found...
+		LONG jc	done			;skip if not found...
 
 	;
 	; Ask the kernel to nuke this path from the SP_TOP list. Will be ignored
@@ -571,8 +575,7 @@ GFSForgetBootstrapDir	proc	near
 		add	bx, offset KLV_topLevelPath
 		mov	si, bx
 
-		segmov	es, ss, ax
-		lea	di, expandedPath
+		mov	di, size PathName		; Build the path in the second buffer.
 		mov	cx, size PathName
 		clr	ax
 		mov	ss:[lastTopLevelChar], ax
@@ -583,12 +586,11 @@ copyTopLevelPath:
 		jb	copyFailPopSource
 
 		LocalGetChar	ax, dssi
-		LocalPutChar	esdi, ax
-		sub	cx, size TCHAR
-
 		LocalIsNull	ax
 		jz	topLevelDone
 
+		LocalPutChar	esdi, ax
+		sub	cx, size TCHAR
 		mov	ss:[lastTopLevelChar], ax
 		inc	ss:[topLevelLength]
 		jmp	copyTopLevelPath
@@ -622,8 +624,7 @@ copyIniPathLoop:
 		LocalIsNull	ax
 		jnz	copyIniPathLoop
 
-		segmov	ds, ss, ax
-		lea	dx, expandedPath
+		mov	dx, size PathName
 		jmp	havePath
 
 copyFailPopSource:
@@ -631,8 +632,7 @@ copyFailPopSource:
 		jmp	done
 
 deletePath:
-		segmov	ds, ss, ax
-		lea	dx, bootstrapPath
+		clr	dx
 
 havePath:
 		mov	ax, SP_TOP		;nuke it from the SP_TOP list
@@ -640,6 +640,9 @@ havePath:
 						;ignore errors
 
 done:
+		pop	bx
+		call	MemFree
+exit:
 		.leave
 		ret
 GFSForgetBootstrapDir	endp
