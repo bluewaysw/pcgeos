@@ -633,8 +633,126 @@ ClockSpecBuild	method dynamic ClockClass, MSG_SPEC_BUILD
 
 		.leave
 		mov	di, offset ClockClass
-		GOTO	ObjCallSuperNoLock
+		call	ObjCallSuperNoLock
+	;
+	; Check tray order after each layout, including later tray additions.
+	;
+		mov	di, ds:[si]
+		add	di, ds:[di].Vis_offset
+		ornf	ds:[di].VI_geoAttrs, mask VGA_NOTIFY_GEOMETRY_VALID
+		ret
 ClockSpecBuild	endm
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		ClockGeometryValid
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:       Queue a tray order check after the clock is positioned.
+
+CALLED BY:      MSG_VIS_NOTIFY_GEOMETRY_VALID
+PASS:           *ds:si = ClockClass object
+RETURN:         nothing
+DESTROYED:      ax, cx, dx, bp
+
+SIDE EFFECTS:   Queue MSG_CLOCK_ENSURE_LAST if another tray item follows us.
+
+REVISION HISTORY:
+	Name            Date            Description
+	----            ----            -----------
+	Codex/MeyerK    12/2026         Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+ClockGeometryValid method dynamic ClockClass, MSG_VIS_NOTIFY_GEOMETRY_VALID
+	.enter
+
+		mov	di, offset ClockClass
+		call	ObjCallSuperNoLock
+
+	;
+	; Defer list changes until the geometry traversal is complete.
+	;
+		mov	di, ds:[si]
+		add	di, ds:[di].Vis_offset
+		tst	ds:[di].VI_link.LP_next.handle
+		jz	done
+		test	ds:[di].VI_link.LP_next.chunk, LP_IS_PARENT
+		jnz	done
+		mov	bx, ds:[LMBH_handle]
+		mov	ax, MSG_CLOCK_ENSURE_LAST
+		mov	di, mask MF_FORCE_QUEUE or mask MF_FIXUP_DS
+		call	ObjMessage
+
+done:
+	.leave
+		ret
+ClockGeometryValid endm
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		ClockEnsureLast
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:       Keep the clock at the right end of the system tray.
+
+CALLED BY:      MSG_CLOCK_ENSURE_LAST
+PASS:           *ds:si = ClockClass object
+RETURN:         nothing
+DESTROYED:      ax, cx, dx, bp
+
+SIDE EFFECTS:   Move both child links and request a new tray layout.
+
+REVISION HISTORY:
+	Name            Date            Description
+	----            ----            -----------
+	Codex/MeyerK    12/2026         Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+ClockEnsureLast method dynamic ClockClass, MSG_CLOCK_ENSURE_LAST
+	.enter
+
+	;
+	; The clock can be unbuilt or removed before this queued message.
+	;
+		mov	di, ds:[si]
+		mov	di, ds:[di].Vis_offset
+		tst	di
+		jz	done
+		add	di, ds:[si]
+		test	ds:[di].VI_attrs, mask VA_REALIZED
+		jz	done
+		tst	ds:[di].VI_link.LP_next.handle
+		jz	done
+		test	ds:[di].VI_link.LP_next.chunk, LP_IS_PARENT
+		jnz	done
+
+	;
+	; Keep the generic order consistent with the visible order.
+	;
+		mov	cx, ds:[LMBH_handle]
+		mov	dx, si
+		mov	bp, CCO_LAST
+		mov	ax, MSG_GEN_MOVE_CHILD
+		call	GenCallParent
+
+		mov	cx, ds:[LMBH_handle]
+		mov	dx, si
+		mov	bp, CCO_LAST
+		mov	ax, MSG_VIS_MOVE_CHILD
+		call	VisCallParent
+
+	;
+	; Relayout the tray. The next order check stops because we are last.
+	;
+		mov	cl, mask VOF_GEOMETRY_INVALID
+		mov	dl, VUM_DELAYED_VIA_UI_QUEUE
+		mov	ax, MSG_VIS_MARK_INVALID
+		call	VisCallParent
+
+done:
+	.leave
+		ret
+ClockEnsureLast endm
 
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%

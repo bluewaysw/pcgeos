@@ -9,6 +9,9 @@ include files
 #include <token.h>
 #include <object.h>
 #include <string.h>
+#include <file.h>
+#include <vm.h>
+@include <fmtool.goh>
 
 
 /*-------------------------------------------------------------------
@@ -25,6 +28,9 @@ class & message definitions
 @endc   /* end of class definition */
 
 @class  TrayAppsInteractionClass, GenInteractionClass;
+    @instance Boolean TAII_doingQT = FALSE;
+    @instance Boolean TAII_isEmpty = FALSE;
+    @instance Boolean TAII_tracking = FALSE;
     @message void MSG_INIT_APP_TRIGGERS(MemHandle trayFilesHan, word trayFilesCount);
     @message void MSG_REMOVE_ALL_APP_TRIGGERS();
 @endc
@@ -75,6 +81,9 @@ Resources
     @chunk  char    FolderError[] = "Folder for TrayApps could not be found or created, quitting.";
     @localize {"Error message if TrayApps folder could not be found or created."};
 
+    @chunk  char    DropTargetHelp[] = "Drop applications here";
+    @localize {"Bubble help shown on the empty TrayApps drop target."};
+
 @end Strings;
 
 
@@ -90,6 +99,8 @@ constants & structures
  */
 #define TRAYAPPS_ATTACH_TIMEOUT (3 * 60)
 
+#define DROP_TARGET_WIDTH       20
+#define DROP_TARGET_HEIGHT      20
 #define TOOL_ICON_WIDTH         15
 #define TOOL_ICON_HEIGHT        15
 #define TOOL_ICON_FLAGS         ((VMSF_GSTRING) | (VMS_TOOL << VMSF_STYLE_OFFSET))
@@ -390,11 +401,32 @@ update all our TrayAppsInteractionClasses in all e-menus
 -------------------------------------------------------------------*/
 @method TrayAppsProcessClass, MSG_NOTIFY_FILE_CHANGE
 {
+    FileChangeNotificationData      *singleData;
     FileChangeBatchNotificationData *notificationData;
     FileChangeBatchNotificationItem *notificationItem = 0;
     word                            numFilesCurrent = 0;
 
-    if (notifyType == FCNT_BATCH)
+    if (notifyType == FCNT_CREATE)
+    {
+        singleData = (FileChangeNotificationData*) MemLock(data);
+        if (TAPC_folderID == singleData->FCND_id)
+        {
+            TAPC_filesCount = @call oself::MSG_READ_APPS_IN_FOLDER();
+            @call oself::MSG_UPDATE_EVERY_TRAY_APPS_INTERACTION();
+        }
+        MemUnlock(data);
+    }
+    else if (notifyType == FCNT_DELETE)
+    {
+        numFilesCurrent = @call oself::MSG_COUNT_APPS_IN_FOLDER();
+        if (numFilesCurrent < TAPC_filesCount)
+        {
+            TAPC_filesCount = numFilesCurrent;
+            (void) @call oself::MSG_READ_APPS_IN_FOLDER();
+            @call oself::MSG_UPDATE_EVERY_TRAY_APPS_INTERACTION();
+        }
+    }
+    else if (notifyType == FCNT_BATCH)
     {
         notificationData = (FileChangeBatchNotificationData*) MemLock(data);
         notificationItem = &notificationData->FCBND_notifications[0];
@@ -640,6 +672,14 @@ add / remove / re-add our app launching triggers
 
     if (trayFilesCount > 0)
     {
+        pself = ObjDerefGen(oself);
+        pself->TAII_isEmpty = FALSE;
+        if (pself->TAII_tracking && !pself->TAII_doingQT) {
+            pself->TAII_tracking = FALSE;
+            @call oself::MSG_VIS_RELEASE_MOUSE();
+        }
+        @call oself::MSG_META_DELETE_VAR_DATA(ATTR_GEN_FOCUS_HELP);
+
         MemLock(HandleOf(@TrayAppsFolderName));
         filePtr = MemLock(trayFilesHan);
         FilePushDir();
@@ -725,6 +765,26 @@ add / remove / re-add our app launching triggers
         MemUnlock(trayFilesHan);
         MemUnlock(HandleOf(@TrayAppsFolderName));
     }
+    else
+    {
+        /*
+         * When no icons are present, mark empty so MSG_VIS_RECALC_SIZE
+         * reserves a small drop target, and attach bubble help.
+         */
+        pself = ObjDerefGen(oself);
+        pself->TAII_isEmpty = TRUE;
+        helpOptr = @DropTargetHelp;
+        @call oself::MSG_META_ADD_VAR_DATA(
+            (ATTR_GEN_FOCUS_HELP & (~VDF_SAVE_TO_STATE)),
+            sizeof(optr),
+            &helpOptr
+        );
+    }
+
+    @call oself::MSG_VIS_MARK_INVALID(
+        VOF_GEOMETRY_INVALID | VOF_IMAGE_INVALID,
+        VUM_NOW
+    );
 }
 
 /*-------------------------------------------------------------------
@@ -742,4 +802,630 @@ remove all our triggers from SysTray
         @call oself::MSG_GEN_REMOVE_CHILD(trigger, CCF_MARK_DIRTY);
         @call trigger::MSG_META_OBJ_FREE();
     }
+}
+
+/*-------------------------------------------------------------------
+quick-transfer helpers for TrayAppsInteractionClass
+-------------------------------------------------------------------*/
+static Boolean _pascal
+TrayAppsCheckFqth(FileQuickTransferHeader *fqth)
+{
+    FileOperationInfoEntry *foie;
+    word i;
+
+    if (fqth->FQTH_numFiles == 0)
+    {
+        return(FALSE);
+    }
+
+    foie = (FileOperationInfoEntry *)(fqth + 1);
+    for (i = 0; i < fqth->FQTH_numFiles; i++, foie++)
+    {
+        if ((foie->FOIE_attrs & FA_LINK) ||
+            ((foie->FOIE_type == GFT_EXECUTABLE) &&
+             (foie->FOIE_pathInfo & DPI_EXISTS_LOCALLY)))
+        {
+            return(TRUE);
+        }
+    }
+
+    return(FALSE);
+}
+
+static DiskHandle _pascal
+TrayAppsBuildFullPath(FileQuickTransferHeader *fqth,
+                      FileOperationInfoEntry *foie,
+                      char *buffer,
+                      word bufferSize,
+                      Boolean addDriveLetter)
+{
+    char *pathEnd;
+    DiskHandle disk;
+
+    pathEnd = buffer;
+    disk = FileConstructFullPath(&pathEnd, bufferSize,
+                                 fqth->FQTH_diskHandle,
+                                 fqth->FQTH_pathname,
+                                 addDriveLetter);
+
+    pathEnd = buffer + strlen(buffer);
+    if ((pathEnd == buffer) || (pathEnd[-1] != '\\'))
+    {
+        *pathEnd++ = '\\';
+    }
+    strcpy(pathEnd, foie->FOIE_name);
+
+    return(disk);
+}
+
+static Boolean _pascal
+TrayAppsCreateLink(FileQuickTransferHeader *fqth,
+                   FileOperationInfoEntry *foie)
+{
+    char pathBuffer[PATH_BUFFER_SIZE + FILE_LONGNAME_BUFFER_SIZE];
+    DiskHandle disk;
+    word error = 1;
+
+    disk = TrayAppsBuildFullPath(fqth, foie, pathBuffer,
+                                 sizeof(pathBuffer), FALSE);
+
+    MemLock(HandleOf(@TrayAppsFolderName));
+    FilePushDir();
+    if (FileSetCurrentPath(TRAYAPPS_STD_PATH,
+                           LMemDeref(@TrayAppsFolderName)) != NullHandle)
+    {
+        error = FileCreateLink(foie->FOIE_name, disk, pathBuffer, 0);
+    }
+    FilePopDir();
+    MemUnlock(HandleOf(@TrayAppsFolderName));
+
+    return(error == 0);
+}
+
+static Boolean _pascal
+TrayAppsCopyLink(FileQuickTransferHeader *fqth,
+                 FileOperationInfoEntry *foie)
+{
+    char pathBuffer[PATH_BUFFER_SIZE + FILE_LONGNAME_BUFFER_SIZE];
+    word error = 1;
+
+    (void) TrayAppsBuildFullPath(fqth, foie, pathBuffer,
+                                 sizeof(pathBuffer), TRUE);
+
+    MemLock(HandleOf(@TrayAppsFolderName));
+    FilePushDir();
+    if (FileSetCurrentPath(TRAYAPPS_STD_PATH,
+                           LMemDeref(@TrayAppsFolderName)) != NullHandle)
+    {
+        error = FileCopy(pathBuffer, foie->FOIE_name, 0, 0);
+    }
+    FilePopDir();
+    MemUnlock(HandleOf(@TrayAppsFolderName));
+
+    return(error == 0);
+}
+
+static ClipboardQuickTransferFeedback _pascal
+TrayAppsCheckPastable(void)
+{
+    ClipboardQueryArgs query;
+    ClipboardRequestArgs request;
+    ClipboardItemFormatID format;
+    FileQuickTransferHeader *fqth;
+    MemHandle blockMem = NullHandle;
+    ClipboardQuickTransferFeedback result = CQTF_CLEAR;
+
+    ClipboardQueryItem(CIF_QUICK, &query);
+    format = FormatIDFromManufacturerAndType(MANUFACTURER_ID_GEOWORKS,
+                                             CIF_FILES);
+
+    if (ClipboardTestItemFormat(query.CQA_header, format))
+    {
+        ClipboardRequestItemFormat(format, query.CQA_header, &request);
+        fqth = VMLock(request.CRA_file,
+                      VMCHAIN_GET_VM_BLOCK(request.CRA_data), &blockMem);
+        if ((fqth != (void*) 0) && (blockMem != NullHandle))
+        {
+            if (TrayAppsCheckFqth(fqth))
+            {
+                result = CQTF_COPY;
+            }
+            VMUnlock(blockMem);
+        }
+    }
+
+    ClipboardDoneWithItem(query.CQA_header);
+    return(result);
+}
+
+static ClipboardQuickNotifyFlags _pascal
+TrayAppsAcceptDrop(void)
+{
+    ClipboardQueryArgs query;
+    ClipboardRequestArgs request;
+    ClipboardItemFormatID format;
+    FileQuickTransferHeader *fqth;
+    FileOperationInfoEntry *foie;
+    MemHandle blockMem = NullHandle;
+    Boolean copied = FALSE;
+    word i;
+
+    ClipboardQueryItem(CIF_QUICK, &query);
+    format = FormatIDFromManufacturerAndType(MANUFACTURER_ID_GEOWORKS,
+                                             CIF_FILES);
+
+    if (ClipboardTestItemFormat(query.CQA_header, format))
+    {
+        ClipboardRequestItemFormat(format, query.CQA_header, &request);
+        fqth = VMLock(request.CRA_file,
+                      VMCHAIN_GET_VM_BLOCK(request.CRA_data), &blockMem);
+        if ((fqth != (void*) 0) && (blockMem != NullHandle))
+        {
+            foie = (FileOperationInfoEntry *)(fqth + 1);
+            for (i = 0; i < fqth->FQTH_numFiles; i++, foie++)
+            {
+                if (foie->FOIE_attrs & FA_LINK)
+                {
+                    if (TrayAppsCopyLink(fqth, foie))
+                    {
+                        copied = TRUE;
+                    }
+                }
+                else if ((foie->FOIE_type == GFT_EXECUTABLE) &&
+                         (foie->FOIE_pathInfo & DPI_EXISTS_LOCALLY))
+                {
+                    if (TrayAppsCreateLink(fqth, foie))
+                    {
+                        copied = TRUE;
+                    }
+                }
+            }
+            VMUnlock(blockMem);
+        }
+    }
+
+    ClipboardDoneWithItem(query.CQA_header);
+    return(copied ? CQNF_COPY : CQNF_NO_OPERATION);
+}
+
+static void _pascal
+TrayAppsStopTracking(optr oself)
+{
+    TrayAppsInteractionInstance *pself = ObjDerefGen(oself);
+
+    pself->TAII_tracking = FALSE;
+    pself->TAII_doingQT = FALSE;
+    if (pself->TAII_isEmpty) {
+        @call oself::MSG_VIS_INVALIDATE();
+    }
+    @call oself::MSG_VIS_RELEASE_MOUSE();
+}
+
+/***********************************************************************
+ *
+ * MESSAGE:     MSG_META_PTR
+ *
+ * DESCRIPTION: Show the empty target under the pointer and update
+ *              the cursor during a quick transfer.
+ *
+ * PARAMETERS:
+ *              void (MouseReturnParams *retVal,
+ *                    sword xPosition,
+ *                    sword yPosition,
+ *                    word inputState)
+ *
+ * STRATEGY:
+ *
+ * KNOWN BUGS/SIDE EFFECTS/CAVEATS/IDEAS:
+ *
+ * REVISION HISTORY:
+ *      Name        Date        Description
+ *      ----        ----        -----------
+ *      Codex/MeyerK 12/2026    Initial Revision
+ *
+ ***********************************************************************/
+@method TrayAppsInteractionClass, MSG_META_PTR
+{
+    UIFunctionsActive uifa;
+    Boolean doingQT;
+
+    uifa = GET_UI_FUNCTIONS_ACTIVE(inputState);
+    doingQT = (uifa & UIFA_MOVE_COPY) && ClipboardGetQuickTransferStatus();
+
+    if (pself->TAII_doingQT && (!doingQT || !(uifa & UIFA_IN))) {
+        ClipboardSetQuickTransferFeedback(CQTF_CLEAR, uifa);
+    }
+
+    if (!(uifa & UIFA_IN) || (!pself->TAII_isEmpty && !doingQT)) {
+        if (pself->TAII_tracking) {
+            TrayAppsStopTracking(oself);
+            retVal->flags = MRF_REPLAY;
+        } else {
+            @callsuper();
+        }
+        return;
+    }
+
+    /* Keep the grab until the pointer leaves, even if a drag ends here. */
+    pself->TAII_doingQT = doingQT;
+    if (!pself->TAII_tracking) {
+        pself->TAII_tracking = TRUE;
+        @call self::MSG_VIS_GRAB_MOUSE();
+        pself = ObjDerefGen(oself);
+        if (pself->TAII_isEmpty) {
+            @call self::MSG_VIS_INVALIDATE();
+        }
+    }
+
+    if (doingQT) {
+        /*
+         * Update feedback on every MSG_META_PTR so a late CQTF_CLEAR from
+         * the source window cannot leave the forbidden cursor active.
+         */
+        ClipboardSetQuickTransferFeedback(
+            TrayAppsCheckPastable(),
+            uifa & ~UIFA_MOVE);
+        retVal->flags = MRF_PROCESSED;
+    } else {
+        retVal->flags = MRF_PROCESSED | MRF_CLEAR_POINTER_IMAGE;
+    }
+}
+
+/***********************************************************************
+ *
+ * MESSAGE:     MSG_META_CONTENT_LEAVE
+ *
+ * DESCRIPTION: Release the mouse grab and clear quick-transfer cursor
+ *              feedback when the pointer leaves the tray content area.
+ *
+ * PARAMETERS:
+ *              void (optr view)
+ *
+ * STRATEGY:
+ *
+ * KNOWN BUGS/SIDE EFFECTS/CAVEATS/IDEAS:
+ *
+ * REVISION HISTORY:
+ *      Name        Date        Description
+ *      ----        ----        -----------
+ *      Codex/MeyerK 12/2026    Initial Revision
+ *
+ ***********************************************************************/
+@method TrayAppsInteractionClass, MSG_META_CONTENT_LEAVE
+{
+    if (pself->TAII_doingQT) {
+        ClipboardSetQuickTransferFeedback(CQTF_CLEAR, 0);
+    }
+    if (pself->TAII_tracking) {
+        TrayAppsStopTracking(oself);
+    }
+    @callsuper();
+}
+
+/***********************************************************************
+ *
+ * MESSAGE:     MSG_META_END_MOVE_COPY
+ *
+ * DESCRIPTION: Accept dropped executable files or links and conclude
+ *              the quick-transfer operation.
+ *
+ * PARAMETERS:
+ *              void (MouseReturnParams *retVal,
+ *                    sword xPosition,
+ *                    sword yPosition,
+ *                    word inputState)
+ *
+ * STRATEGY:
+ *
+ * KNOWN BUGS/SIDE EFFECTS/CAVEATS/IDEAS:
+ *
+ * REVISION HISTORY:
+ *      Name        Date        Description
+ *      ----        ----        -----------
+ *      Codex/MeyerK 12/2026    Initial Revision
+ *
+ ***********************************************************************/
+@method TrayAppsInteractionClass, MSG_META_END_MOVE_COPY
+{
+    if (pself->TAII_isEmpty) {
+        pself->TAII_doingQT = FALSE;
+    } else {
+        TrayAppsStopTracking(oself);
+    }
+    ClipboardEndQuickTransfer(TrayAppsAcceptDrop());
+    retVal->flags = MRF_PROCESSED;
+}
+
+/***********************************************************************
+ *
+ * MESSAGE:     MSG_VIS_RECALC_SIZE
+ *
+ * DESCRIPTION: Reserve a fixed drop-target size when no tray icons
+ *              are present, otherwise use normal composite sizing.
+ *
+ * PARAMETERS:
+ *              SizeAsDWord (RecalcSizeArgs width, RecalcSizeArgs height)
+ *
+ * STRATEGY:
+ *
+ * KNOWN BUGS/SIDE EFFECTS/CAVEATS/IDEAS:
+ *
+ * REVISION HISTORY:
+ *      Name        Date        Description
+ *      ----        ----        -----------
+ *      Codex/MeyerK 12/2026    Initial Revision
+ *
+ ***********************************************************************/
+@method TrayAppsInteractionClass, MSG_VIS_RECALC_SIZE
+{
+    VisCompInstance *visP;
+
+    pself = ObjDerefGen(oself);
+    if (pself->TAII_isEmpty)
+    {
+        /* The target draws inside the control. Redraw its full bounds. */
+        visP = ObjDerefVis(oself);
+        visP->VCI_geoAttrs &= ~VCGA_ONLY_DRAWS_IN_MARGINS;
+        return(MAKE_SIZE_DWORD(DROP_TARGET_WIDTH, DROP_TARGET_HEIGHT));
+    }
+
+    return(@callsuper());
+}
+
+/***********************************************************************
+ *
+ * MESSAGE:     MSG_VIS_DRAW
+ *
+ * DESCRIPTION: Draw an unobtrusive dotted drop-target frame with a
+ *              small centered plus sign when no tray icons are present.
+ *
+ * PARAMETERS:
+ *              void (DrawFlags drawFlags, GStateHandle gstate)
+ *
+ * STRATEGY:
+ *
+ * KNOWN BUGS/SIDE EFFECTS/CAVEATS/IDEAS:
+ *
+ * REVISION HISTORY:
+ *      Name        Date        Description
+ *      ----        ----        -----------
+ *      Codex/MeyerK 12/2026    Initial Revision
+ *
+ ***********************************************************************/
+@method TrayAppsInteractionClass, MSG_VIS_DRAW
+{
+    Rectangle bounds;
+    sword midX, midY;
+
+    @callsuper();
+
+    pself = ObjDerefGen(oself);
+    if (!pself->TAII_isEmpty || !pself->TAII_tracking)
+    {
+        return;
+    }
+
+    @call self::MSG_VIS_GET_BOUNDS(&bounds);
+    if ((bounds.R_right - bounds.R_left < 6) ||
+        (bounds.R_bottom - bounds.R_top < 6))
+    {
+        return;
+    }
+
+    GrSaveState(gstate);
+    GrSetLineColor(gstate, CF_INDEX, C_DARK_GRAY, 0, 0);
+    GrSetLineStyle(gstate, LS_DOTTED, 0, (void*) 0, 0);
+    GrDrawRect(gstate,
+               bounds.R_left + 1,
+               bounds.R_top + 1,
+               bounds.R_right - 2,
+               bounds.R_bottom - 2);
+
+    midX = (bounds.R_left + bounds.R_right) / 2;
+    midY = (bounds.R_top + bounds.R_bottom) / 2;
+    GrSetLineStyle(gstate, LS_SOLID, 0, (void*) 0, 0);
+    GrDrawHLine(gstate, midX - 2, midY, midX + 2);
+    GrDrawVLine(gstate, midX, midY - 2, midY + 2);
+    GrRestoreState(gstate);
+}
+
+/*-------------------------------------------------------------------
+quick-transfer source support for GenGeodeTokenTriggerClass
+-------------------------------------------------------------------*/
+
+/***********************************************************************
+ *
+ * FUNCTION:    TrayAppsRegisterFileQuickTransfer
+ *
+ * DESCRIPTION: Build and register a CIF_FILES quick-transfer item
+ *              for a single file inside the TrayApps folder so it can
+ *              be dragged to Wastebasket or another folder.
+ *
+ * PARAMETERS:
+ *              Boolean (optr owner, const char *fileName)
+ *
+ * STRATEGY:
+ *
+ * KNOWN BUGS/SIDE EFFECTS/CAVEATS/IDEAS:
+ *
+ * REVISION HISTORY:
+ *      Name        Date        Description
+ *      ----        ----        -----------
+ *      Codex/MeyerK 12/2026    Initial Revision
+ *
+ ***********************************************************************/
+static Boolean _pascal
+TrayAppsRegisterFileQuickTransfer(optr owner, const char *fileName)
+{
+    VMFileHandle            clipFileH;
+    VMBlockHandle           dataBlockH;
+    VMBlockHandle           headerBlockH;
+    MemHandle               memH;
+    FileQuickTransferHeader *fqthP;
+    FileOperationInfoEntry  *foieP;
+    ClipboardItemHeader     *cihP;
+    char                    *pathEndP;
+    DiskHandle              diskH;
+    FileAttrs               attrs = FA_LINK;
+    GeosFileType            fileType = GFT_EXECUTABLE;
+    GeosFileHeaderFlags     flags = 0;
+    GeodeToken              creator;
+    word                    wot = 12; /* WOT_EXECUTABLE */
+    DiskHandle              trueDiskH;
+    PathName                actualPath;
+    char                    *actualEndP;
+
+    clipFileH = ClipboardGetClipboardFile();
+    dataBlockH = VMAlloc(clipFileH,
+                         sizeof(FileQuickTransferHeader) +
+                         sizeof(FileOperationInfoEntry),
+                         0);
+    if (dataBlockH == NullHandle)
+    {
+        return(FALSE);
+    }
+
+    fqthP = VMLock(clipFileH, dataBlockH, &memH);
+    if ((fqthP == (void*) 0) || (memH == NullHandle))
+    {
+        VMFree(clipFileH, dataBlockH);
+        return(FALSE);
+    }
+
+    memset(fqthP, 0, sizeof(FileQuickTransferHeader) +
+                     sizeof(FileOperationInfoEntry));
+    memset(&creator, 0, sizeof(GeodeToken));
+
+    MemLock(HandleOf(@TrayAppsFolderName));
+    pathEndP = fqthP->FQTH_pathname;
+    diskH = FileConstructFullPath(&pathEndP, sizeof(fqthP->FQTH_pathname),
+                                  TRAYAPPS_STD_PATH,
+                                  LMemDeref(@TrayAppsFolderName),
+                                  FALSE);
+    fqthP->FQTH_diskHandle = diskH;
+    fqthP->FQTH_numFiles = 1;
+
+    actualEndP = actualPath;
+    trueDiskH = FileConstructActualPath(&actualEndP, sizeof(actualPath),
+                                        TRAYAPPS_STD_PATH,
+                                        LMemDeref(@TrayAppsFolderName),
+                                        FALSE);
+    if (trueDiskH == NullHandle)
+    {
+        trueDiskH = diskH;
+    }
+
+    FilePushDir();
+    if (FileSetCurrentPath(TRAYAPPS_STD_PATH,
+                           LMemDeref(@TrayAppsFolderName)) != NullHandle)
+    {
+        attrs = FileGetAttributes(fileName);
+        FileGetPathExtAttributes(fileName, FEA_FILE_TYPE,
+                                 &fileType, sizeof(GeosFileType));
+        FileGetPathExtAttributes(fileName, FEA_FLAGS,
+                                 &flags, sizeof(GeosFileHeaderFlags));
+        FileGetPathExtAttributes(fileName, FEA_CREATOR,
+                                 &creator, sizeof(GeodeToken));
+        FileGetPathExtAttributes(fileName, FEA_DESKTOP_INFO,
+                                 &wot, sizeof(word));
+    }
+    FilePopDir();
+    MemUnlock(HandleOf(@TrayAppsFolderName));
+
+    foieP = (FileOperationInfoEntry *)(fqthP + 1);
+    strncpy(foieP->FOIE_name, fileName, sizeof(FileLongName) - 1);
+    foieP->FOIE_name[sizeof(FileLongName) - 1] = '\0';
+    foieP->FOIE_type = fileType;
+    foieP->FOIE_attrs = attrs;
+    foieP->FOIE_flags = flags;
+    foieP->FOIE_pathInfo = DPI_EXISTS_LOCALLY;
+    foieP->FOIE_creator = creator;
+    foieP->FOIE_info = wot;
+
+    VMUnlock(memH);
+
+    headerBlockH = VMAlloc(clipFileH, sizeof(ClipboardItemHeader), 0);
+    if (headerBlockH == NullHandle)
+    {
+        VMFree(clipFileH, dataBlockH);
+        return(FALSE);
+    }
+
+    cihP = VMLock(clipFileH, headerBlockH, &memH);
+    if ((cihP == (void*) 0) || (memH == NullHandle))
+    {
+        VMFree(clipFileH, headerBlockH);
+        VMFree(clipFileH, dataBlockH);
+        return(FALSE);
+    }
+
+    memset(cihP, 0, sizeof(ClipboardItemHeader));
+    cihP->CIH_owner = owner;
+    cihP->CIH_flags = CIF_QUICK;
+    strncpy(cihP->CIH_name, fileName, CLIPBOARD_ITEM_NAME_LENGTH);
+    cihP->CIH_name[CLIPBOARD_ITEM_NAME_LENGTH] = '\0';
+    cihP->CIH_formatCount = 1;
+    cihP->CIH_formats[0].CIFI_format =
+        FormatIDFromManufacturerAndType(MANUFACTURER_ID_GEOWORKS, CIF_FILES);
+    cihP->CIH_formats[0].CIFI_extra1 = trueDiskH;
+    cihP->CIH_formats[0].CIFI_extra2 = 0;
+    cihP->CIH_formats[0].CIFI_vmChain =
+        VMCHAIN_MAKE_FROM_VM_BLOCK(dataBlockH);
+
+    VMUnlock(memH);
+
+    ClipboardRegisterItem(BlockIDFromFileAndBlock(clipFileH, headerBlockH),
+                          CIF_QUICK);
+    return(TRUE);
+}
+
+/***********************************************************************
+ *
+ * MESSAGE:     MSG_META_START_MOVE_COPY
+ *
+ * DESCRIPTION: Start a standard GEOS quick-transfer for the tray icon
+ *              file so it can be dragged to Wastebasket to remove it.
+ *
+ * PARAMETERS:
+ *              void (MouseReturnParams *retVal,
+ *                    sword xPosition,
+ *                    sword yPosition,
+ *                    word inputState)
+ *
+ * STRATEGY:
+ *
+ * KNOWN BUGS/SIDE EFFECTS/CAVEATS/IDEAS:
+ *
+ * REVISION HISTORY:
+ *      Name        Date        Description
+ *      ----        ----        -----------
+ *      Codex/MeyerK 12/2026    Initial Revision
+ *
+ ***********************************************************************/
+@method GenGeodeTokenTriggerClass, MSG_META_START_MOVE_COPY
+{
+    FileLongName fname;
+
+    if (@call oself::MSG_META_GET_VAR_DATA(
+            ATTR_GEODE_FILE_NAME, sizeof(FileLongName), &fname) == 0)
+    {
+        @callsuper();
+        return;
+    }
+
+    if (ClipboardStartQuickTransfer(CQTF_NOTIFICATION, CQTF_MOVE,
+                                    0, 0, (void*) 0, oself))
+    {
+        if (!TrayAppsRegisterFileQuickTransfer(oself, fname))
+        {
+            ClipboardAbortQuickTransfer();
+        }
+        else
+        {
+            /* Let other windows receive the pointer and drop events. */
+            @call self::MSG_VIS_VUP_ALLOW_GLOBAL_TRANSFER();
+        }
+    }
+
+    retVal->flags = MRF_PROCESSED;
 }
