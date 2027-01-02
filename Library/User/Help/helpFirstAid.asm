@@ -402,11 +402,12 @@ HELP_LOCALS
 	dec	cx				;cx <- last item
 	call	HHGetHistoryEntry		;get last entry
 	call	HHDeleteHistory			;delete last; cx <- # left
-	call	HHSameFile?			;same file?
-	je	sameFile			;branch if same file
+	;
+	; Always close the current file, as it isn't necessarily the
+	; file of the last entry. HLDisplayText() will reopen it.
+	;
 	clr	bx				;bx <- no new file
 	call	HFSetFileCloseOld		;close current file
-sameFile:
 	;
 	; Get the new last entry
 	;
