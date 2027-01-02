@@ -588,7 +588,7 @@ GFSReadRawHeader proc	near
 	;
 		movdw	dxax, es:[bx].GFE_extAttrs
 		call	GFSDevMapEA		; es:di <- GFSExtAttrs
-		jc	mapErr
+		LONG jc	mapErr
 		segmov	ds, es
 		mov	bx, di			; ds:bx <- GFSExtAttrs
 		segmov	es, dgroup, ax

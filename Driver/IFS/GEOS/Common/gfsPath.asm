@@ -370,20 +370,20 @@ endif
 	; Map that sucker.
 	; 
 		call	GFSMapPath	; ds <- dgroup, too
-		jc	unlockDone
+		LONG jc	unlockDone
 		
 	;
 	; Make sure the thing we found is a file, not a directory or link.
 	; 
 		mov	al, ds:[gfsLastFound].GDE_attrs
 		test	al, mask FA_SUBDIR or mask FA_LINK
-		jnz	cannotOpen
+		LONG jnz	cannotOpen
 	;
 	; Allocate a GFSFileEntry for our use.
 	; 
 		call	GFSAllocFileEntry	; dx:si <- GFSFileEntry
 						;  al <- index
-		jc	unlockDone
+		LONG jc	unlockDone
 	;
 	; Transfer the requisite pieces from the global variables to the
 	; new entry.

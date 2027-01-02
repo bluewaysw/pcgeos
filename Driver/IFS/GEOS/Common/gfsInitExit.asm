@@ -332,7 +332,7 @@ GFSReOpenAllGeodes_callback	proc	far
 	call	MemLock			;lock the coreblock
 	mov	ds, ax			;ds = coreblock for geode
 	tst	ds:[GH_geoHandle]	;If the geode is XIPed, don't bother
-	jz	finishUp		; reopening the fucking thing
+	LONG jz	finishUp		; reopening the fucking thing
 
 	segmov	es, cs, ax		;es:di = lookup table
 	mov	di, (offset geodeInfoList) - (size GeodeInfoListEntry)
@@ -548,7 +548,7 @@ GFSForgetBootstrapDir	proc	near
 				(size PathName)
 		call	InitFileReadString
 		pop	bp
-		jc	done			;skip if not found...
+		LONG jc	done			;skip if not found...
 
 	;
 	; Ask the kernel to nuke this path from the SP_TOP list. Will be ignored
