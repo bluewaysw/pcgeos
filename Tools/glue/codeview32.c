@@ -2512,8 +2512,13 @@ CV32ProcessUnprocessedTypeRecords(const char *file)
     byte    	*end;
     word    	len;
 
-    bp = typeSeg;
     end = typeSeg + typeSize;
+
+    /*
+     * The records start after the four-byte signature. CV32LocateType checks
+     * its value.
+     */
+    bp = typeSeg + sizeof(dword);
 
     while (bp < end) {
     	word leaf;
