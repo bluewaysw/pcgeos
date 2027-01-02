@@ -1833,8 +1833,7 @@ void Scan_ExpandMacro(Mac *macPtr)
 	/*
 	 * Hit end of current block -- allocate a new one
 	 */
-	if(pmp)
-	  pmp->next = mp;
+	pmp = mp;
 	mp = mp->next = NewBlock();
 	cp = mp->text;
       }
