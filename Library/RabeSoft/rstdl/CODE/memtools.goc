@@ -1,0 +1,464 @@
+/**************************************************************************
+ *
+ * PROJECT:      Tools and Debugging Routines
+ *
+ * PROJECT:      Tools und Debugging Routinen
+ *
+ * FILE:         MEMTOOLS.GOC
+ *               Code for memory allocation with linked lists
+ *
+ *               Code für Speicheranforden mit verketteten Listen
+ *
+ *               Copyright (c) by RABE-Soft 02/2011
+ *
+ * AUTHOR:       Rainer Bettsteller
+ *
+ **************************************************************************/
+
+/*  Standard include files */
+@include <stdapp.goh>
+@include "stdlib.h"
+@include "stdio.h"
+@include "string.h"
+@include "library.h"
+@include "sem.h"
+
+@include "rstdl.goh"
+@include "CODE/intern.goh"
+
+@include "CODE/lmacros.goh"
+
+
+#ifndef DEBUG_TDL
+#error MemTools.goh: DEBUG_TDL nicht definiert
+#endif
+
+
+#ifndef DEBUG_LOG
+#error MemTools.goh: DEBUG_LOG nicht definiert
+#endif
+
+extern LibGlobalStruct 	global;
+
+
+/***********************************************************************
+ *	$ID Initialization - Library entry point
+ *	The ChunkArrays for registering the HugeArray and MemBlock
+ *	accesses must be in a block owned by the library,
+ *	i.e. it must be allocated by the library itself, not just by
+ *	a library routine that was ultimately called by another app
+ *	(then the block belongs to that app). This is a
+ *	problem when the library is used by multiple apps and the app
+ *	that owns the block closes. Then the block is gone.
+ *	This bug cost me a lot of time 10/2012
+ *
+ *	Important! Requires c-api in GP: type        library, single, c-api
+ *
+ *	$ID Initialisierung - Libray-Entry-Point
+ *	Die Chunkarrays zum Registrieren der HugeArray- und MemBlock-
+ *	Zugriffe müssen in einem Block liegen der der Libary gehört,
+ *	d.h. er muss von der Library selber angelegt werden, nicht nur von
+ *	einer Library-routoine die doch letztlich von einer anderen App
+ *	aufgeruifen wurde (dann gehört er dieser App). Das ist ein
+ *	Problem wenn die Library von mehreren Apps verwendet wird und die,
+ *	der der Block gehört, schließt. Dann ist der Block weg.
+ *
+ *	Dieser Fehler hat mich viel Zeit gekostet 10/2012
+ *
+ * 	Wichtig! erfordert c-api in GP: type        library, single, c-api
+ ***********************************************************************/
+
+
+Boolean RS_EXPORT TDLEntryRoutine ( LibraryCallType lct, GeodeHandle client )
+{
+GeodeHandle	gh;
+client = client;		/* I don't use client
+				 * client nutze ich nicht
+				 */
+
+
+
+   /*asm pusha*/
+   GeodeLoadDGroup( GeodeGetCodeProcessHandle() );
+
+   switch ( lct ) {
+	case LCT_ATTACH:
+		memset(&global, 0, sizeof(LibGlobalStruct));
+		gh = GeodeFind("rstdl", 5, 0, 0);
+
+		global.dataSem = ThreadAllocSem(1);
+		global.logSem = ThreadAllocSem(1);
+		global.memBlock = MemAllocLMem(LMEM_TYPE_GENERAL, 0);
+		MemModifyFlags(global.memBlock, HF_SHARABLE, 0);	/* Important, otherwise it complains
+															 * wichtig, sonst meckert
+															 */
+   /* swat. After all, a MemLock is ultimately called by R-BASIC or
+    * swat. Schließlich wird ein MemLock letztlich von R-BASIC oder
+    * the launchers when the lists are accessed.
+    * den Launchern ausgeführt wenn auf die Listen zugegriffen wird.
+    */
+		if (gh) {
+			HandleModifyOwner (global.dataSem, gh);
+			HandleModifyOwner (global.memBlock, gh);
+			HandleModifyOwner (global.logSem, gh);
+			}
+
+		#if DEBUG_LOG
+		strcpy(global.errorLogData.fileName,"rstdllog.txt");
+		ClearLog("rstdllog.old");
+		DebugLog("TDL Entry: Attach", 0);
+		DebugLog1("geodehandle = %u", gh, 0);
+		#endif /* DEBUG_LOG */
+
+
+		break;
+
+	case LCT_DETACH:
+		DebugLog("TDL Entry: Detach", 0);
+		MemFree(global.memBlock);
+		global.memBlock = 0;
+		ThreadFreeSem(global.dataSem);
+		ThreadFreeSem(global.logSem);
+
+	   	break;
+
+	}
+
+   /* asm popa */
+   return FALSE;
+}
+
+/*********************** DebugMalloc / DebugFree ***************************************
+ *	Universal tool: Malloc with zeroing and error checks
+ *	DebugMalloc == Debugging-Malloc
+ *
+ *  DebugMalloc() allocates a small amount of fixed memory. The amount allocated
+ *  is 16 bytes larger than requested. These 16 bytes hold a pointer to the
+ *  last allocated memory area, and some extra Information for error checking
+ *  the calling function should check for a valid (non-NULL) return value.
+ *
+ *  debugData->memChain contains a pointer to the most recently allocated
+ *  block, which in turn points to the one before it, etc. The first block contains NULL
+ *  as its pointer (a backwards-linked list).
+ *
+ *  DebugMalloc returns a pointer to the data area (and DebugFree expects exactly this)
+ *  so its use does not differ from malloc and free.
+ *
+ *  Structure of a single block. The AA values are used to detect overflows.
+ *  I use AA instead of CC because the debugger writes that to empty blocks.
+ *
+ *  Structure of the allocated blocks: backwards-linked list
+ *  Of the additional information, only the ptr is labeled,
+ *
+ *  Diagram: see below
+ *
+ * =======================================================================================
+ *	Universal-Tool: Malloc mit Zero setzen und Fehlerkontrollen
+ *
+ *  debugData->memChain enthält einen Pointer auf den zuletzt angeforderten
+ *  Block, der wiederum auf den davor zeigt etc. Der erste Block enthält NULL
+ *  als Pointer (rückwärts verkettte Liste).
+ *
+ *  DebugMalloc liefert einen Pointer auf den Datenbereich (und DebugFree erwartet genau diesen)
+ *  so dass sich die Verwendung nicht von malloc und free unterscheidet
+ *
+ *  Struktur eines einzelnen Blocks. die AA-Werte dienen der Überlaufkontrolle
+ *  Ich nehme AA und nicht CC, da das vom Debugger in leere Blöcke geschrieben wird.
+ *
+ *  Struktur der angeforderten Blöcke: rückwärts verlinkte Liste
+ *  Von den Zusatz-Infos ist nur der prt beschriftet,
+ *
+ *  +------------+-------------+------------+----------------------------+------------+
+ *  | 4 byte ptr | 2 byte size |  2 byte AA |  Block-Data  (size bytes)  |  8 byte AA |
+ *  +------------+-------------+------------+----------------------------+------------+
+ *
+ *  +--------------------------<-------+
+ *  |                                  |
+ * +v-----+-+-+---------------+-+     +----^+-+-+---------------+-+
+ * | NULL | | | first  Block  | |     | ptr | | |  second Block | |
+ * +------+-+-+---------------+-+     +^----+-+-+---------------+-+
+ *                                     |
+ *                                     +-----------<---+
+ * 		        +---> ...  diverse Blöcke ... +
+ *		        |
+ *         +----^+-+-+---------------+-+
+ *         | ptr | | |   new Block   | |
+ *         +^----+-+-+---------------+-+
+ *	        |
+ *	        +-----<-------------<--------- debugData->memChain
+ *
+ ***********************************************************************/
+
+
+/*---------------------	DebugMalloc -------------------------------*
+ * 	Task:           Allocate a memory block
+ *
+ * 	Aufgabe:        Anfordern eines Speicherblocks
+ *----------------------------------------------------------------------*/
+extern void* RS_EXPORT DebugMalloc(DebugData *debugData, word size)
+{
+byte *ptr, *p;
+int  n;
+
+	/* Allocate memory
+	 * Speicher anfodern
+	 */
+	ptr =  malloc ( size+ 16 );
+	if(ptr== NULL) {
+	    MessageBox("DebugMalloc: Out of memory");
+	    return ptr;
+	    }
+
+DebugLog2(" ** DebugMalloc %u bytes, adr = %u", size, (((dword)ptr) >> 16) & 0xFFFF, 0);
+
+
+	/* Initialize memory areas
+	 * Speicherbereiche initialisieren
+	 */
+	p = ptr;
+	n = 0;		/* Bugfix/workaround for cpp32
+				 * Bugfix/workaround für cpp32
+				 */
+	for ( n = 0; n < 4; n++ )    { *p = 0; p++; }		/* Pointer */
+	* ((word*)p) = size;
+	p += 2;
+	for ( n = 0; n < 2; n++ )    { *p = 0xAA; p++; }	/* leading AA guard
+														 * vordere AA
+														 */
+	for ( n = 0; n < size; n++ ) { *p = 0; p++; }		/* data
+														 * daten
+														 */
+	for ( n = 0; n < 8; n++ )    { *p = 0xAA; p++; }	/* trailing AA guard
+														 * hintere AA
+														 */
+
+	/* Set pointer link
+	 * Pointer-Link setzen
+	 */
+	ThreadPSem(global.dataSem);
+	*( (byte**) ptr) = debugData->memChain;
+	debugData->memChain = ptr;
+	debugData->blockCount++;
+	ThreadVSem(global.dataSem);
+
+	return ptr + 8;		/* Pointer to data area
+							 * Zeiger auf Datenbereich
+							 */
+	}
+
+/*---------------------	TDL_ShowError -------------------------------*
+ * 	Task:           Display programming errors
+ *			Moved to a routine so that I can write the
+ *			strings as parameters in the code,
+ +			which places them in the code segment.
+ *
+ * 	Aufgabe:        Programmier-Fehler anzeigen
+ *			Ausgelagert als Routine, damit ich die
+ *			Strings als Paramter in den Code schreiben kann,
+ +			was sie im CodeSegent ablegt.
+ *----------------------------------------------------------------------*/
+void TDL_ShowError(char *info, char *errorText )
+{
+char * buff, tmp[2];
+
+	if (!errorText) {	/* In case the error text is a null pointer (safety prog..)
+						 * falls Errortext Nullpointer ist (savety prog..)
+						 */
+		tmp[0] = 0;
+		errorText = &(tmp[0]);
+		}
+	buff = malloc (strlen(info)+ strlen(errorText) + 10);
+	strcpy(buff, info);
+	strcat(buff, errorText);
+	ProgError(buff);
+	free(buff);
+}
+
+/*---------------------	dbgCheckAA -------------------------------*
+ * 	Task:           Check whether a region is filled with AA
+ *			If not, this is an error
+ *
+ * 	Aufgabe:        Prüfen ob ein Bereich mit AA vollgeschrieben ist
+ *			Wenn nicht, ist das ein Fehler
+ *----------------------------------------------------------------------*/
+void dbgCheckAA(byte *adr, int size, char *info, char *errorText )
+{
+int n = 0;
+Boolean ok = TRUE;
+
+	for ( n = 0; n < size; n++) {
+		if ( adr[n] != 0xAA ) ok = FALSE;
+		}
+	if ( ok ) return;
+
+	TDL_ShowError(info, errorText);
+
+/* DebugTokenBuffer(adr, size); */
+
+	}
+
+/*---------------------	DebugFree -------------------------------*
+ * 	Task:           Free a memory block
+ *			With various error checks
+ *
+ * 	Aufgabe:        Freigeben eines Speicherblocks
+ *			Mit diversen Fehlerkontrollen
+ *----------------------------------------------------------------------*/
+extern void RS_EXPORT DebugFree(DebugData *debugData, void *memPtr, char *errorText)
+{
+byte *ptr = memPtr;
+byte **linkPtr, **blockPtr;		/* pointer to a byte*
+					 * zeiger auf einen byte*
+					 */
+word	size, count;
+
+	/* Guard against null pointers for safety
+	 * Null-Pointer ausbremsen zur Sicherheit
+	 */
+	if ( !ptr ) {
+		ProgError("Null pointer passed to DebugFree");
+		return;
+		}
+	ptr -= 8;	/* Beginning of the block
+			 * Anfang des Blocks
+			 */
+
+	ThreadPSem(global.dataSem);
+
+	if ( debugData->memChain == 0 ) {
+		ThreadVSem(global.dataSem);
+		ProgError("DebugFree: memChain is null in .. ");
+		ProgError(errorText);
+		return;
+		}
+
+	/* Check whether the block bounds were overwritten
+	 * Prüfen, ob die Block-Bounds überschrieben wurden
+	 */
+	dbgCheckAA(ptr + 6, 2, "DebugFree: write detected before the block in ", errorText );
+	size = *( (word*)(ptr+4) );
+	dbgCheckAA(ptr + 8 + size , 8, "DebugFree: write detected beyond the block in ", errorText );
+
+        DebugLog2(" !! DebugFree %u Bytes, adr = %u ", size, (((dword)ptr) >> 16) & 0xFFFF, 0);
+
+	/* Free the block
+	 * Block freigeben
+	 */
+	debugData->blockCount--;
+
+	/* Common case: the most recently allocated block
+	 * Häufiger Fall: der zuletzt angeforderte Block
+	 */
+	if ( debugData->memChain == ptr ) {
+		linkPtr = (byte **)ptr;
+		debugData->memChain = *linkPtr;
+		free(ptr);
+		ThreadVSem(global.dataSem);
+		return;
+		}
+
+	/* Now I have to search for the block
+	 * jetzt muss ich den Block suchen
+	 */
+	count = debugData->blockCount - 1;	/* -1, otherwise it won't stop
+						 * -1, sonst bricht er nicht
+						 */
+						/* abort in time. Tested with swat!
+						 * rechtzeitig ab. Getestet mit swat!
+						 */
+	linkPtr = (byte**)debugData->memChain;
+	while ( (*linkPtr != ptr) && (*linkPtr != 0) && (count>0) ) {
+		linkPtr = (byte **)*linkPtr;
+		count--;
+		}
+
+	if ( *linkPtr != ptr ) {
+		/* Pointer not found. There are two cases:
+		 * Zeiger nicht gefunden. Es gibt zwei Fälle:
+		 */
+		/* MemChain is OK, then *linkPtr == 0
+		 * MemChain ist OK, dann ist *linkPtr == 0
+		 */
+		/* MemChain is not OK; count has reached zero.
+		 * MemChain ist nicht ok, count hat Null erreicht.
+		 */
+		linkPtr = (byte **)*linkPtr;	/* Select the last block
+						 * letzen Block anwählen
+						 */
+		if ( *linkPtr )	TDL_ShowError("DebugFree: Invalid MemChain in ", errorText);
+			else    TDL_ShowError("DebugFree: Pointer not found in ", errorText);
+		}
+	   else {
+		blockPtr = (byte **)ptr;		/* Type conversion
+							 * typ-konvertierung
+							 */
+		*linkPtr = *blockPtr;
+		free(ptr);           	/* I have already checked that the block is OK
+					 * das der Block Ok ist, habe ich schon geprüft
+					 */
+		}
+
+	ThreadVSem(global.dataSem);
+
+	}
+
+/*---------------------	DebugFreeAll -------------------------------*
+ * 	Task:           Free all memory blocks that are still allocated
+ *			With various error checks; calls DebugFree for this
+ *
+ * 	Aufgabe:        Alle noch belegten Speicherblöcke freigeben
+ *			Mit diversen Fehlerkontrollen, ruft dazu DebugFree
+ *----------------------------------------------------------------------*/
+extern void RS_EXPORT DebugFreeAll(DebugData *debugData, char *errorText)
+{
+
+	ThreadPSem(global.dataSem);
+
+	while ( (debugData->memChain) && (debugData->blockCount) ) {
+		/* Note that EFRee expects the pointer to the data area,
+		 * Beachten dass EFRee den zeiger auf den Datenbereich erwartet,
+		 */
+		/* which starts 8 bytes after the memChain pointer
+		 * der beginnt 8 Byte hinter dem memChain-Zeiger
+		 */
+		/* DebugFree must be called with the semaphore released
+		 * DebugFree muss mit freier semaphore gerufen werden
+		 */
+		ThreadVSem(global.dataSem);
+		DebugFree(debugData, ((byte*)debugData->memChain) + 8, errorText );
+		ThreadPSem(global.dataSem);
+		}
+
+	if ( debugData->memChain ) {
+		ThreadVSem(global.dataSem);
+		ProgError("DebugFreeAll: memChain is not null in");
+		ProgError(errorText);
+		ThreadPSem(global.dataSem);
+		}
+	if ( debugData->blockCount ) {
+		ThreadVSem(global.dataSem);
+		ProgError("DebugFreeAll: blockCount is not zero in");
+		ProgError(errorText);
+		ThreadPSem(global.dataSem);
+		}
+
+	ThreadVSem(global.dataSem);
+
+}
+
+/*---------------------  ---------------------
+*	Task:
+*	Context:
+*	Strategy:
+*	Parameter:
+*
+*	Aufgabe:
+*	Zusammenhang:
+*	Strategie:
+*	Parameter:
+ *	Return:
+ ---------------------------------------------------------------------------*/
+
+/* *********** End of file MEMTOOLS.GOC ********************/
+
+

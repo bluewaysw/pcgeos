@@ -101,7 +101,7 @@ minimalLibrary	: kernel swap sound net ui isui motif spool text mailbox \
 		  winword8 zlib dirlist minizip idialc eps pdf impex_libs \
 		  thumbdb ftplib flllib sitelist int8087 intx87\
 		  basicdb gridlib gsol treplib hostif ascii \
-		  rsftool bmptools icmtool
+		  rsftool bmptools icmtool rstdl idetools
 
 prefLibs	: prefvid prefts preftd \
 		  prefsnd prefos prefmous preflo preflf prefkbd \
@@ -1886,3 +1886,10 @@ Installed/Library/RabeSoft/rsftool:		ansic ui MAKELIB
 
 bmptools	: Installed/Library/RabeSoft/bmptools
 Installed/Library/RabeSoft/bmptools:		ansic ui MAKELIB
+
+rstdl	: Installed/Library/RabeSoft/rstdl
+Installed/Library/RabeSoft/rstdl:		ansic ui MAKELIB
+
+idetools : Installed/Library/RabeSoft/idetools
+Installed/Library/RabeSoft/idetools:		ansic ui MAKELIB
+

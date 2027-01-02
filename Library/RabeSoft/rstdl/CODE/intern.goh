@@ -1,0 +1,106 @@
+
+
+/**************************************************************************
+ *
+ *	Global library structure
+ *	Debugging the TDL library
+ *
+ *	Global library structure
+ *	Debugging the TDL library
+ *
+ *	Library globale Struktur
+ * 	Debugging der TDL-Library
+ *
+ **************************************************************************/
+
+
+#define DEBUG_TDL	0
+#define DEBUG_LOG	0
+	/* Jan 2013: Semaphores introduced for thread-safe access to the debug and
+	 * library-internal data.
+	 * DebugFlags 1 tested and it works. DeadLock is unlikely,
+	 * but cannot be ruled out.
+	 *
+	 * Jan 2013: Semaphoren zum Thread-sichren Zugriff auf die debug- und
+	 * library-internen Daten eingeführt.
+	 * DebugFlags 1 angetestet und es geht. DeadLock ist unwahscheinlich,
+	 * aber nicht auszuschließen.
+	 */
+
+
+/* New in version 1.1.2, January 2013: Semaphores to prevent access conflicts
+ * between different threads on the ChunkArrays and the LogFile.
+ *
+ * Neu in Version 1.1.2, Januar 2013: Semaphoren um Zugriffskonflikte
+ * verschiedener Threads auf die ChunkArrays und das LogFile zu verhindern.*/
+typedef struct {
+	MemHandle		memBlock;
+	SemaphoreHandle	dataSem;	/* Access to library-internal and debug data
+								 * Zugriff auf Library-interne und Debug-Daten */
+	SemaphoreHandle	logSem;		/* RSTDL log routines protect against multiple
+								 * RSTDL Log Routinen sichern gegen Multiple */
+								/* thread accesses to the same FileHandle.
+								 * Theradzugriffe auf das gleiche FileHandle. */
+			/* Second semaphore, allowing all library routines to call the ~Log routines as well
+			 * Zweite Semaphore, damit auch alle Library-Routinen die ~Log-Routinen */
+			/* even with dataSemaphore set, without causing a
+			 * auch mit gesetzter dataSemaphore rufen können ohne einen */
+			/* deadlock.
+			 * Deadlock zu verursachen. */
+			/* logSem prevents multiple-thread problems for other programs as well
+			 * logSem verhindert MultipleThread Probleme auch für andere Programme */
+
+#if DEBUG_TDL
+	optr 			debugText;
+#endif
+
+#if DEBUG_LOG
+	ErrorLogFileData errorLogData;
+#endif
+
+} LibGlobalStruct;
+
+
+
+
+#if DEBUG_TDL
+void DebugInfo (char *i );
+void DebugInfo1 (char *i, int arg);
+void DebugInfo2 (char *i, int arg1, int arg2);
+void DebugInfo1DW (char *i, sdword arg);
+void DebugInfo2DW (char *i, sdword arg1, sdword arg2);
+
+
+#else
+
+#define DebugInfo(x)
+#define DebugInfo1(x, y)
+#define DebugInfo2(x, y, z)
+#define DebugInfo1DW(x, y)
+#define DebugInfo2DW(x, y, z)
+
+#endif
+
+
+#if DEBUG_LOG
+
+#define ERRORLOGDATAPTR		&global.errorLogData
+
+#define	ClearLog(fileNameForOldLogFile)	Debug_clearLog(ERRORLOGDATAPTR, fileNameForOldLogFile)
+#define	DebugLog(logText, deltaEinrueck) Debug_writeToLog(ERRORLOGDATAPTR, logText, deltaEinrueck)
+#define	DebugLog1(logText, p1, deltaEinrueck) Debug_writeToLog1(ERRORLOGDATAPTR, logText, p1, deltaEinrueck)
+#define	DebugLog2(logText, p1, p2, deltaEinrueck) Debug_writeToLog2(ERRORLOGDATAPTR, logText, p1, p2, deltaEinrueck)
+#define	DebugLog1DW(logText, p1, deltaEinrueck) Debug_writeToLog1DW(ERRORLOGDATAPTR, logText, p1, deltaEinrueck)
+#define	DebugLog2DW(logText, p1, p2, deltaEinrueck) Debug_writeToLog2DW(ERRORLOGDATAPTR, logText, p1, p2, deltaEinrueck)
+
+#else
+
+#define	ClearLog(fileNameForOldLogFile)
+#define	DebugLog(logText, deltaEinrueck)
+#define	DebugLog1(logText, p1, deltaEinrueck)
+#define	DebugLog2(logText, p1, p2, deltaEinrueck)
+#define	DebugLog1DW(logText, p1, deltaEinrueck)
+#define	DebugLog2DW(logText, p1, p2, deltaEinrueck)
+
+#endif
+

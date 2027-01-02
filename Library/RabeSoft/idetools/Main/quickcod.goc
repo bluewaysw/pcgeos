@@ -1,0 +1,569 @@
+/***********************************************************************
+*
+*	Process file for R-BASIC
+*					- Quick Coding
+*					- Access to the manuals
+*
+*	Process-File für R-BASIC
+*					- Quick Coding
+*					- Zugriff auf die Handbücher
+*
+*	Copyright:	(c) by RABE-Soft 08/2014
+*
+*	Sonstiges:	-
+*
+***********************************************************************/
+
+@include <stdapp.goh>
+@include <Ansi/stdio.h>
+@include <Ansi/string.h>
+@include <Ansi/stdlib.h>
+@include <token.h>
+@include <sysstats.h>
+
+@include "Libui/libui.goh"
+@include "idetools.goh"
+@include "Main/rainer.goh"
+
+/*extern GlobalStruct	global;*/
+
+/***********************************************************************
+*
+***********************************************************************/
+
+
+/***********************************************************************
+*
+***********************************************************************/
+
+
+/*---------------------	IDEToolFindNewObjectText -------------------------------*
+* 	Purpose: Find the chunk for the supplied object number
+*
+* 	Aufgabe:	Chunk zur übergebenen Objekt-Nummer finden
+*----------------------------------------------------------------------*/
+extern optr RS_EXPORT IDEToolFindNewObjectText(int obj) {
+
+
+    switch (obj ) {
+
+    case NEW_APPLICATION_OBJ: return @NewApplication;
+    case NEW_PRIMARY_OBJ: return @NewPrimary;
+    case NEW_BUTTON_OBJ: return @NewButton;
+    case NEW_GROUP_OBJ: return @NewGroup;
+    case NEW_MENU_OBJ: return @NewMenu;
+    case NEW_DIALOG_OBJ: return @NewDialog_;
+    case NEW_NUMBER_OBJ: return @NewNumber;
+    case NEW_MEMO_OBJ: return @NewMemo;
+    case NEW_INPUTLINE_OBJ: return @NewInputLine;
+
+    case NEW_OPTIONGROUP_OBJ: return @NewOptionGroup;
+    case NEW_OPTION_OBJ: return @NewOption;
+    case NEW_RADIOBUTTONGROUP_OBJ: return @NewRadioButtonGroup;
+    case NEW_RADIOBUTTON_OBJ: return @NewRadioButton;
+    case NEW_DYNMAICLIST_OBJ: return @NewDynamicList;
+    case NEW_VIEW_OBJ: return @NewView;
+    case NEW_BITMAP_OBJ: return @NewBitmapContent;
+    case NEW_CANVAS_OBJ: return @NewCanvas;
+    case NEW_VISCONTENT_OBJ: return @NewVisContent;
+    case NEW_VIS_OBJ: return @NewVisObj;
+    case NEW_VIS_TEXT_OBJ: return @NewVisText;
+    case NEW_VLTEXT_OBJ: return @NewVLText;
+    case NEW_VIEWCONTROL_OBJ: return @NewViewControl;
+    case NEW_GENCONTENT_OBJ: return @NewGenContent;
+
+    case NEW_FILESELECTOR_OBJ: return @NewFileSelector;
+    case NEW_COLORSELECTOR_OBJ: return @NewColorSelector;
+    case NEW_IMAGE_OBJ: return @NewImage;
+    case NEW_DISPLAY_OBJ: return @NewDisplay;
+    case NEW_DISPLAYGROUP_OBJ: return @NewDisplayGroup;
+    case NEW_DISPLAYCONTROL_OBJ: return @NewDisplayControl;
+    case NEW_PRINTCONTROL_OBJ: return @NewPrintControl;
+    case NEW_PAGESIZECONTROL_OBJ: return @NewPageSizeControl;
+    case NEW_DOCUMNETCONTROL_OBJ: return @NewDocumentControl;
+    case NEW_EDITCONTROL_OBJ: return @NewEditControl;
+    case NEW_PAGECONTROL_OBJ: return @NewPageControl;
+
+    case NEW_DOCUMENTGUARDIAN_OBJ: return @NewDocGuardian;
+
+    default:
+	ProgError("IDEToolFindNewObjectText: invalid objNr");
+    }
+
+    return @ChunkSearchFailed;
+}
+
+
+/*---------------------	IDEToolFindExtendedObjectText -------------------------------*
+* 	Purpose: Find the chunk with many instance variables for the supplied object number
+*
+* 	Aufgabe:	Chunk mit mehr Instance-Variablen zur übergebenen Objekt-Nummer finden
+*----------------------------------------------------------------------*/
+extern optr RS_EXPORT IDEToolFindExtendedObjectText(int obj) {
+optr extendOp;
+
+    switch ( obj ) {
+
+    case NEW_MEMO_OBJ:
+    case NEW_INPUTLINE_OBJ:
+    extendOp = @ExtendedTextInstances;
+    break;
+
+    case NEW_VIEW_OBJ:
+    extendOp = @ExtendedViewInstances;
+    break;
+
+    case NEW_BITMAP_OBJ:
+    extendOp = @MouseAndKeyboardInstances;
+    /* If that is not enough: extendOp = @ExtendedBitmapInstances;
+    * Wenn das nicht reicht: extendOp = @ExtendedBitmapInstances;
+    */
+    break;
+
+    case NEW_CANVAS_OBJ:
+    extendOp = @MouseInstances;
+    break;
+
+    case NEW_VIS_OBJ:
+    extendOp = @VisObjExtraChunk;
+    break;
+
+    case NEW_VISCONTENT_OBJ:
+    extendOp = @VisContentExtraChunk;
+    break;
+
+    case NEW_VLTEXT_OBJ:
+    case NEW_VIS_TEXT_OBJ:
+    extendOp = @ExtendedVisTextInstances;
+    break;
+
+    default:
+    extendOp = 0;
+    }
+    return extendOp;
+}
+
+
+/*---------------------	IDEToolFindNewHandlerText -------------------------------*
+* 	Purpose: Find the chunk for the supplied handler number
+*
+* 	Aufgabe:	Chunk zur übergebenen Handler-Nummer finden
+*----------------------------------------------------------------------*/
+extern optr RS_EXPORT IDEToolFindNewHandlerText(int handler, optr *declTextOp) {
+
+
+    switch (handler ) {
+    case NEW_BUTTON_HANDLER:
+	*declTextOp = @DeclNewButtonAction;
+	return @NewButtonAction;
+
+    case NEW_MOUSE_HANDLER:
+	*declTextOp = @DeclNewMouseAction;
+	return @NewMouseAction;
+
+    case NEW_DIALOG_HANDLER:
+	*declTextOp = @DeclNewDialogAction;
+	return @NewDialogAction;
+
+    case NEW_NUMBER_HANDLER:
+	*declTextOp = @DeclNewNumberAction;
+	return @NewNumberAction;
+
+    case NEW_TEXT_HANDLER:
+	*declTextOp = @DeclNewTextAction;
+	return @NewTextAction;
+
+    case NEW_LIST_HANDLER:
+	*declTextOp = @DeclNewListAction;
+	return @NewListAction;
+
+    case NEW_SYSTEM_HANDLER:
+	*declTextOp = @DeclNewSystemAction;
+	return @NewSystemAction;
+
+    case NEW_DRAW_HANDLER:
+	*declTextOp = @DeclNewDrawAction;
+	return @NewDrawAction;
+
+    case NEW_FILE_HANDLER:
+	*declTextOp = @DeclNewFileAction;
+	return @NewFileAction;
+
+
+    case NEW_KBD_HANDLER:
+	*declTextOp = @DeclNewKbdAction;
+	return @NewKbdAction;
+
+    case NEW_FOCUS_HANDLER:
+	*declTextOp = @DeclNewFocusAction;
+	return @NewFocusAction;
+
+    case NEW_TARGET_HANDLER:
+	*declTextOp = @DeclNewTargetAction;
+	return @NewTargetAction;
+
+    case NEW_CUSTOM_HANDLER:
+	*declTextOp = @DeclNewCustomAction;
+	return @NewCustomAction;
+
+    case NEW_COLOR_HANDLER:
+	*declTextOp = @DeclNewColorAction;
+	return @NewColorAction;
+
+    case NEW_TIMER_HANDLER:
+	*declTextOp = @DeclNewTimerAction;
+	return @NewTimerAction;
+
+    default:
+	ProgError("IDEToolFindNewHandlerText: invalid HandlerNr");
+    }
+
+    return @ChunkSearchFailed;
+
+
+}
+
+/*---------------------	IDEToolFindNewUIText -------------------------------*
+* 	Purpose: Find the chunk for the supplied UI fragment number
+*
+* 	Aufgabe:	Chunk zur übergebenen UI-Fragment-Nummer finden
+*----------------------------------------------------------------------*/
+extern optr RS_EXPORT IDEToolFindNewUIText(int fragment) {
+
+    switch (fragment ) {
+
+    case NEW_CRBOX: return @ChunkCrBox;
+    case NEW_VIEW_BITMAP: return @ChunkViewBitmap;
+    case NEW_INPUT_DIALOG: return @ChunkInputDialog;
+    case NEW_QUESTION_DIALOG: return @ChunkQuestionDialog;
+    case NEW_OPTIONS_DIALOG: return @ChunkOptionsDialog;
+    case NEW_RADIOBUTTON_DIALOG: return @ChunkRadioButtonDialog;
+    case NEW_RADIOBUTTON_GROUP: return @ChunkRadioButtonGroup;
+    case NEW_OPTION_GROUP: return @ChunkOptionGroup;
+    case NEW_SINGLE_OPTION: return @ChunkSingleOption;
+    case NEW_VIEW_VISCONTENT_1: return @ChunkViewVisContent1;
+    case NEW_VIEW_VISCONTENT_2: return @ChunkViewVisContent2;
+    case NEW_VIEW_LARGETEXT: return @ChunkViewLargeText;
+
+    default:
+	ProgError("IDEToolFindNewUIText: invalid fragment");
+    }
+
+    return @ChunkSearchFailed;
+}
+
+/*---------------------	IDEToolFindNewUITopObj -------------------------------*
+* 	Purpose: Find the top-object chunk for the supplied UI fragment number
+*
+* 	Aufgabe:	Top-Object Chunk zur übergebenen UI-Fragment-Nummer finden
+*----------------------------------------------------------------------*/
+extern optr RS_EXPORT IDEToolFindNewUITopObj(int fragment) {
+
+    switch (fragment ) {
+
+    case NEW_CRBOX: return @CrBoxTop;
+    case NEW_VIEW_BITMAP: return @ViewBitmapTop;
+    case NEW_INPUT_DIALOG: return @InputDialogTop;
+    case NEW_OPTIONS_DIALOG: return @OptionsDialogTop;
+    case NEW_QUESTION_DIALOG: return @QuestionDialogTop;
+    case NEW_RADIOBUTTON_DIALOG: return @RadioButtonDialogTop;
+    case NEW_RADIOBUTTON_GROUP: return @RadioButtonGroupTop;
+    case NEW_OPTION_GROUP: return @OptionGroupTop;
+    case NEW_SINGLE_OPTION: return @SingleOptionTop;
+    case NEW_VIEW_VISCONTENT_1: return @ViewVisContentTop1;
+    case NEW_VIEW_VISCONTENT_2: return @ViewVisContentTop2;
+    case NEW_VIEW_LARGETEXT: return @ViewLargeTextTop;
+
+    default:
+	ProgError("IDEToolFindNewUITopObj: invalid fragment");
+    }
+
+    return @ChunkSearchFailed;
+}
+
+/*---------------------	IDEToolFindNewCodeText -------------------------------*
+* 	Purpose: Find the chunk for the supplied code-fragment number
+*
+* 	Aufgabe:	Chunk zur übergebenen Code-Fragment-Nummer finden
+*----------------------------------------------------------------------*/
+extern optr RS_EXPORT IDEToolFindNewCodeText(int fragment, optr *declTextOp) {
+
+
+    *declTextOp = 0;	/* Standard */
+
+    switch (fragment ) {
+
+    case NEW_SUB: {
+	*declTextOp = @DeclNewSub;
+	return @NewSub;
+	}
+    case NEW_FUNCTION: {
+	*declTextOp = @DeclNewFunction;
+	return @NewFunction;
+	}
+    case NEW_IF_THEN: return @NewIfThen;
+    case NEW_ON_SWITCH: return @NewOnSwitch;
+    case NEW_FOR_NEXT: return @NewForNext;
+    case NEW_WHILE_WEND: return @NewWhileWend;
+    case NEW_REPEAT_UNTIL: return @NewRepeatUntil;
+
+    default:
+	ProgError("IDEToolFindNewCodeText: invalid fragment");
+    }
+
+    return @ChunkSearchFailed;
+}
+
+
+
+/*---------------------	IDEToolConstructCodeText -------------------------------*
+* 	Purpose: Core routine for constructing text to insert into the code
+*				Original version, for up to three replacements.
+*
+*	Strategy: %1, %2, and %3 are replaced with the corresponding name1/2/3.
+*				%% is replaced by %.
+*	Returns:		Pointer to the newly allocated buffer.
+*	Return:		Pointer to the newly allocated buffer.
+*
+* 	Aufgabe:	Kernroutine zur Konstruktion des in den Code einzufügenden Textes
+*				Ursprüngliche Version, für bis zu 3 Ersetzungen.
+* 	Parameters:
+* 	Parameter:
+*	Startegie:	%1, %2 und %3 werden durch die entsprechenden name1/2/3 ersetzt
+*				%% wird durch % ersezt
+*	Return:		pointer auf neu angeforderten Puffer
+*----------------------------------------------------------------------*/
+extern char*  RS_EXPORT IDEToolConstructCodeText(optr txtOp, char *name1, char *name2, char *name3) {
+char *src, *srcBase, *buffer, *p;
+int size, n;
+
+    /* Copy the resource text; it will be modified!
+    * Resource-Text kopieren, er wird verändert!
+    */
+    MemLock(OptrToHandle(txtOp));
+    p = LMemDeref(txtOp);
+    src = srcBase = malloc(strlen(p) + 8);
+    strcpy(src, p);
+    MemUnlock(OptrToHandle(txtOp));
+
+    /* Count the number of percent signs
+    * Anzahl der %-Zeichen zählen
+    */
+    p = src;
+    n = 0;
+    do {
+    p = strchr(p, '%');		/* Find character
+		* Zeichen suchen
+		*/
+    if ( p ) {				/* Found
+		* gefunden
+		*/
+	n++;
+	p++;				/* Move past it
+		* dahinter
+		*/
+	}
+    } while(p);		/* while more text remains
+	    * solange noch mehr text da ist
+	    */
+
+    /* Calculate the required buffer size. As a precaution:
+    * Speichergröße berechnen. Zur Sicherheit gilt
+    */
+    /* size = n * max(strlen (name1..3)). This always fits
+    * size = n * max(strlen ( name1..3) ). Das passt immer
+    */
+    size = 0;
+    if ( name1 ) if (strlen(name1) > size) size = strlen(name1);
+    if ( name2 ) if (strlen(name2) > size) size = strlen(name2);
+    if ( name3 ) if (strlen(name3) > size) size = strlen(name3);
+    size = n * size + strlen(src);
+
+    buffer = malloc(size+8);	/* terminator + reserve */
+
+    /* Replace all occurrences of %1, %2, and %3
+    * Alle Auftreten von %1, %2, %3 ersetzen
+    */
+    *buffer = 0;		/* be sure */
+
+    do {
+    p = strchr(src, '%');		/* Find character
+		* Zeichen suchen
+		*/
+    if ( p ) {				/* Found
+		* gefunden
+		*/
+	*p = 0;				/* Cut off the text up to this point
+		* Text bis dahin abschneiden
+		*/
+	p++;				/* Move past it, to 1, 2, or 3
+		* dahinter, auf 1, 2 oder 3
+		*/
+	switch (*p)	{
+	case '1':		/* Copy the text up to this point and name1
+		* Text bis dahin und name1 kopieren
+		*/
+	    strcat(buffer, src);
+	    strcat(buffer, name1);
+	    src = p+1;	/* Set scr after 1
+		* scr hinter die 1 setzen
+		*/
+	    break;
+	case '2':		/* Copy the text up to this point and name2
+		* Text bis dahin und name2 kopieren
+		*/
+	    strcat(buffer, src);
+	    strcat(buffer, name2);
+	    src = p+1;	/* Set scr after 2
+		* scr hinter die 2 setzen
+		*/
+	    break;
+	case '3':		/* Copy the text up to this point and name3
+		* Text bis dahin und name3 kopieren
+		*/
+	    strcat(buffer, src);
+	    strcat(buffer, name3);
+	    src = p+1;	/* Set scr after 3
+		* scr hinter die 3 setzen
+		*/
+	    break;
+	case '%':		/* This is meant to be a percent sign
+		* Es soll ein Prozentzeichen sein
+		*/
+	    strcat(buffer, src);
+	    strcat(buffer, "%");
+	    src = p+1;	/* Set scr after the second %
+		* scr hinter das 2. % setzen
+		*/
+	    break;
+
+
+
+	default:		/* Oops, something else. Not allowed!
+		* ups? was anders. Verboten!
+		*/
+	    ProgError("% char not followed by 1, 2 or 3. Wrong. Replacing will fail.");
+	    src = p;	/* Otherwise, this would loop forever
+		* sonst Endlosschleife
+		*/
+	}		/* end of switch */
+
+	}			/* end of if (p) */
+
+
+    } while(p);		/* while more text remains
+	    * solange noch mehr text da ist
+	    */
+
+    /* Copy the remaining text
+    * Nun noch den fehlenden Rest kopieren
+    */
+    strcat(buffer, src);
+
+    /* Safety check: the length of the new text must not exceed
+    * the requested buffer size
+    *
+    * Sicherheitscheck: Die Länge des neuen Textes darf nicht länger
+    * sein als die angeforderte Speichergröße
+    */
+
+    if (strlen(buffer) > size ) ProgError("IDEToolConstructCodeText: Buffer reicht nict. Strange!");
+
+    free(srcBase);
+    return buffer;
+
+    }
+
+
+/***********************************************************************
+*
+*	Access to the manuals
+*
+*	Zugriff auf die Handbücher
+*
+***********************************************************************/
+
+extern optr RS_EXPORT IDEToolManualGetManualOptr(int item) {
+optr	manual = 0;
+
+
+    switch (item) {
+    case 0: manual = @UserMan1;	break;
+    case 1: manual = @UserMan2;	break;
+
+    case 2: manual = @ProgMan1;	break;
+    case 3: manual = @ProgMan2;	break;
+    case 4: manual = @ProgMan3;	break;
+    case 5: manual = @ProgMan4;	break;
+    case 6: manual = @ProgMan5;	break;
+
+    case 7: 	manual = @ObjMan1;	break;
+    case 8: 	manual = @ObjMan2;	break;
+    case 9: 	manual = @ObjMan3;	break;
+    case 10: 	manual = @ObjMan4;	break;
+    case 11: 	manual = @ObjMan5;	break;
+    case 12: 	manual = @ObjMan6;	break;
+    case 13: 	manual = @ObjMan7;	break;
+    case 14: 	manual = @ObjMan8;	break;
+    case 15: 	manual = @ObjMan9;	break;
+    case 16: 	manual = @ObjMan10;	break;
+
+    case 17: 	manual = @STopics1;	break;
+    case 18: 	manual = @STopics2;	break;
+    case 19: 	manual = @STopics3;	break;
+
+    case 20: 	manual = @Extensions;	break;
+    case 21: 	manual = @Appendix;	break;
+    case 22: 	manual = @Quickref;	break;
+    case 23: 	manual = @Commands;	break;
+    case 24: 	manual = @Objects;	break;
+    }
+
+    return manual;
+}
+
+
+extern optr RS_EXPORT IDEToolGetManualContent(int selection) {
+optr content = 0;
+
+    switch (selection) {
+    case 0: content = @TOCUserMan1;	break;
+    case 1: content = @TOCUserMan2;	break;
+
+    case 2: content = @TOCProgMan1;	break;
+    case 3: content = @TOCProgMan2;	break;
+    case 4: content = @TOCProgMan3;	break;
+    case 5: content = @TOCProgMan4;	break;
+    case 6: content = @TOCProgMan5;	break;
+
+    case 7: 	content = @TOCObjMan1;	break;
+    case 8: 	content = @TOCObjMan2;	break;
+    case 9: 	content = @TOCObjMan3;	break;
+    case 10: 	content = @TOCObjMan4;	break;
+    case 11: 	content = @TOCObjMan5;	break;
+    case 12: 	content = @TOCObjMan6;	break;
+    case 13: 	content = @TOCObjMan7;	break;
+    case 14: 	content = @TOCObjMan8;	break;
+    case 15: 	content = @TOCObjMan9;	break;
+    case 16: 	content = @TOCObjMan10;	break;
+
+    case 17: 	content = @TOCSTopics1;	break;
+    case 18: 	content = @TOCSTopics2;	break;
+    case 19: 	content = @TOCSTopics3;	break;
+
+    case 20: 	content = @TOCExtensions; break;
+    case 21: 	content = @TOCAppendix;	break;
+    case 22: 	content = @TOCQuickref;	break;
+    case 23: 	content = @TOCCommands;	break;
+    case 24: 	content = @TOCObjects;	break;
+    }
+    return content;
+}
+
+extern optr RS_EXPORT IDEToolGetManualPath(void) {
+    return @BasicManualsFolder;
+}
+
+/*----------  end of file QUICKCOD.GOC ------------------- */
+
+

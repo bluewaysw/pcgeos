@@ -1,0 +1,1221 @@
+/***********************************************************************
+*
+*	Process file for R-BASIC Quick Coding
+*		Here: Document interface
+*
+*	Process-File für R-BASIC Quick Coding
+*		Hier: Document-Interface
+*
+*		The resource becomes somewhat large (a little over 10k), but cannot
+*		be meaningfully reduced
+*
+*		Die Resource wird etwas groß (etwas über 10k), lässt sich aber
+*		nicht sinnvoll verkleinern
+*
+*	Copyright:	(c) by RABE-Soft 03/2015
+*
+*	Sonstiges:	-
+*
+***********************************************************************/
+
+@include <stdapp.goh>
+@include <Ansi/stdio.h>
+@include <Ansi/string.h>
+@include <Ansi/stdlib.h>
+@include <token.h>
+@include <sysstats.h>
+
+@include "Libui/libui.goh"
+@include "idetools.goh"
+@include "Main/rainer.goh"
+
+/*extern GlobalStruct	global;*/
+
+
+
+/***********************************************************************
+*		Local headers and declarations
+*
+*		Lokale Header und Deklarationen
+***********************************************************************/
+void InsertDocInterfaceDecl(word options);
+void InsertDocInterfaceCode(word options, optr oself);
+void InsertDocInterfaceUI(word options);
+
+#ifndef SGIT_NUMBER_OF_FREE_HANDLES
+#define SGIT_NUMBER_OF_FREE_HANDLES	0x800E
+#endif
+#define HANDLE_EATER_LIMIT		380		/* Intuitive estimate; a gut feeling
+			* intuituiv, gutes feeling
+			*/
+
+
+
+/***********************************************************************
+*	General tools
+*
+*	Allgemeien Tools
+***********************************************************************/
+
+/*--------------------- SleepIfLowOnHandles ---------------------
+*	Purpose:
+*	Aufgabe:
+*	Context:
+*	Zusammenhang:
+*	Strategy:
+*	Strategie:
+    * Work-around: Inserting text into CodeText appears to consume
+    * temporary handles.
+    * --> I put the calling thread to sleep briefly
+    *     so the kernel has time to release the handles.
+    *
+    * Work-Around: Das Einfügen von Texten in den CodeText scheint
+    * temporär Handles zu verbrauchen.
+    * --> Ich schicke den aufrufenen Thread für eine kurze Zeit schlafen,
+    *     so dass der Kernel Zeit hat, die Handles freizugeben.
+*	Parameters:
+*	Parameter:
+---------------------------------------------------------------------------*/
+void SleepIfLowOnHandles( word hanLimit) {
+
+    if ( SysGetInfo(SGIT_NUMBER_OF_FREE_HANDLES) < hanLimit ) {
+	/* Give the system time: 0.25 seconds.
+	* Jetzt dem System Zeit geben: 0,25 Sek.
+	*/
+	TimerSleep(15);
+	if ( SysGetInfo(SGIT_NUMBER_OF_FREE_HANDLES) < (hanLimit + HANDLE_EATER_LIMIT/2) ) {
+	/* If that was not enough: retry, but properly
+	* Wenn das nicht gereicht hat: nachlegen, aber richtig
+	*/
+	TimerSleep(60);		/* One second. This is already causing a noticeable delay ...
+		    * Eine Sekunde. Das stockt jetzt schon ...
+		    */
+	}
+	}
+}
+
+
+/*---------------------	IDEToolExpandCodeText -------------------------------*
+* 	Purpose: Core routine for constructing the text to insert into the code
+*				Version for arbitrary replacements
+*	Strategy: Each occurrence of the combination % and ch (ch = '1' -> %1)
+*				is replaced with text2
+*	Returns:		Pointer to the newly allocated buffer
+*	Return:		Pointer to the newly allocated buffer
+*
+* 	Aufgabe:	Kernroutine zur Konstrutioin des in den Code einzufügenden Textes
+*				Varinate für beliebige ersetzungen
+* 	Parameters:
+* 	Parameter:
+*	Startegie:	Jedes Auftreten der Kombination % und ch (ch = '1' -> %1)
+*				wird druch text2 ersetzt
+*	Return:		pointer auf neu angeforderten Puffer
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolExpandCodeText(char *codeText, char *text2, char ch) {
+int n, size;
+char *p, *newText, *src;
+
+
+    /* 1. Count how often the combination occurs
+    * 1. Zählen, wie oft die Kombination vorkommt
+    */
+    p = codeText;
+    n = 0;
+    do {
+    p = strchr(p, '%');		/* Find percent sign
+		* %-Zeichen suchen
+		*/
+    if ( p ) {				/* Found %
+		* % gefunden
+		*/
+	p++;				/* Move past it
+		* dahinter
+		*/
+	if (*p == ch ) {	/* Found % + ch
+		* % + ch	gefunden
+		*/
+	n++;
+	p++;
+	}
+	}
+
+    } while(p);		/* while more text remains
+	    * solange noch mehr text da ist
+	    */
+
+    if ( n == 0 ) {
+    char txt[6];
+    ProgError("IDEToolExpandCodeText: Character nicht gefunden");
+    sprintf(txt, "%c",ch);
+    ProgError(txt);
+    ProgError(codeText);
+    return 0;
+    }
+
+    /* 2. Allocate memory.
+    * 2. Speicher anfordern.
+    */
+    size = strlen(codeText) + n*strlen(text2);
+    newText = malloc(size);	/* text2 replaces two characters each -> reserve is already included.
+		* text2 ersetzt jeweils 2 Zeichen -> ist schon mit Reserve.
+		*/
+    *newText = 0;		/* Just to be safe. Imalloc performs zero-initialization
+	    * nur zur Sicherheit. Imallco macht zero init
+	    */
+
+
+    /* 3. Perform replacements
+    * 3. Ersetzungen vornehmen
+    */
+    src = codeText;
+    p = src;
+    do {
+    p = strchr(p, '%');		/* Find percent sign
+		* %-Zeichen suchen
+		*/
+    if ( p ) {				/* Found %
+		* % gefunden
+		*/
+	p++;				/* Move past it
+		* dahinter
+		*/
+	if (*p == ch ) {	/* Found % + ch
+		* % + ch	gefunden
+		*/
+	/*
+	* This is where the actual replacement happens.
+	*
+	* Hier kommt das eigentliche ersetzen
+	*/
+	p--;			/* Move back to the %
+		* auf das %
+		*/
+	*p = 0;			/* Truncate the source
+		* Quelle Abschneiden
+		*/
+	strcat(newText, src);
+	strcat(newText, text2);		/* build the new code
+			* neuen Code basteln
+			*/
+	src = p + 2;	/* new text start: behind 'ch'
+		* Neuer Textanfang: hinter 'ch'
+		*/
+	p = src;
+	}
+	else p++;			/* behind the character not used here
+		* hinter das hier nicht verwendete Zeichen
+		*/
+	}
+
+    } while(p);		/* while more text remains
+	    * solange noch mehr text da ist
+	    */
+    strcat(newText, src);	/* Append the text behind the last replacement
+		* Text hinter der letzten Ersetzung anhängen
+		*/
+
+
+    /* 4. Finished
+    * 4. fertig
+    */
+    /* Safety check: the length of the new text must not exceed
+    * the requested buffer size
+    *
+    * Sicherheitscheck: Die Länge des neuen Textes darf nicht länger
+    * sein als die angeforderte Speichergröße
+    */
+    if (strlen(newText) > size ) ProgError("IDEToolExpandCodeText: Buffer reicht nicht. Strange!");
+    return newText;
+
+}
+
+/*---------------------	IDEToolReplaceCodeInText -------------------------------*
+* 	Purpose: Replace occurrences of %x in text.
+*				Manage memory as well
+*					- the supplied memory (*codeText) is released
+*					- new memory is allocated and returned
+*
+* 	Aufgabe:	Auftreten vom %x in Text ersetzen.
+*				Dabei den Speicher verwalten
+*					- der übergebene Speicher (*codeText) wird freigegeben
+*					- es wird neuer Speicher angefordert, der zurückgegeben wird
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolReplaceCodeInText(char *codeText, char ch, optr toInsert) {
+char *newText;
+
+
+    if ( toInsert ) {
+    MemLock(OptrToHandle(toInsert));
+    newText = IDEToolExpandCodeText(codeText, LMemDeref(toInsert), ch);
+    MemUnlock(OptrToHandle(toInsert));
+    }
+    else newText = IDEToolExpandCodeText(codeText, "", ch);
+    free(codeText);
+    return newText;
+    }
+
+/*---------------------	IDEToolCopyCodeText -------------------------------*
+* 	Purpose: Copy text from a chunk into a fixed buffer
+*
+* 	Aufgabe:	text aus einem Chunk in einen Fixed Buffer kopieren
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolCopyCodeText(optr codeTextOp) {
+char *srcText, *newText;
+
+    MemLock(OptrToHandle(codeTextOp));
+    srcText = LMemDeref(codeTextOp);
+    newText = malloc(strlen(srcText) +4);
+    strcpy(newText, srcText);
+    MemUnlock(OptrToHandle(codeTextOp));
+    return newText;
+}
+
+/***********************************************************************
+*		Create complex program UI
+*
+*		Komplexe program UI ANLEGEN
+***********************************************************************/
+
+
+/*---------------------	IDEToolFindCUIChunk -------------------------------*
+* 	Purpose: Find the chunk containing the prepared UI code
+*
+* 	Aufgabe:	Chunk mit dem vorbereiteten UI-Code finden
+* 	Parameters:	identifier specifying the object
+* 	Parameter:	identifier specifying the object
+* 	Parameter:	identifierr, welches Objekt
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern optr RS_EXPORT IDEToolFindCUIChunk(int obj) {
+
+
+    switch (obj) {
+    case CUI_VIEW_CONTENT:	return @CUIViewChunk;
+    case CUI_CANVAS:		return @CUICanvasChunk;
+    case CUI_DYNAMIC_LIST:	return @CUIDynamicListChunk;
+    case CUI_MEMO:			return @CUITextObjectChunk;
+    case CUI_REPLY_BAR:		return @CUIReplyBarChunk;
+    case CUI_LEFT_GROUP:	return @CUILeftGroupChunk;
+    case CUI_RIGHT_GROUP:	return @CUIRightGroupChunk;
+    case CUI_TOP_GROUP:		return @CUITopGroupChunk;
+    case CUI_MAIN_GROUP:	return @CUIMainGroupChunk;
+    case CUI_MENU:			return @CUIMainMenuChunk;
+    case CUI_CR_BOX:		return @ChunkCrBox;
+
+    case CUI_APPLICATION:	return @CUIApplicationChunk;
+    case CUI_DRAW_HANDLER:	return @CUIDrawHandlerChunk;
+    case CUI_QUERY_HANLDER:	return @CUIListQueryHandlerChunk;
+    case CUI_REPLY_HANDLER:	return @CUIReplyHandlerChunk;
+    case CUI_MENU_HANLDER:	return @CUIMenuHandlerChunk;
+
+    default: ProgError("IDEToolFindCUIChunk: invalid Chunk ID");
+    return 0;
+    }
+
+
+
+
+}
+
+/*---------------------	IDEToolFindPrimaryChildrenMain -------------------------------*
+* 	Purpose: Find the primary children list if a main group exists
+*
+* 	Aufgabe:	Primary-Children Liste finden, wenn eine Maingroup existert
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindPrimaryChildrenMain(word options, char *mainName) {	/* TopGroup, MainGroup, Replybar */
+char *txt, *startPtr;
+
+
+    txt = malloc(4 * 35 + 60 + 15);	/* max. 4 objects + orientChildren instruction
+		    * max. 4 Objekte + orientChildren-Anweisung
+		    */
+    strcpy(txt, "Children = ");
+    startPtr = strchr(txt, 0);
+
+    if (options & CUI_MENU ) {
+    if (*startPtr ) strcat(txt, ", ");
+    strcat(txt, mainName);
+    strcat(txt, "MainMenu");
+    }
+    if (options & CUI_TOP_GROUP ) {
+	if (*startPtr ) strcat(txt, ", ");
+	strcat(txt, mainName);
+	strcat(txt, "TopGroup");
+	}
+    if (options & CUI_MAIN_GROUP ) {	/* always satisfied here
+		    * hier: immer erfüllt
+		    */
+	if (*startPtr ) strcat(txt, ", ");
+	strcat(txt, mainName);
+	strcat(txt, "MainGroup");
+	}
+    if (options & CUI_REPLY_BAR ) {
+	if (*startPtr ) strcat(txt, ", ");
+	strcat(txt, mainName);
+	strcat(txt, "ReplyBar");
+	}
+
+    /* Arrange objects vertically
+    * Objekte vertikal anordnen
+    */
+    strcat(txt, "\r\torientChildren = ORIENT_VERTICALLY ' ORIENT_HORIZONTALLY");
+
+    return txt;
+}
+
+/*---------------------	IDEToolFindObjectChildrenList -------------------------------*
+* 	Purpose: Find the children list for the primary or main group
+*
+* 	Aufgabe:		Childrenliste für Primary oder Maingroup finden
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindObjectChildrenList(word options, char *mainName) { /* all other objects
+					    * alle sonstigen Objekte
+					    */
+char *txt, *startPtr;
+
+    txt = malloc(8 * 35 + 60 + 15);
+	/* 7 possible objects + 1 reserve
+	* 7 mögliche Objekte + 1 Reserve
+	*
+	* max 32 characters + ", " + reserve
+	* 60 bytes for orientChildren (actual: 57)
+	* 15 bytes for the Children instruction (actual: 11)
+	*
+	* max 32 Zeichen + ", " + Reserve
+	* 60 Byte für orientChildren (real: 57)
+	* 15 Byte Children-Anweisung (real: 11)
+	*/
+    txt[0] = 0;
+
+    if ( (options & ~(CUI_CR_BOX | CUI_TOP_GROUP |CUI_REPLY_BAR) ) == 0 ) {	/* no children
+					* keine Children
+					*/
+    strcpy(txt, "'Children = ");
+    }
+    else {
+    /* Check all objects possible HERE
+    * Alle hier möglichen Objekte abklappern
+    */
+    /* The object names in the chunks are fixed (see the chunks)
+    * Die Namen der Objekte in den Chunks sind fix (siehe die Chunks)
+    */
+    strcpy(txt, "Children = ");
+    startPtr = strchr(txt, 0);
+
+    /* Include the menu only if no main group exists
+    * Das Menü nur einbinden, wenn keine Maingroup existiert
+    */
+    /* If it exists, include it there
+    * Wenn doch, wird es da eingebunden
+    */
+    if ( (options & CUI_MAIN_GROUP) == 0 ) {
+	if (options & CUI_MENU ) {
+	if (*startPtr ) strcat(txt, ", ");
+	strcat(txt, mainName);
+	strcat(txt, "MainMenu");
+	}
+	}
+    if (options & CUI_LEFT_GROUP ) {
+	if (*startPtr ) strcat(txt, ", ");
+	strcat(txt, mainName);
+	strcat(txt, "LeftGroup");
+	}
+    if (options & CUI_VIEW_CONTENT ) {
+	if (*startPtr ) strcat(txt, ", ");
+	strcat(txt, mainName);
+	strcat(txt, "View");
+	}
+    if (options & CUI_CANVAS ) {
+	if (*startPtr ) strcat(txt, ", ");
+	strcat(txt, mainName);
+	strcat(txt, "Canvas");
+	}
+    if (options & CUI_DYNAMIC_LIST ) {
+	if (*startPtr ) strcat(txt, ", ");
+	strcat(txt, mainName);
+	strcat(txt, "DynamicList");
+	}
+    if (options & CUI_MEMO ) {
+	if (*startPtr ) strcat(txt, ", ");
+	strcat(txt, mainName);
+	strcat(txt, "TextObject");
+	}
+    if (options & CUI_RIGHT_GROUP ) {
+	if (*startPtr ) strcat(txt, ", ");
+	strcat(txt, mainName);
+	strcat(txt, "RightGroup");
+	}
+
+    }
+
+    /* Arrange objects horizontally
+    * Objekte horizontal anordnen
+    */
+    strcat(txt, "\r\torientChildren = ORIENT_HORIZONTALLY ' ORIENT_VERTICALLY");
+
+    return txt;
+}
+/*---------------------	IDEToolFindFileMenuChildren -------------------------------*
+* 	Purpose: Find the FileMenuChildren entry
+*
+* 	Aufgabe:	FileMenuChilden Eintrag finden
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindFileMenuChildren(word options, char *mainName) {
+char *txt;
+
+    txt = malloc(70);	/* FileMenuChildren = + 1 object
+	    * FileMenuChildren = + 1 objekt
+	    */
+
+    if (options & CUI_CR_BOX ) {
+    strcpy(txt, "FileMenuChildren = ");
+    strcat(txt, mainName);
+    strcat(txt, "CRBox");
+    }
+    else strcpy(txt, "' FileMenuChildren = ");
+
+    return txt;
+}
+
+
+/***********************************************************************
+*	Special code for Document Interface - code text fragments
+*
+*	Spezieller Code für Document-Interface - Code Text Fragmente
+***********************************************************************/
+
+/*---------------------	ToolConstructNOFFlags -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+*----------------------------------------------------------------------*/
+void ToolConstructNOFFlags(char *flagsText, word options, Boolean startup) {
+    if (startup) strcpy(flagsText, " NOF_OPEN + NOF_STARTUP");
+	else strcpy(flagsText, " NOF_OPEN");
+
+    if ( (options & DI_IS_VIEWER) == 0 ) strcat(flagsText, " + NOF_NEW");
+    if ( options & DI_HAS_TEMPLATE )  strcat(flagsText, " + NOF_TEMPLATE");
+    if ( options & DI_HAS_IMPORT_CONFIG )  strcat(flagsText, " + NOF_IMPORT + NOF_CONFIG");
+
+}
+
+
+/*---------------------	IDEToolFindDocInterfaceDeclText -------------------------------*
+* 	Purpose: Build DECL instructions for the Document Interface
+*
+* 	Aufgabe:			DECL-Anweisungen für Document-Interface basteln
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:				Newly created text
+*	Return:				Newly created text
+*	Return:				neu angelegten Text
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindDocInterfaceDeclText(word options) {
+optr baseCodeOptr;
+word	hanLimit;
+char *codeText;
+
+    hanLimit = SysGetInfo(SGIT_NUMBER_OF_FREE_HANDLES) - HANDLE_EATER_LIMIT;
+
+    baseCodeOptr = @DocDeclCommon;
+    MemLock(OptrToHandle (baseCodeOptr));
+    codeText = IDEToolCopyCodeText(baseCodeOptr);
+
+    if ( (options & DI_IS_VIEWER) == 0 ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '2', @DocDeclNonViewer);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '2', 0);
+    }
+
+    if ( options & DI_HAS_REVERT	 ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '3', @DocDeclRevert);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '3', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( options & 	DI_HAS_QUICK_BACKUP ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '5', @DocDeclQuickBackup);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '5', 0);
+    }
+
+    if ( options & 	DI_HAS_TEMPLATE ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '4', @DocDeclTemplate);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '4', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( options & DI_HAS_EXT_FILE_OPERATIONS ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '6', @DocDeclFileOps);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '6', 0);
+    }
+
+    if ( options & DI_HAS_CHANGE_USER_NOTES) {
+    codeText = IDEToolReplaceCodeInText(codeText, '7', @DocDeclUserNotes);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '7', 0);
+    }
+
+    SleepIfLowOnHandles(hanLimit);
+
+    MemUnlock(OptrToHandle (baseCodeOptr));
+    return codeText;
+}
+
+/*---------------------	IDEToolFindDocCodeTextChunk -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern optr RS_EXPORT IDEToolFindDocCodeTextChunk(word item) {
+optr op;
+
+
+    switch (item ) {
+
+    case CHID_OTHER_HANDLERS:		op = @DocCodeOtherHandlers;
+	break;
+    case CHID_CLOSE_CODE: 			op = @DocCodeClose;
+	break;
+    case CHID_SAVE_AS_CODE:		op = @DocCodeSaveSaveAs;
+	break;
+    case CHID_VIEWER_CLOSE_CODE: 	op = @DocCodeCloseViewer;
+	break;
+    case CHID_REVERT_CODE: 		op = @DocCodeRevert;
+	break;
+    case CHID_QUICK_BACKUP_CODE: 	op = @DocCodeQuickBackup;
+	break;
+    case CHID_TEMPLATE_CODE: 		op = @DocCodeTemplate;
+	break;
+    case CHID_USER_NOTES_CODE: 	op = @DocCodeUserNotes;
+	break;
+
+    default:
+	ProgError("IDEToolFindDocCodeTextChunk: item invalid");
+	op = 0;
+    }
+
+    return op;
+}
+
+/*---------------------	IDEToolFindDocInterfaceButtonHandlerText -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindDocInterfaceButtonHandlerText(word options, word hanLimit) {
+char *codeText, flagsText[100];
+optr baseCodeOptr;
+
+    baseCodeOptr = @DocCodeButtonHandler;
+
+    MemLock(OptrToHandle (baseCodeOptr));
+    codeText = IDEToolCopyCodeText(baseCodeOptr);
+
+    ToolConstructNOFFlags(flagsText, options, FALSE);
+    codeText= IDEToolExpandCodeText(codeText, flagsText, '1');
+
+    if ( (options & DI_IS_VIEWER) == 0 ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '2', @DocButtonHandlerNonViewer);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '2', 0);
+    }
+
+    if ( options & DI_HAS_REVERT	 ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '3', @DocButtonHandlerRevert);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '3', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( options & 	DI_HAS_QUICK_BACKUP ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '5', @DocButtonHandlerQuickBackup);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '5', 0);
+    }
+
+    if ( options & 	DI_HAS_TEMPLATE ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '4', @DocButtonHandlerTemplate);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '4', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( options & DI_HAS_EXT_FILE_OPERATIONS ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '6', @DocButtonHandlerFileOps);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '6', 0);
+    }
+
+    if ( options & DI_HAS_CHANGE_USER_NOTES) {
+    codeText = IDEToolReplaceCodeInText(codeText, '7', @DocButtonHandlerUserNotes);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '7', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( options & DI_HAS_IMPORT_CONFIG ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '8', @DocButtonHandlerConfig);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '8', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+    MemUnlock(OptrToHandle (baseCodeOptr));
+
+
+    return codeText;
+}
+
+/*---------------------	IDEToolFindDocUpdateButtonsCodeText -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindDocUpdateButtonsCodeText(word options, word hanLimit) {
+char * uiCodeText;
+optr baseCodeOptr;
+Boolean hasTools = options & DI_HAS_TOOL_BUTTONS;
+
+    baseCodeOptr = @DocCodeDocButtons;
+
+    MemLock(OptrToHandle (baseCodeOptr));
+    uiCodeText = IDEToolCopyCodeText(baseCodeOptr);
+
+
+
+    if ( hasTools ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '2', @EnableStandardTools);
+    }
+    else {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '2', 0);
+    }
+
+    if ( (options & DI_IS_VIEWER)==0 ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '1', @EnableNonViewer);
+    if ( hasTools ) uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '3', @EnableNonViewerTools);
+	else uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '3', 0);
+    }
+    else {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '1', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '3', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( options & 	DI_HAS_QUICK_BACKUP ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '7', @EnableBackup);
+    if ( hasTools ) uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '8', @EnableBackupTools);
+	else uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '8', 0);
+    }
+    else {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '7', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '8', 0);
+    }
+
+    if ( options & DI_HAS_EXT_FILE_OPERATIONS ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '6', @EnableExtFileOps);
+    }
+    else {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '6', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( options & DI_HAS_REVERT ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '4', @EnableRevert);
+    }
+    else {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '4', 0);
+    }
+
+    if ( options & DI_HAS_CHANGE_USER_NOTES ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '5', @EnableChnageNotes);
+    }
+    else {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '5', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( options & DI_HAS_TEMPLATE ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '9', @EnableTemplate);
+    if ( hasTools ) uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'A', @EnableTemplateTools);
+	else uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'A', 0);
+    }
+    else {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '9', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'A', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    MemUnlock(OptrToHandle (baseCodeOptr));
+
+    return uiCodeText;
+}
+
+
+/*---------------------	IDEToolFindStartupHandlerText -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindStartupHandlerText(word options) {
+char *codeText, flagsText[100];
+optr baseCodeOptr;
+
+
+    /* Part 1: startup handler
+    * Teil 1: Startup-Handler
+    */
+    baseCodeOptr = @DocCodeStartupHandler;
+    MemLock(OptrToHandle (baseCodeOptr));
+
+    codeText = IDEToolCopyCodeText(baseCodeOptr);
+    ToolConstructNOFFlags(flagsText, options, TRUE);
+    codeText= IDEToolExpandCodeText(codeText, flagsText, '1');
+
+    MemUnlock(OptrToHandle (baseCodeOptr));
+
+    return codeText;
+}
+
+/*---------------------	IDEToolFindExitHandlerText -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindExitHandlerText(word options) {
+char *codeText;
+optr baseCodeOptr;
+
+
+    baseCodeOptr = @DocCodeExitHandler;
+    MemLock(OptrToHandle (baseCodeOptr));
+    codeText = IDEToolCopyCodeText(baseCodeOptr);
+
+    if ( (options & DI_IS_VIEWER) == 0 ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '1', @DocCodeExitNonViewer);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '1', 0);
+    }
+    MemUnlock(OptrToHandle (baseCodeOptr));
+
+    return codeText;
+}
+
+
+/*---------------------	IDEToolFindCommonNonViewerText -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindCommonNonViewerText(word options) {
+char * codeText;
+#pragma argsused
+optr baseCodeOptr;
+
+    baseCodeOptr = @DocCodeCommonNonViewer;
+    MemLock(OptrToHandle (baseCodeOptr));
+    codeText = IDEToolCopyCodeText(baseCodeOptr);
+
+    if ( options &  DI_FILE_IS_VM) {
+    codeText = IDEToolReplaceCodeInText(codeText, '1', @NonViewerSaveVM);
+    codeText = IDEToolReplaceCodeInText(codeText, '2', @NonViewerRevertVM);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '1', @NonViewerSaveNonVM);
+    codeText = IDEToolReplaceCodeInText(codeText, '2', @NonViewerRevertNonVM);
+    }
+    MemUnlock(OptrToHandle (baseCodeOptr));
+
+    return codeText;
+}
+
+/*---------------------	IDEToolFindExtFileOperationsText -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindExtFileOperationsText(word options) {
+char * codeText;
+#pragma argsused
+optr baseCodeOptr;
+
+    baseCodeOptr = @DocCodeExtFileOp;
+    MemLock(OptrToHandle (baseCodeOptr));
+    codeText = IDEToolCopyCodeText(baseCodeOptr);
+
+    if ( (options & DI_IS_VIEWER) == 0 ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '1', @DocCodeExtFileOpNonViewer);
+    }
+    else {
+    codeText = IDEToolReplaceCodeInText(codeText, '1', 0);
+    }
+    MemUnlock(OptrToHandle (baseCodeOptr));
+
+    return codeText;
+}
+
+/*---------------------	IDEToolFindDocCommanCodeText -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindDocCommanCodeText(word options) {
+char * codeText;
+optr baseCodeOptr;
+
+    baseCodeOptr = @DocCodeCommon;
+    MemLock(OptrToHandle (baseCodeOptr));
+    codeText = IDEToolCopyCodeText(baseCodeOptr);
+
+    if ( options & DI_FILE_IS_DOS ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '1', @InitCodeDOS);
+    }
+    if ( options & DI_FILE_IS_GEOS ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '1', @InitCodeGEOS);
+    }
+    if ( options & DI_FILE_IS_VM ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '1', @InitCodeVM);
+    }
+    MemUnlock(OptrToHandle (baseCodeOptr));
+
+    return codeText;
+}
+
+/*---------------------	IDEToolFindDocNewCodeText -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindDocNewCodeText(word options) {
+char * codeText;
+optr baseCodeOptr;
+
+    baseCodeOptr = @DocCodeNew;
+    MemLock(OptrToHandle (baseCodeOptr));
+    codeText = IDEToolCopyCodeText(baseCodeOptr);
+
+    if ( options & DI_FILE_IS_VM ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '1', @DocCodeNewVM);
+    }
+
+    else codeText = IDEToolReplaceCodeInText(codeText, '1', 0);
+    MemUnlock(OptrToHandle (baseCodeOptr));
+
+    return codeText;
+}
+
+
+
+/*---------------------	IDEToolFindDocOpenCodeText -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindDocOpenCodeText(word options) {
+char * codeText;
+optr baseCodeOptr;
+
+    baseCodeOptr = @DocCodeOpen;
+    MemLock(OptrToHandle (baseCodeOptr));
+    codeText = IDEToolCopyCodeText(baseCodeOptr);
+
+    if ( (options & DI_FILE_IS_VM) && ( (options & DI_IS_VIEWER) == 0 ) ) {
+    codeText = IDEToolReplaceCodeInText(codeText, '1', @DocCodeOpenVM);
+    }
+
+    else codeText = IDEToolReplaceCodeInText(codeText, '1', 0);
+    MemUnlock(OptrToHandle (baseCodeOptr));
+
+    return codeText;
+}
+
+
+
+/***********************************************************************
+*	Special code for Document Interface - UI text fragments
+*
+*	Spezieller Code für Document-Interface - UI Text Fragmente
+***********************************************************************/
+
+/*---------------------	IDEToolFindDocInterfaceMenuButtonsUIText -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindDocInterfaceMenuButtonsUIText(word options, word hanLimit) {
+char * uiCodeText;
+optr baseUICodeOptr;
+Boolean hasOtherGroup = options & (DI_HAS_EXT_FILE_OPERATIONS | DI_HAS_REVERT | DI_HAS_TEMPLATE | DI_HAS_CHANGE_USER_NOTES);
+
+
+    baseUICodeOptr = @DocUIMenuButtons;
+
+    MemLock(OptrToHandle (baseUICodeOptr));
+    uiCodeText = IDEToolCopyCodeText(baseUICodeOptr);
+    SleepIfLowOnHandles(hanLimit);
+
+
+    if ( (options & DI_IS_VIEWER)==0 ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '1', @MenuSaveChild);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '2', @MenuSaveAsChild);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '9', @MenuSaveObjects);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'A', @MenuSaveAsObjects);
+    }
+    else {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '1', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '2', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '9', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'A', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( options & 	DI_HAS_QUICK_BACKUP ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '3', @MenubackupChild);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'B', @MenubackupObjects);
+    }
+    else {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '3', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'B', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( hasOtherGroup ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '4', @MenuOtherChild);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'C', @MenuOtherObjects);
+    }
+    else {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '4', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'C', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( options & DI_HAS_EXT_FILE_OPERATIONS) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '5', @MenuExtFileChild);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'D', @MenuExtFileObjects);
+    }
+    else {
+    if ( hasOtherGroup) uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '5', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'D', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( options & DI_HAS_REVERT ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '6', @MenuRevertChild);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'E', @MenuRevertObjects);
+    }
+    else {
+    if ( hasOtherGroup) uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '6', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'E', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( options & DI_HAS_CHANGE_USER_NOTES ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '7', @MenuNotesChild);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'F', @MenuNotesObjects);
+    }
+    else {
+    if ( hasOtherGroup) uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '7', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'F', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+
+    if ( options & DI_HAS_TEMPLATE ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '8', @MenuTemplateChild);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'G', @MenuTemplateObjects);
+    }
+    else {
+    if ( hasOtherGroup) uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '8', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, 'G', 0);
+    }
+    SleepIfLowOnHandles(hanLimit);
+    MemUnlock(OptrToHandle (baseUICodeOptr));
+
+
+    return uiCodeText;
+}
+
+/*---------------------	IDEToolFindDocInterfaceToolButtonsUIText -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindDocInterfaceToolButtonsUIText(word options) {
+char * uiCodeText;
+optr baseUICodeOptr;
+
+
+    baseUICodeOptr = @DocUIToolButtons;
+
+    MemLock(OptrToHandle (baseUICodeOptr));
+    uiCodeText = IDEToolCopyCodeText(baseUICodeOptr);
+
+    if ( (options & DI_IS_VIEWER)==0 ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '1', @ToolNewChild);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '5', @ToolNewButton);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '3', @ToolSaveChild);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '7', @ToolSaveButton);
+    }
+    else {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '1', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '5', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '3', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '7', 0);
+    }
+
+    if ( options & DI_HAS_TEMPLATE ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '2', @ToolTemplateChild);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '6', @ToolTemplateButton);
+    }
+    else {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '2', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '6', 0);
+    }
+    if ( options & 	DI_HAS_QUICK_BACKUP ) {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '4', @ToolBackChild);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '8', @ToolBackupButton);
+    }
+    else {
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '4', 0);
+    uiCodeText = IDEToolReplaceCodeInText(uiCodeText, '8', 0);
+    }
+    MemUnlock(OptrToHandle (baseUICodeOptr));
+
+    return uiCodeText;
+}
+
+/*---------------------	IDEToolFindDocGuardianUIText -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+extern char* RS_EXPORT IDEToolFindDocGuardianUIText(void) {
+char * uiCodeText;
+
+    MemLock(OptrToHandle (@DocUIGuardian));
+    uiCodeText = IDEToolCopyCodeText(@DocUIGuardian);
+    MemUnlock(OptrToHandle (@DocUIGuardian));
+
+    return uiCodeText;
+}
+
+
+/*---------------------	 -------------------------------*
+* 	Purpose:
+* 	Aufgabe:
+* 	Parameters:
+* 	Parameter:
+*	Strategy:
+*	Startegie:
+*	Returns:
+*	Return:
+*----------------------------------------------------------------------*/
+
+
+/*----------  end of file QUICKDOC.GOC ------------------- */
+
+
+
+

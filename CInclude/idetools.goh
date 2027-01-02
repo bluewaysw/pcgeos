@@ -1,0 +1,871 @@
+/**************************************************************************
+*
+* PROJECT:
+*
+* FILE:         IDETOOLS.GOH  -  GOC-Header-Datei
+*               Copyright (c) by RABE-Soft 05/2019
+*
+* AUTHOR:       Rainer Bettsteller
+*
+**************************************************************************/
+
+
+@deflib idetools
+
+#ifndef RS_EXPORT
+#define RS_EXPORT _export _pascal
+#endif
+
+/* bugfixes */
+#ifndef FEP_BUFSIZE_UNLIMITED
+#define FEP_BUFSIZE_UNLIMITED   FE_BUFSIZE_UNLIMITED
+#endif
+
+
+
+typedef enum {
+    NEW_SUB = 1,
+    NEW_FUNCTION,
+    NEW_IF_THEN,
+    NEW_ON_SWITCH,
+    NEW_FOR_NEXT,
+    NEW_WHILE_WEND,
+    NEW_REPEAT_UNTIL,
+
+    } CodeFragments;
+
+typedef enum {
+    NEW_CRBOX = 1,
+    NEW_VIEW_BITMAP,
+    NEW_INPUT_DIALOG,
+    NEW_QUESTION_DIALOG,
+    NEW_OPTIONS_DIALOG,
+    NEW_RADIOBUTTON_DIALOG,
+    NEW_RADIOBUTTON_GROUP,
+    NEW_OPTION_GROUP,
+    NEW_SINGLE_OPTION,
+    NEW_VIEW_LARGETEXT,
+    NEW_VIEW_VISCONTENT_1,
+    NEW_VIEW_VISCONTENT_2
+
+    } UIFragments;
+
+typedef enum {
+    NEW_BUTTON_HANDLER = 1,
+    NEW_MOUSE_HANDLER,
+    NEW_DIALOG_HANDLER,
+    NEW_NUMBER_HANDLER,
+    NEW_TEXT_HANDLER,
+    NEW_LIST_HANDLER,
+    NEW_SYSTEM_HANDLER,
+    NEW_DRAW_HANDLER,
+    NEW_FILE_HANDLER,
+    NEW_KBD_HANDLER,
+    NEW_FOCUS_HANDLER,
+    NEW_TARGET_HANDLER,
+    NEW_CUSTOM_HANDLER,
+    NEW_COLOR_HANDLER,
+    NEW_TIMER_HANDLER
+
+    } NewHandlers;
+
+typedef enum {
+    NEW_APPLICATION_OBJ = 1,
+    NEW_PRIMARY_OBJ,
+    NEW_BUTTON_OBJ,
+    NEW_GROUP_OBJ,
+    NEW_MENU_OBJ,
+    NEW_DIALOG_OBJ,
+    NEW_NUMBER_OBJ,
+    NEW_MEMO_OBJ,
+    NEW_INPUTLINE_OBJ,
+    NEW_OPTIONGROUP_OBJ,
+    NEW_OPTION_OBJ,
+    NEW_RADIOBUTTONGROUP_OBJ,
+    NEW_RADIOBUTTON_OBJ,
+    NEW_DYNMAICLIST_OBJ,
+    NEW_VIEW_OBJ,
+    NEW_BITMAP_OBJ,
+    NEW_CANVAS_OBJ,
+    NEW_VISCONTENT_OBJ,
+    NEW_VIS_OBJ,
+    NEW_VLTEXT_OBJ,
+    NEW_VIS_TEXT_OBJ,
+    NEW_VIEWCONTROL_OBJ,
+    NEW_GENCONTENT_OBJ,
+    NEW_FILESELECTOR_OBJ,
+    NEW_COLORSELECTOR_OBJ,
+    NEW_IMAGE_OBJ,
+    NEW_DISPLAY_OBJ,
+    NEW_DISPLAYGROUP_OBJ,
+    NEW_DISPLAYCONTROL_OBJ,
+    NEW_PRINTCONTROL_OBJ,
+    NEW_PAGESIZECONTROL_OBJ,
+    NEW_DOCUMNETCONTROL_OBJ,
+    NEW_EDITCONTROL_OBJ,
+    NEW_PAGECONTROL_OBJ,
+    NEW_DOCUMENTGUARDIAN_OBJ
+
+} NewObjects;
+
+
+typedef enum {
+
+/* Part 1: Objects that the user can switch on and off -> bit flags
+*
+* Teil 1: Objekte, die der Nutzer ein- und ausschalten kann -> Bitflags
+*/
+    CUI_VIEW_CONTENT = 1,
+    CUI_CANVAS = 2,
+    CUI_DYNAMIC_LIST = 4,
+    CUI_MEMO = 8,
+    CUI_REPLY_BAR = 0x10,
+    CUI_LEFT_GROUP = 0x20,
+    CUI_RIGHT_GROUP = 0x40,
+    CUI_TOP_GROUP = 0x80,
+    CUI_MENU = 0x100,
+    CUI_CR_BOX = 0x200,
+
+    /* If new objects are added here: adjust malloc in IDEToolFindObjectChildrenList
+    * and, if necessary, FindFileMenuChildren or IDEToolFindPrimaryChildrenMain!
+    *
+    * Wenn hier neue Objekte dazukommen: malloc in IDEToolFindObjectChildrenList
+    * und ggf auch FindFileMenuChildren bzw. IDEToolFindPrimaryChildrenMain
+    * anpassen!
+    */
+
+/* Part 2: Additional chunks that are needed but cannot be selected individually
+* -> enumerate them.
+*
+* Teil 2: Weitere Chunks, die gebraucht werden, aber nicht einzeln ausgewählt
+* werden können -> aufzählen.
+*/
+
+    CUI_APPLICATION = 0x8001,
+    CUI_DRAW_HANDLER = 0x8002,
+    CUI_QUERY_HANLDER = 0x8003,
+    CUI_REPLY_HANDLER = 0x8004,
+    CUI_MENU_HANLDER = 0x8005
+
+    } ComplexUIOptions;
+
+
+
+#define CUI_MAIN_GROUP (CUI_REPLY_BAR | CUI_TOP_GROUP)
+	/* If one of the two is required, we need a middle group.
+	*
+	* Wenn eines der beiden
+	* gefordert ist, benötigen wir eine Middle-Group
+	*/
+
+typedef enum {
+    DI_IS_VIEWER = 1,
+    DI_HAS_TOOL_BUTTONS = 2,
+    DI_HAS_REVERT = 4,
+    DI_HAS_QUICK_BACKUP = 8,
+    DI_HAS_TEMPLATE = 0x10,
+    DI_HAS_IMPORT_CONFIG = 0x20,
+    DI_HAS_EXT_FILE_OPERATIONS = 0x40,
+    DI_HAS_CHANGE_USER_NOTES = 0x80,
+
+    DI_FILE_IS_DOS	= 0x100,
+    DI_FILE_IS_GEOS	= 0x200,
+    DI_FILE_IS_VM	= 0x400
+
+} DocInterfaceOptions;
+
+
+#define DEFAULT_DOC_INTERFACE_OPTIONS (	DI_HAS_TOOL_BUTTONS | DI_HAS_CHANGE_USER_NOTES | \
+    DI_HAS_EXT_FILE_OPERATIONS | DI_HAS_REVERT | DI_HAS_QUICK_BACKUP)
+#define DEFAULT_VIEWER_INTERFACE_OPTIONS ( DI_HAS_TOOL_BUTTONS | \
+    DI_HAS_EXT_FILE_OPERATIONS | DI_IS_VIEWER)
+
+typedef enum {
+    CHID_OTHER_HANDLERS = 1,
+    CHID_CLOSE_CODE,
+    CHID_SAVE_AS_CODE,
+    CHID_VIEWER_CLOSE_CODE,
+    CHID_REVERT_CODE,
+    CHID_QUICK_BACKUP_CODE,
+    CHID_TEMPLATE_CODE,
+    CHID_USER_NOTES_CODE,
+
+    } CodeChunkID;
+
+
+/*###########################################################################
+#      Brief description of routines and classes
+#      Kurzbeschreibung der Routinen und Klassen
+###########################################################################
+#extern void RS_EXPORT SomeRoutine(char * line);*/
+
+/* -- Basic routines for Quick Coding text construction ----
+* -- Basisroutinen Textkonstruktion Quick-Coding ----
+*/
+extern char* RS_EXPORT IDEToolExpandCodeText(char *codeText, char *text2, char ch);
+extern char* RS_EXPORT IDEToolConstructCodeText(optr txtOP, char *name1, char *name2, char *name3);
+extern char* RS_EXPORT IDEToolReplaceCodeInText(char *codeText, char ch, optr toInsert);
+extern char* RS_EXPORT IDEToolCopyCodeText(optr codeTextOp);
+
+
+
+/* -- Quick Coding; insert object ----
+* -- Quick-Coding; Objekt einfügen ----
+*/
+extern optr RS_EXPORT IDEToolFindNewObjectText(int obj);
+extern optr RS_EXPORT IDEToolFindExtendedObjectText(int obj);
+
+/* -- Quick Coding; construct code sequences ----
+* -- Quick-Coding; Codesequenzen basteln ----
+*/
+extern optr RS_EXPORT IDEToolFindNewCodeText(int fragment, optr *declTextOp);
+extern optr RS_EXPORT IDEToolFindNewUIText(int fragment);
+extern optr RS_EXPORT IDEToolFindNewUITopObj(int fragment);
+extern optr RS_EXPORT IDEToolFindNewHandlerText(int handler, optr *declTextOp);
+
+
+/* -- Quick-Coding; Complex program UI ----
+* -- Quick-Coding; Komplexe Programm UI ----
+*/
+extern char* RS_EXPORT IDEToolFindPrimaryChildrenMain(word options, char *mainName);
+extern char* RS_EXPORT IDEToolFindObjectChildrenList(word options, char *mainName);
+extern char* RS_EXPORT IDEToolFindFileMenuChildren(word options, char *mainName);
+extern optr RS_EXPORT IDEToolFindCUIChunk(int obj);
+
+/* -- Access to the manuals ----
+* -- Zugriff auf die Handbücher ----
+*/
+extern optr RS_EXPORT IDEToolManualGetManualOptr(int item);
+extern optr RS_EXPORT IDEToolGetManualContent(int selection);
+extern optr RS_EXPORT IDEToolGetManualPath(void);
+
+
+/* -- Document Interface: code ----
+* -- Document Interface: Code ----
+*/
+extern optr RS_EXPORT IDEToolFindDocCodeTextChunk(word item);
+extern char* RS_EXPORT IDEToolFindDocInterfaceDeclText(word options);
+extern char* RS_EXPORT IDEToolFindDocInterfaceButtonHandlerText(word options, word hanLimit);
+extern char* RS_EXPORT IDEToolFindDocUpdateButtonsCodeText(word options, word hanLimit);
+extern char* RS_EXPORT IDEToolFindStartupHandlerText(word options);
+extern char* RS_EXPORT IDEToolFindExitHandlerText(word options);
+extern char* RS_EXPORT IDEToolFindCommonNonViewerText(word options);
+extern char* RS_EXPORT IDEToolFindExtFileOperationsText(word options);
+extern char* RS_EXPORT IDEToolFindDocCommanCodeText(word options);
+extern char* RS_EXPORT IDEToolFindDocNewCodeText(word options);
+extern char* RS_EXPORT IDEToolFindDocOpenCodeText(word options);
+
+/* -- Document Interface: UI ---- */
+extern char* RS_EXPORT IDEToolFindDocInterfaceMenuButtonsUIText(word options, word hanLimit);
+extern char* RS_EXPORT IDEToolFindDocInterfaceToolButtonsUIText(word options);
+extern char* RS_EXPORT IDEToolFindDocGuardianUIText(void);
+
+
+/*
+    Compiler Error Codes*/
+
+typedef enum {
+    CE_OK = 0,		/* no error
+	    * kein Fehler
+	    */
+    CE_INCLUDES_DONE,	/* no error, but the first command was found
+	    * kein Fehler, aber erster Befehl gefunden
+	    */
+	/* --> No further includes are allowed from this point on
+	    * --> ab jetzt keine Includes mehr erlaubt
+*/
+    CE_END_OF_TEXT,         /* End of text reached (not actually an error)
+		* Textende erreicht (eigentlich kein Fehler)
+		*/
+    CE_NO_VAR_BUT_INSTANCE, /* Quasi-error: ObjectVarAssignment parser found
+		* objVar = <..>  objVar.instance = .. instead
+		*
+		* Quasifehler: ObjectVarAssignment Parser hat statt
+		*/
+	/* objVar = <..>  objVar.instance = .. detected
+	* objVar = <..>  objVar.instance = .. festgestellt
+*/
+    CE_NO_TEXT,		/* Empty source text
+	    * Leerer Quelltext
+	    */
+    CE_DIM_NOT_ALLOWED,	/* DIM mixed with code
+	    * DIM mit Code vermischt
+	    */
+    CE_LINE_TO_LONG,	/* Source line too long (buffer too small)
+	    * Quelltext-Zeile zu lang (Puffer zu klein)
+	    */
+    CE_NOT_ENOUGH_PARAMS,	/* too few parameters for a statement/function
+		* zu wenige Parameter einer Anweisung/Funktion
+		*/
+    CE_TO_MANY_PARAMS,      /* too many parameters for a statement/function
+		* zu viele Parameter einer Anweisung/Funktion
+		*/
+    CE_UNKNOWN_IDENTIFIER,	/* Unknown identifier
+		* Unbekannter Bezeichner
+		*/
+    CE_IDENTIFIER_TO_LONG,	/* Identifier too long
+		* Bezeicher zu lang
+		*/
+    CE_DOUBLE_DEFINED_IDENTIFIER,	/* Duplicate variable name or label
+		    * Doppelt vorhandener Variablenname, Label
+		    */
+    CE_DOUBLE_DEFINED_IDENTIFIER_OR_PARAM, /* same for action handlers (different error message)
+			* dito bei Action-Handlern (andere Fehlermeldung)
+			*/
+    CE_DOUBLE_DEFINED_LABEL, 	/* Label identifier already in use
+		* Label-Bezeichner schon vergeben
+		*/
+    CE_DOUBLE_DEFINED_LABEL2,
+    CE_REDEFINED_STRUCT,	/* Structure identifier in use
+		* Struktur-Bezeichner verwendet
+		*/
+    CE_INVALID_IDENTIFIER,	/* Variable name or label is invalid (is a BASIC command)
+		* Variablenname, Label ungültig (ist BASIC-Befehl)
+		*/
+    CE_HANDLER_TYPE_MISMATCH, /* Handler type differs from the declaration or UI code
+		    * Handler-Type anders als deklariert oder im UI-Code vereinbart
+		    */
+
+    CE_UI_IDENTIFIER_NOT_ALLOWED, /* UI identifier in BASIC code
+		    * UI-Identifier im BASIC-Code
+		    */
+    CE_TO_MANY_IDENTIFIER,	/* Too many user-defined identifiers
+		* Zu viele selbstdefinierte Bezeichner
+		*/
+    CE_INVALID_FIXED_STRING, /* Error in the declaration of a fixedSizeString
+		    * Fehler bei Deklaration eines fixedSizeString
+		    */
+    CE_FIXED_STRING_SIZE,	/* Length of fixedSizeString too large
+		* Läng des fixedSizeString zu groß
+		*/
+    CE_ARRAY_NOT_ALLOWED,	/* Arrays are not allowed as function parameters
+		* Array als Funktions-Parameter nicht zulässig
+		*/
+    CE_HUGE_REQUIRES_ARRAY,	/* DIM .. AS HUGE is allowed only for arrays
+		* DIM .. AS HUGE erlaubt nur für Arrays
+		*/
+    CE_HUGE_NOT_ALLOWED,	/* HUGE is not allowed here
+		* HUGE an der falschen Stelle
+		*/
+    CE_STRING_EXPRESSION,	/* Syntax error in the string expression
+		* Syntax-Fehler im String-Ausdruck
+		*/
+    CE_LOCALIZABLE_STRING_TO_LONG, /* String exceeds the length allowed by TranslateLen
+		    * Sting länger als TranslateLen erlaubt
+		    */
+    CE_STRING_TO_LONG, 	/* String too long
+	    * Allg. String zu lang
+	    */
+    CE_NUMERIC_EXPRESSION,	/* Syntax error in the numeric expression
+		* Syntax-Fehler im numerischen Ausdruck
+		*/
+    CE_PRINT_TYPE,		/* Cannot determine the type due to a syntax error
+		* Kann Type wegen Syntax-Fehler nicht ermitteln
+		*/
+    CE_FILE_WRITE_INVALID_TYPE, /* DITI in FileWrite
+		* diti bei FileWrite
+		*/
+    CE_INVALID_NUMBER,	/* Invalid number format
+	    * Zahlendarstellung falsch
+	    */
+    CE_FOR_WITHOUT_TO,	/* FOR without TO
+	    * FOR ohne TO
+	    */
+    CE_NEXT_WITHOUT_FOR,	/* NEXT without FOR or completely incorrect
+		* Next ohne FOR oder völlig falsch
+		*/
+
+    CE_DIM_ERROR,		/* Error in the DIM command: invalid index
+		* Fehler beim DIM-Kommando: ungültiger Index
+		*/
+    CE_NUM_DIMENSIONS,	/* Wrong number of dimensions in array access
+	    * Falsche Anzahl an Dimenssionen bei Feldzugriff
+	    */
+    CE_TO_MANY_DIMENSIONS,	/* Too many array dimensions defined
+		* zu viele Felddimensionen definiert
+		*/
+
+    CE_OUT_OF_GLOBAL_VAR_SPACE,	/* Too many global variables defined
+		* Zu viele globale Variabeln definiert
+		*/
+    CE_OUT_OF_GLOBAL_STRING_SPACE,	/* Too many global strings defined
+		    * Zu viele globale Strings definiert
+		    */
+    CE_OUT_OF_LOCAL_VAR_SPACE, 	/* Too many local variables defined
+		* Zu viele lokale Variabeln definiert
+		*/
+    CE_OUT_OF_HUGE_SPACE, 		/* Too many HUGE array variables defined
+		* Zu viele HUGE Feldvariabeln definiert
+		*/
+
+    CE_OUT_OF_LIB_VAR_SPACE,	/* Too many global library variables defined
+		* Zu viele globale Variabeln definiert
+		*/
+    CE_OUT_OF_LIB_STRING_SPACE,	/* Too many global library strings defined
+		    * Zu viele globale Strings definiert
+		    */
+    CE_OUT_OF_LIB_HUGE_SPACE, 		/* Too many HUGE library array variables defined
+		    * Zu viele HUGE Feldvariabeln definiert
+		    */
+
+    CE_VARIABLE_EXPECTED,	/* Variable expected
+		* Variable erwartet
+		*/
+    CE_IDENTIFIER_EXPECTED,	/* Identifier expected
+		* bezeichner für irgendwas erwartet
+		*/
+    CE_NO_VAR_IDENTIFIER,	/* Auxiliary error; CompileVarReference found no identifier
+		* Hilfsfehler, CompileVarReferenz hat keinen Identifier gefunden
+		*/
+
+
+	/* --> Apparently, the list of variables has ended
+	* --> i.A. die Liste der Variablen ist zuende
+*/
+    CE_TYPE_MISMATCH,	/* Incorrect variable type
+	    * Falscher Variablentyp
+	    */
+    CE_STRUCT_TYPE_MISMATCH, /* Assignment of incompatible structures
+		    * Zuweisung inkompatibler Strukturen
+		    */
+    CE_STRUCT_PARAM_TYPE_MISMATCH, /* Wrong structure type as parameter
+		    * Falscher Strukturtyp als Parameter
+		    */
+    CE_EMPTY_DATA,		/* DATA without data
+	    * DATA ohne Daten
+	    */
+    CE_WRONG_DESTINATION,	/* Invalid jump target
+		* Sprungziel ungültig
+		*/
+    CE_INVALID_LINE_NUMBER,	/* Line number does not exist
+		* Zeilennummer existiert nicht
+		*/
+    CE_STACK_OVERFLOW,	/* Too many forward references
+	    * zu viele Forward-Referenzen
+	    */
+    CE_TYPE_NAME_EXPECTED,	/* DIM .. AS without a type specified
+		* DIM.. AS ohne Typ-Angabe
+		*/
+    CE_AS_EXPECTED,			/* STRUCTs require AS
+		* STRUCTs benötigen AS
+		*/
+    CE_FIXED_STRING_EXPECTED,       /* STRUCTs require STRING(n)
+		    * STRUCTs benötigen STRING(n)
+		    */
+    CE_WRITE_TO_RO_VAR,   	/* Assignment to a read-only system variable
+		* Zuweisung zu RO System-Variable
+		*/
+    CE_WRITE_TO_RO_OBJECT,  /* Assignment to a read-only object property
+		* Zuweisung zu RO Objekt-Eigenschaft
+		*/
+    CE_CANNOT_BE_READ,	/* Value cannot be read
+	    * Wert kann nicht gelesen werden
+	    */
+    CE_CODE_ONLY_INSTANCE,	/* Not allowed in UI code
+		* Nicht im UI-Code erlaubt
+		*/
+    CE_UI_ONLY_INSTANCE,	/* Allowed only in UI code
+		* Nur im UI-Code erlaubt
+		*/
+    CE_INSTANCE_IDENTIFIER_EXPECTED,
+    CE_ASSIGN_OR_EQ_EXPECTED, /* = expected
+		* = erwartet
+		*/
+    CE_KLAMMER,		/* Parenthesis error
+	    * Klammerfehler
+	    */
+    CE_OPEN_PAREN_EXPECTED,	/* '(' expected
+		* '(' erwartet
+		*/
+    CE_CLOSE_PAREN_EXPECTED,	/* ')' expected
+		* ')' erwartet
+		*/
+    CE_NUMBER_EXPECTED,	/* Number or numeric constant expected
+	    * Zahl oder num. Konstante erwartet
+	    */
+    CE_INTEGER_NUMBER_EXPECTED, /* Number must be an integer
+		* Zahl muss ganzzahlig sein
+		*/
+    CE_POSITIVE_NUMBER_EXPECTED, /* Number must be positive
+		    * Zahl musspositibv sein
+		    */
+
+    CE_WRONG_STRUCT_PLACE,	/* Structure not allowed here
+		* Struktur hier nicht erlaubt
+		*/
+    CE_OPEN_STRUCT, 	/* STRUCT without END STRUCT
+	    * Strcut ohne End struct
+	    */
+    CE_STRUCT_TO_LARGE,
+    CE_STRUCT_RECURSIVE,	/* Structure contains itself as a field
+		* Strutur verwendet sich sleber als Feld
+		*/
+
+    CE_WEND_WITHOUT_WHILE,	/* WEND appears before WHILE or is otherwise incorrect
+		* wend steht vor While oder völlig falsch
+		*/
+    CE_END_WHILE_WITHOUT_WHILE, /* Same for END WHILE
+		* dito mt END WHILE
+		*/
+    CE_UNTIL_WITHOUT_REPEAT, /* UNTIL without REPEAT
+		* until ohne Repeat
+		*/
+    CE_BREAK_WITHOUT_LOOP,  /* BREAK outside a loop
+		* break außerhalb einer schleife
+		*/
+    CE_CONTINUE_WITHOUT_LOOP, /* Same for CONTINUE
+		* dito mit continue
+		*/
+    CE_ELSE_NO_IF,		/* ELSE without a matching IF
+	    * ELSE ohne passendes IF
+	    */
+    CE_ENDIF_NO_IF,		/* END IF without a matching IF
+	    * END IF ohne passendes IF
+	    */
+
+    CE_ENDSUB_NO_SUB,       /* END SUB without a matching SUB
+		* END SUB ohne passendes SUB
+		*/
+    CE_SUB_NOT_ALLOWED,
+    CE_ENDFUNC_NO_FUNC,     /* END FUNCTION without a matching FUNCTION
+		* END FUNCTION ohne passendes FUNCTION
+		*/
+    CE_FUNC_NOT_ALLOWED,
+    CE_RETURN_MISSING_VALUE,
+    CE_RETURN_MUST_BE_EMTPY,
+    CE_ENDACTION_NO_ACTION,     /* END ACTION without a matching ActionHandler
+		* END ACTION ohne passenden ActionHandler
+		*/
+    CE_ACTION_NOT_ALLOWED,
+    CE_ACTION_NO_PARAMS,   	/* Action must not use (...)
+		* Action mit (...) --> darf nicht
+		*/
+    CE_CALL_TO_ACTION,	/* Actions cannot be called directly
+	    * Actions darf man nicht selbst rufen
+	    */
+
+    CE_DECL_NOT_ALLOWED,	/* DECL inside SUB / FUNCTION
+		* DECL innerhalb SUB / Function
+		*/
+    CE_SUB_OR_FUNCTION_EXPECTED,
+    CE_DECL_MUST_BE_FIRST,
+    CE_REDECL_SUB_OR_FUNCTION,
+    CE_REDECL_PARAMETER_LIST,
+    CE_DECL_LONELY,
+    CE_LABEL_EXPORTED,
+
+    CE_INCLUDE_NOT_ALLOWED,		/* Include not allowed here
+		* Include hier nicht erlaubt
+		*/
+    CE_TOO_MANY_INCLUDES,		/* Too many includes
+		* zu vile Includes
+		*/
+    CE_INCLUDE_LIB_NOT_FOUND,
+    CE_OPEN_INCLUDE_LIB,
+    CE_IS_NO_INCLUDE_LIB,
+    CE_INVALID_LIB_NAME,
+    CE_RECURSIVE_INCLUDE,
+    CE_UNCOMPILED_LIBRARY,
+    CE_LIBRARY_NEED_RECOMPILE,
+    CE_SYS_LIB_NEED_RECOMPILE,
+    CE_INVALID_SDK_HEADER,
+
+    CE_FLOW_STACK_NOT_EMPTY,/* Open While-Wend loop or other construct
+		* Offene While-Wend-Schleife oder anderes
+		*/
+    CE_ON_EXPECTS_GO,	/* ON without GOTO, GOSUB, or SWITCH
+	    * ON ohne GOTO, GOSUB oder SWITCH
+	    */
+    CE_END_SWITCH_WITHOUT_SWITCH,   /* END SWITCH without ON .. SWITCH
+		    * END SWITCH onhne ON .. SWITCH
+		    */
+    CE_END_SWITCH_NOT_ALLOWED,
+    CE_CASE_OUTSIDE_SWITCH,	/* CASE or END CASE without ON .. SWITCH
+		* CASE oder END CASE ohne ON..SWITCH
+		*/
+    CE_CASE_NOT_ALLOWED,
+    CE_DEFAULT_OUTSIDE_SWITCH, /* DEFAULT statement without ON .. SWITCH
+		* DEFAULT-Statement ohne ON..SWITCH
+		*/
+    CE_DEFAULT_NOT_ALLOWED,
+    CE_INVALID_STATEMENT_IN_SWITCH,	/* Statement outside CASE .. END CASE
+		    * Befehl außerhalb CASE..END CASE
+		    */
+
+    CE_INVALID_COMPARE,	/* fh1 >= fh2 or something like that
+	    * fh1 >= fh2 oder sowas
+	    */
+    CE_STRCUT_COMP_NOT_ALLOWED,	/* IF MyStrcut1 = MyStrcut2 --> not allowed
+		* IF MyStrcut1 = MyStrcut2 --> nicht zulässig
+		*/
+    CE_OP_STACK_OVERFLOW,	/* EvaluateNumber: expression too complex
+		* EvaluateNumber: Ausdruck zu komplex
+		*/
+
+    CE_INVALID_UI_INSTANCE_STATEMENT, /* Instance outside an object or in BASIC code
+		    * instantce außerhalb Objekt oder im Basic code
+		    */
+    CE_INVALID_UI_STATEMENT,	/* UI statement in BASIC code
+		* UI-Anweisung im BASIC-Code
+		*/
+    CE_OBJECT_IDENTIFIER_EXPECTED,
+    CE_END_OBJECT_EXPECTED,
+    CE_APPLICATION_NOT_ALLOWED,
+    CE_CLASS_IDENTIFIER_EXPECTED,
+    CE_OBJECT_NOT_IN_TREE,		/* Object not completely contained in the GenTree
+		* Objekt nicht komplett im GenTree
+		*/
+    CE_OBJECT_ALREADY_IN_TREE,	/* Object contained multiple times in the GenTree
+		* Objekt mehrfach im GenTree
+		*/
+    CE_OBJ_REQUIRES_CHILDREN,	/* Object must have children
+		* Objekt muss Children haben
+		*/
+    CE_INVALID_PARENT,
+    CE_INVALID_OBJECT,
+    CE_RECURSIVE_LINKAGE,
+    CE_REMOVE_FAILED,
+    CE_VIS_GEN_MISMATCH,
+
+    CE_INVALID_BRINGUP_HELP,/* BringUpHelp not allowed here
+		* BringUpHelp hier nicht erlaubt
+		*/
+
+
+    CE_END_CLASS_EXPECTED,
+    CE_CANNOT_DERIVE_DERIVED_CLASS,
+    CE_OBJECT_IS_NOT_DERIVED,
+    CE_WRONG_UI_CODE,
+    CE_NO_ACTION_NOT_FOR_UI_CODE,
+
+    CE_NUM_FUCNTIONS_NOT_ALLOWED,
+    CE_STRING_FUCNTIONS_NOT_ALLOWED,
+
+    CE_INVALID_MNEMONIC, 	/* Navigation character position too large
+		* Navigations-Char-Position zu groß
+		*/
+    CE_NEED_A_FILE_MENU,	/* FileMenu as parent, but no Primary defined yet
+		* FileMenu als parent, aber noch kein Primary definiert
+		*/
+    CE_INVALID_INSTANCE,	/* Instance variable invalid for this object
+		* Instance-Variable für dieses Objekt ungültig
+		*/
+    CE_INVALID_METHOD,	/* Method call in object definition
+	    * Methodenaufruf in Objekt-Definition
+	    */
+    CE_INVALID_METHOD_CALL,	/* Method call on the wrong object in code
+		* Methodenaufruf für falsches Objekt in Code
+		*/
+    CE_INSTANCE_NOT_FOR_UI,	/* Instance cannot exist in UI code
+		* Instance kann nicht im UI-Code stehen
+		*/
+    CE_CANNOT_HAVE_IC_AND_ACTION, /* Button has both an ActionHandler and an IC command
+		    * Button hat Action-Handler + IC-Command
+		    */
+    CE_VALUE_OUT_OF_RANGE,	/* Number value out of range
+		* Number-Wert nicht im
+		*/
+    CE_CONFILCTING_MIN_MAX,
+    CE_VALUE_OUT_OF_MIN_MAX,
+    CE_INC_MIN_OUT_OF_RANGE,
+    CE_INC_MAX_OUT_OF_RANGE,
+    CE_NONE_SELECTED_NOT_ALLOWED,
+
+    CE_INVALID_COLOR,	/* Bitmap color depth invalid in UI code
+	    * Bitmap-Farbtiefe in UI Code ungültig
+	    */
+
+    CE_INVALID_LONGNAME_CHARS,
+    CE_INVALID_LONGNAME_LEN,
+    CE_INVALID_TOKEN_CHARS,
+    CE_INVALID_TOKEN_ID,
+    CE_NO_PICTLIST,
+    CE_PICTLIST_ITEM_NOT_FOUND,
+    CE_FILE_NOT_FOUND,
+    CE_IMAGE_INVALID,
+    CE_BIG_MONIKER,
+
+    CE_INVALID_OPERATOR,	/* */
+
+    CE_CLASSIC_NOT_ALOWED, 	/* Classic code while not enabled
+		* Classic Code ohne freigeschaltet zu sein
+		*/
+    CE_CLASSIC_LIBRARY,		/* ClassicCode statement in a library
+		* ClassicCode-Anweisung in einer Library
+		*/
+    CE_CLASSIC_ROUTINE,			/* ClassicCode statement in a routine
+		* ClassicCode-Anweisung in einer Routine
+		*/
+
+    CE_PATH_CANNOT_BE_RELATIVE,
+
+    CE_INVALID_STRUCT_ITEM,		/* for example, graphic.minDigits does not fit
+		* z.B. graphic.minDigits <- passt nicht zusammen
+		*/
+    CE_SWITCH_MUST_BE_ALONE,
+    CE_DUPLICATE_CASE,
+    CE_TOO_MANY_CASES,
+
+    CE_INVALID_PARAM,		/* Value invalid / not allowed
+		* Wert ungültig / nicht zulässig
+		*/
+
+    CE_VARIABLES_NOT_ALLOWED,
+
+    CE_OUT_OF_MEM,		/* Not enough memory
+	    * Nicht genügend Speicher
+	    */
+    CE_OUT_OF_TOKEN_BUFFER,	/* Compiled output too large / complex
+		* Compilat ist zu groß / komplex
+		*/
+    CE_SYNTAX,       	/* General syntax error
+		* Allgemeiner Syntax-Fehler
+		*/
+    CE_PROGRAMMING_ERROR	/* Internal programming error. Unexpected problem
+		* Eigener Programmierfeher. Unerwartetes Probelm
+		*/
+    } CompilerError;
+
+/*---------------------	ToolGetCompilerErrorText -------------------------------*
+* 	Purpose: Convert an error code into an error text message
+*
+* 	Aufgabe:        Fehlercode in eine Textmeldung umwandeln
+* 	Parameters:
+* 	Parameter:
+*----------------------------------------------------------------------*/
+extern void RS_EXPORT ToolGetCompilerErrorText(char *buf, CompilerError errorCode, sdword textLine );
+
+/*###########################################################################
+#      Patch Errors
+###########################################################################*/
+
+
+/* Error code when creating the sharp release
+*
+* Fehlercode beim Erzeugen der scharfen Release
+*/
+typedef enum {
+    RELEASE_NO_ERROR = 0,
+    /* Token not in TokenDB - fatal.
+    *
+    * Token nicht in TokenDB - fatal.
+*/
+    ERROR_TOKEN_NOT_FOUND_IN_TOKEN_DB,
+
+    /* When copying the files:
+    *
+    * Beim Kopieren der Dateien:
+*/
+    ERROR_COPY_LAUNCHER,
+    /* ERROR_COPY_BIN_FILE, wird anders (zentrale Routine) gehandelt.
+*/
+
+    /* Patch position not found
+    *
+    * Patch Position nicht gefunden
+*/
+    ERROR_OPEN_LAUNCHER,
+    ERROR_PATCH_POS_PATH,
+    ERROR_PATCH_POS_TEXT_MONIKER,
+    ERROR_PATCH_POS_TOKEN_ID,
+    ERROR_PATCH_POS_TOKEN_IMAGE,
+
+    /* Buffer size mismatch, etc.
+    *
+    * Buffergröße passt nicht usw
+*/
+    ERROR_TOKEN_SIZE_TO_BIG,
+    ERROR_TOKEN_NO_IMAGE,	/* Large token has no image (not set by the tool)
+		* Großes Token hat kein Bild (wird bei Tool nicht gesetzt)
+		*/
+
+    /* Folder cannot be created
+    *
+    * Ordenr kann nicht angelegt werden
+*/
+    ERROR_CREATE_FOLDER,
+
+} CreateReleaseError;
+
+
+/*---------------------	ToolGetPatchErrorOptr -------------------------------*
+* 	Purpose: Get an optr containing the error text
+*
+* 	Aufgabe:        Optr mit Errortext holen
+* 	Parameters:
+* 	Parameter:
+*----------------------------------------------------------------------*/
+extern optr RS_EXPORT ToolGetPatchErrorOptr(CreateReleaseError err);
+
+
+/*###########################################################################
+#      FlowStack IDs and errors
+#      FlowStack ID's und Errors
+###########################################################################*/
+
+typedef enum {
+    FLOW_STACK_COMMON_ERROR_TEXT,	/* No stack IDs, but used by ToolGetFlowStackErrorOptr
+		    * keine Stack IDs, aber für ToolGetFlowStackErrorOptr
+		    */
+    FLOW_STACK_ERROR_LINE,			/* used to retrieve the general error text
+		    * um den allgemeinen Fehlertext zu holen
+		    */
+
+    FLOW_STACK_ID_SUB,
+    FLOW_STACK_ID_FUNCTION,
+    FLOW_STACK_ID_ACTION,
+
+    FLOW_STACK_ID_ON,				/* Both are old versions of ON ... SWITCH
+		    * beides alte version von On ... switch
+		    */
+    FLOW_STACK_ID_CASE,
+
+    FLOW_STACK_ID_SWITCH_CMD,
+    FLOW_STACK_ID_CASE_CMD,
+    FLOW_STACK_ID_CASE_DATA,
+    FLOW_STACK_ID_JUMP_TO_END_SWITCH,
+
+    FLOW_STACK_ID_IF,
+    FLOW_STACK_ID_REPEAT,
+    FLOW_STACK_ID_WHILE,
+    FLOW_STACK_ID_FOR
+
+
+    /* When adding more types:
+    *
+    * Beim Hinzufügen weiterer Typen:
+*/
+    /* Update ToolGetFlowStackErrorOptr
+    *
+    * ToolGetFlowStackErrorOptr anpassen
+*/
+    /* Possibly also change CompilerCheckIfBrkContAllowed
+    *
+    * eventuell auch CompilerCheckIfBrkContAllowed ändern
+*/
+    /* Also check CompilerResolveFlowStackItem and CompilerDisplayFlowStackError
+    * to see whether changes are needed.
+    *
+    * auch CompilerResolveFlowStackItem und CompilerDisplayFlowStackError checken, ob Änderungen nötig sind
+*/
+    } CompilerFlowStackItemType;
+
+
+/*---------------------	ToolGetFlowStackErrorOptr -------------------------------*
+* 	Purpose: Get an optr containing the error text
+*
+* 	Aufgabe:        Optr mit Errortext holen
+* 	Parameters:
+* 	Parameter:
+*----------------------------------------------------------------------*/
+extern optr RS_EXPORT ToolGetFlowStackErrorOptr(CompilerFlowStackItemType type);
+
+
+/*###########################################################################
+#      Ende der Library
+###########################################################################*/
+
+
+@endlib
+
+
