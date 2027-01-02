@@ -1,0 +1,1021 @@
+/*
+ * Copyright 2026 JMGeithain
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/* DOCX import for GeoWrite (FreeGEOS) - connection to Impex. Based on
+ * Library/Breadbox/Impex/RTF/imptproc.goc + text.goc. Scanner core: docxscan.c.
+ *
+ * Images (PNG via pnglib, JPEG via ijgjpeg) are extracted from the ZIP to a
+ * temporary file and inserted into the text as GString graphics. Tables become
+ * row paragraphs with tab stops, lists use numbering.xml. Sequence: read rels,
+ * styles (text colours) and numbering -> pre-scan of document.xml (only collect
+ * image events, because MiniZip cannot switch to word/media/... while reading) ->
+ * decode the images -> main pass of document.xml (text + images in order). At
+ * most DOCX_MAX_IMAGES images; EMF/WMF/GIF/BMP/TIFF and external (linked) images
+ * are skipped. */
+/* Overview:
+ * - imptproc.goc is the GEOS side of the DOCX import. It connects the portable
+ *   scanner (docxscan.c, included below) to Impex and GeoWrite. It is called via
+ *   manager.asm (TransImport/TransGetFormat); the entry points are
+ *   ImportProcedure at the bottom and GetFormat above it.
+ * - Import (ImportProcedure): check the format, create a clipboard text object,
+ *   open the ZIP, read relationships and numbering, pre-scan document.xml for
+ *   images, decode them, write document.xml to the text object in the main pass,
+ *   return the transfer item with page setup and linked graphics.
+ * - The state is in static structures: zipGlobal (open ZIP entry), sinkGlobal
+ *   (target text object and write position), relIds/relTargets (relationships)
+ *   and images (collected images). Static, because the GEOS stack is small and
+ *   Impex calls the translator one at a time.
+ * - The DocxHost... functions are the callbacks of the scanner (see docxscan.h):
+ *   they write text, paragraph formats and images to the clipboard object.
+ * - Genuine old .doc files (Word 97 to 2003) are not a ZIP. docold.c reads them
+ *   (ImportOldDoc); sink, images and transfer item are the same for both formats. */
+@include <stdapp.goh>
+@include <Objects/clipbrd.goh>
+@include <impex.goh>
+#include <vm.h>
+#include <Ansi/string.h>
+#include <Ansi/stdio.h>
+#include <graphics.h>
+#include <hugearr.h>
+#include <chunkarr.h>
+#include <pnglib.h>
+#include <jpeglib.h>
+#include "docxscan.h"
+/* Include the scanner directly: function pointers across the GOC/C boundary hang */
+
+/* --- MiniZip (Library/Breadbox/MiniZip), reading as a stream ---
+ * Signatures from CInclude/unzip.h (based on MemHandle, like GeoZip). */
+#include <unzip.h>
+
+#include "docxscan.c"
+
+/* Reader for the old DOC format (Word 97 to 2003). It uses the same DocxHost...
+ * callbacks as the DOCX scanner, but is a module of its own (olddoc.goc). */
+#include "docold.h"
+
+/* Limits and text width:
+ * - DOCX_MAX_IMAGES: at most 32 images per document are collected and decoded,
+ *   further image events are dropped.
+ * - DOCX_MAX_RELS: at most 48 relationships (rId -> target).
+ * - DOCX_TEXT_WIDTH: text width 468 pt (letter minus margins, like AddPageLayout
+ *   below and DOCX_TEXT_WIDTH_PT in the scanner); images are limited to it.
+ * These limits are set by the import, not by Word; larger documents lose images,
+ * but their text is complete. */
+#define DOCX_MAX_IMAGES 32
+#define DOCX_MAX_RELS   48
+#define DOCX_TEXT_WIDTH 468   /* points, as in the scanner */
+
+typedef struct {
+/* ZipCtx: state of reading the ZIP as a stream through MiniZip. desc is the
+ * MiniZip descriptor of the DOCX file, buf/pos/len a read buffer of 1024 bytes
+ * (the scanner asks for bytes, MiniZip supplies blocks), entryOpen tells whether
+ * an entry is open and has to be closed before the next one. MiniZip cannot
+ * switch to another entry while reading one, hence the pre-scan for images. */
+    MemHandle desc;
+    unsigned char buf[1024];
+    int pos, len, entryOpen;
+} ZipCtx;
+
+/* DocxHostReadByte is the byte source of the scanner: serve from the buffer, get
+ * the next block by UnzReadCurrentFile if necessary, -1 at the end of the entry
+ * or after an error (len <= 0). The byte is returned as 0..255, so that -1
+ * clearly means "end". */
+static ZipCtx zipGlobal;
+int DocxHostReadByte(void)
+{
+    ZipCtx *z = &zipGlobal;
+    if (z->pos >= z->len) {
+        z->len = UnzReadCurrentFile(z->desc, z->buf, sizeof(z->buf));
+        z->pos = 0;
+        if (z->len <= 0) return -1;
+    }
+    return z->buf[z->pos++];
+}
+
+/* Open a ZIP entry (close the previous one). 1 = ok. */
+/* Open an entry of the ZIP for reading, e.g. "word/document.xml". An entry that
+ * is still open is closed before and the read buffer is emptied. UnzLocateFile
+ * finds the entry (third argument 1 = case-sensitive), UnzOpenCurrentFile starts
+ * reading; the entry is unpacked on the fly without loading it completely.
+ * Returns 1 = open, 0 = not present or error; callers treat missing optional
+ * entries (rels/numbering) as not existing. CloseZipEntry below closes the entry
+ * if it is open. */
+int OpenZipEntry(const char *name)
+{
+    ZipCtx *z = &zipGlobal;
+    if (z->entryOpen) { UnzCloseCurrentFile(z->desc); z->entryOpen = 0; }
+    z->pos = 0; z->len = 0;
+    if (UnzLocateFile(z->desc, name, 1) != UNZ_OK) return 0;
+    if (UnzOpenCurrentFile(z->desc) != UNZ_OK) return 0;
+    z->entryOpen = 1;
+    return 1;
+}
+void CloseZipEntry(void)
+{
+    if (zipGlobal.entryOpen) {
+        UnzCloseCurrentFile(zipGlobal.desc);
+        zipGlobal.entryOpen = 0;
+    }
+}
+
+/* --- File access and memory for docold.c --- */
+/* The old DOC format is not read as a stream, the reader jumps around in the
+ * file. oldFile/oldSize are the open file and its size (set by OpenOldDoc).
+ * DocHostRead limits n to the end of the file, because FileRead reports a short
+ * remainder as an error. */
+static FileHandle oldFile;
+static dword oldSize;
+int DocHostRead(unsigned long pos, void *buf, int n)
+{
+    if (n <= 0 || pos >= oldSize) return 0;
+    if ((dword)n > oldSize - pos) n = (int)(oldSize - pos);
+    FilePos(oldFile, pos, FILE_POS_START);
+    if (FileRead(oldFile, buf, (word)n, FALSE) != (word)n) return 0;
+    return n;
+}
+/* Working memory of the reader (about 21 KBytes): a block of its own instead of
+ * static variables, so that it is only in use during a DOC import. It stays
+ * locked until DocHostFree, so its pointer stays valid. */
+static MemHandle oldBlock;
+void *DocHostAlloc(unsigned size)
+{
+    oldBlock = MemAlloc(size, HF_SWAPABLE, HAF_LOCK);
+    return oldBlock ? MemDeref(oldBlock) : 0;
+}
+void DocHostFree(void)
+{
+    if (oldBlock) MemFree(oldBlock);
+    oldBlock = 0;
+}
+/* Open file fh as an old Word document, probeOnly = 1 only checks it. Returns
+ * DOCOLD_*; unless this is DOCOLD_OK, everything has already been freed again. */
+int OpenOldDoc(FileHandle fh, int probeOnly)
+{
+    int rc;
+    oldFile = fh;
+    oldSize = FileSize(fh);
+    rc = DocOldOpen(probeOnly);
+    if (rc != DOCOLD_OK) DocOldClose();
+    return rc;
+}
+
+/* --- Relationships (rId -> target) and collected images --- */
+/* Relationships from word/_rels/document.xml.rels: relIds[i] (e.g. "rId5", at
+ * most 19 characters) refers to relTargets[i] (e.g. "media/image1.png", at most
+ * 95 characters), relCount is their number. DocxHostRel adds what the scanner
+ * reports (surplus relationships are dropped), FindRelTarget finds the target for
+ * an rId or returns 0. This is only used for images; hyperlink targets are not
+ * evaluated. */
+static char relIds[DOCX_MAX_RELS][20];
+static char relTargets[DOCX_MAX_RELS][96];
+static int relCount;
+
+void DocxHostRel(const char *id, const char *target)
+{
+    if (relCount >= DOCX_MAX_RELS) return;
+    strncpy(relIds[relCount], id, sizeof(relIds[0]) - 1);
+    relIds[relCount][sizeof(relIds[0]) - 1] = 0;
+    strncpy(relTargets[relCount], target, sizeof(relTargets[0]) - 1);
+    relTargets[relCount][sizeof(relTargets[0]) - 1] = 0;
+    relCount++;
+}
+const char *FindRelTarget(const char *rid)
+{
+    int i;
+    for (i = 0; i < relCount; i++)
+        if (!strcmp(relIds[i], rid)) return relTargets[i];
+    return 0;
+}
+
+typedef struct {
+/* DocxImage: an image found in the pre-scan. rid is the relationship id from
+ * r:embed/r:id, wantW/wantH the desired size in points from wp:extent (0 =
+ * unknown, then the bitmap dimensions apply). After DecodeImages, bitmap is the
+ * decoded HugeBitmap block in the transfer VM file, or 0 if the image was skipped
+ * (other format, external link or decoding error); bmW/bmH are the bitmap
+ * dimensions in pixels, used for scaling in InsertImage. */
+    char rid[20];
+    int wantW, wantH;          /* points from wp:extent, 0 = unknown */
+    VMBlockHandle bitmap;      /* decoded, 0 = skipped/error */
+    int bmW, bmH;              /* bitmap dimensions in pixels */
+} DocxImage;
+/* The image list and its counters: imageCount = collected in the pre-scan,
+ * imageIndex = already inserted in the main pass. Both passes see the image
+ * events in the same order, so a running index is sufficient. collectImages
+ * switches DocxHostImage between collecting (1, pre-scan) and inserting (0, main
+ * pass). */
+static DocxImage images[DOCX_MAX_IMAGES];
+static int imageCount;         /* collected (pre-scan) */
+static int imageIndex;         /* inserted (main pass) */
+static int collectImages;      /* 1 = pre-scan, 0 = main pass */
+
+/* --- Sink: write text to the clipboard text object --- */
+typedef struct {
+/* SinkCtx: the "sink" the scanner writes to through the DocxHost... callbacks.
+ * textObj is the clipboard text object (TextAllocClipboardObject), vmf the
+ * transfer VM file, which also holds the bitmaps and GStrings. curPos is the
+ * write position in characters from the start of the text; every insertion
+ * advances it, because the MSG_VIS_TEXT_... messages expect ranges as character
+ * positions. para is the paragraph format reported last, paraPending means
+ * "paragraph not started yet, set the format at the first content", firstPara
+ * suppresses the separator before the very first paragraph. */
+    optr textObj;
+    VMFileHandle vmf;
+    dword curPos;
+    DocxParaAttr para;
+    int paraPending;   /* set paragraph attributes only at the first content */
+    int firstPara;
+} SinkCtx;
+
+static SinkCtx sinkGlobal;
+/* Start of a paragraph or changed paragraph properties: only copy them and mark
+ * them as pending. The scanner reports the same paragraph several times (first
+ * empty, then with alignment, heading, list); only the last report is applied
+ * when real content arrives (EnsureParaStarted). So paragraphs without content do
+ * not create empty paragraphs, except empty table rows, which the scanner reports
+ * with a space. */
+void DocxHostParaBegin(const DocxParaAttr *para)
+{
+    SinkCtx *s = &sinkGlobal;
+    s->para = *para;          /* replace by the updates from pPr */
+    s->paraPending = 1;
+}
+
+/* Apply the pending paragraph format at the current position of the text object.
+ * Start from a default paragraph format (left-aligned, no indent) and override
+ * what the scanner has reported: alignment (DOCX_JUST_... to
+ * J_LEFT/J_CENTER/J_RIGHT/J_FULL, shifted into the attribute field), for lists a
+ * left indent of 36 pt per level (36*8, because GEOS counts indents in 1/8 pt; 36
+ * pt is empirical, the indents in numbering.xml are not read), for table rows the
+ * tab stops of the columns. maxPa is static, because VisTextMaxParaAttr with all
+ * tab stops is too large for the GEOS stack. MSG_VIS_TEXT_SET_PARA_ATTR sets the
+ * format for the range (curPos, curPos), that is for the paragraph starting
+ * there. */
+void ApplyPara(SinkCtx *s)
+{
+    static VisTextParaAttr defPa =
+        PARA_ATTR_STYLE_JUST_LEFT_RIGHT_PARA(0, CA_NULL_ELEMENT, J_LEFT, 0, 0, 0);
+    static VisTextMaxParaAttr maxPa;  /* large: not on the stack */
+    int i;
+    maxPa.VTMPA_paraAttr = defPa;
+    maxPa.VTMPA_paraAttr.VTPA_attributes =
+        (s->para.justification == DOCX_JUST_CENTER ? J_CENTER :
+         s->para.justification == DOCX_JUST_RIGHT  ? J_RIGHT :
+         s->para.justification == DOCX_JUST_FULL   ? J_FULL : J_LEFT)
+        << VTPAA_JUSTIFICATION_OFFSET;
+/* List indent: 36 pt for level 0 and 36 pt more for each further level. Table
+ * rows are not indented, their columns come from the tab stops. VTPA_numberOfTabs
+ * is 0 except for table rows, so normal paragraphs keep the default tab stops of
+ * GeoWrite. */
+    if (s->para.listLevel >= 0 && !s->para.isTableRow) {
+        maxPa.VTMPA_paraAttr.VTPA_leftMargin =
+            36 * 8 * (s->para.listLevel + 1); /* indent per level (1/8 pt) */
+        /* paraMargin is the start of the first line, also counted from the left margin;
+         * without it the line would start at the very left */
+        maxPa.VTMPA_paraAttr.VTPA_paraMargin =
+            maxPa.VTMPA_paraAttr.VTPA_leftMargin;
+    }
+    maxPa.VTMPA_paraAttr.VTPA_numberOfTabs =
+        (byte)(s->para.isTableRow ? s->para.tabCount : 0);
+/* Tab stops of the table columns: position converted from points to 1/8 pt (times
+ * 8), left tab without leader (T_attr 0 = TT_LEFT/TL_NONE), full coverage
+ * (SDM_100) and '.' as the anchor character for decimal tabs (not used for
+ * TT_LEFT, but has to be set). At most VIS_TEXT_MAX_TABS. */
+    for (i = 0; i < s->para.tabCount && i < VIS_TEXT_MAX_TABS; i++) {
+        Tab *tab = &maxPa.VTMPA_tabs[i];
+        memset(tab, 0, sizeof(Tab));
+        tab->T_position = (word)(s->para.tabPos[i] * 8); /* points * 8 */
+        tab->T_attr = 0;              /* TT_LEFT, TL_NONE */
+        tab->T_grayScreen = SDM_100;
+        tab->T_anchor = '.';
+    }
+    @call s->textObj::MSG_VIS_TEXT_SET_PARA_ATTR(
+        &maxPa.VTMPA_paraAttr, s->curPos, s->curPos);
+    s->paraPending = 0;
+}
+
+/* Set the text colour in a GEOS character format. GEOS stores colours as a
+ * ColorQuad: CQ_info tells whether CQ_redOrIndex is an index of the 16 standard
+ * colours (CF_INDEX) or the red component of a true colour (CF_RGB, with
+ * CQ_green/CQ_blue). Video and printer drivers with fewer colours choose the
+ * closest one. Without a colour the default black remains. */
+void ApplyColor(VisTextCharAttr *ca, const DocxColor *col)
+{
+    if (col->state != DOCX_COLOR_RGB) return;
+    ca->VTCA_color.CQ_redOrIndex = col->red;
+    ca->VTCA_color.CQ_info = CF_RGB;
+    ca->VTCA_color.CQ_green = col->green;
+    ca->VTCA_color.CQ_blue = col->blue;
+}
+
+/* Start the paragraph at its first content (text or image): separator, paragraph
+ * format, list label if any. */
+/* Really start a pending paragraph at its first content (text or image). Nothing
+ * happens if no paragraph is pending. Append the separator '\r' (except before
+ * the first paragraph), apply the paragraph format (ApplyPara), then insert the
+ * list label, if any, as normal text in the default font (URW Roman 12 pt). The
+ * label is fixed text, not a real GeoWrite list; table rows have none.
+ * MSG_VIS_TEXT_APPEND_PTR appends text to the object (second argument 0 =
+ * null-terminated). The character format is set for the insertion position before
+ * by MSG_VIS_TEXT_SET_CHAR_ATTR, so that the new text gets it. */
+void EnsureParaStarted(SinkCtx *s)
+{
+    char prefix[16];
+    if (!s->paraPending) return;
+    if (!s->firstPara) {  /* paragraph separator */
+        @call s->textObj::MSG_VIS_TEXT_APPEND_PTR("\r", 0);
+        s->curPos++;
+    }
+    s->firstPara = 0;
+    ApplyPara(s);
+    if (!s->para.isTableRow &&
+        DocxFormatListPrefix(&s->para, prefix) > 0) {
+        static VisTextCharAttr defCa = CHAR_ATTR_FONT_SIZE(FID_DTC_URW_ROMAN, 12);
+        VisTextCharAttr ca = defCa;
+        ApplyColor(&ca, &s->para.color);
+        @call s->textObj::MSG_VIS_TEXT_SET_CHAR_ATTR(&ca, s->curPos, s->curPos);
+        @call s->textObj::MSG_VIS_TEXT_APPEND_PTR(prefix, 0);
+        s->curPos += strlen(prefix);
+    }
+}
+
+/* Write a text run of the scanner to the text object, with its character format.
+ * Start the paragraph if necessary and build the character format from the
+ * default (URW Roman 12 pt): font size from the heading level (18 - 2*level, i.e.
+ * 16 pt for level 1 to 6 pt for level 6, a simple scale, not taken from Word) or
+ * from w:sz (half points divided by 2), otherwise 12 pt. Bold for w:b, headings
+ * and table header rows (forceBold), italic/underlined from the run, text colour
+ * by ApplyColor. Then set the format at the write position, append the text and
+ * advance curPos. The text already is in the GEOS character set. */
+void DocxHostTextRun(const char *text, const DocxCharAttr *attr)
+{
+    SinkCtx *s = &sinkGlobal;
+    VisTextCharAttr ca;
+    EnsureParaStarted(s);
+    { static VisTextCharAttr defCa = CHAR_ATTR_FONT_SIZE(FID_DTC_URW_ROMAN, 12);
+      ca = defCa; }
+    ca.VTCA_pointSize.WBF_int = s->para.headingLevel ?
+        (18 - 2 * s->para.headingLevel) :
+        (attr->sizeHalfPoints ? attr->sizeHalfPoints / 2 : 12);
+    if (attr->bold || s->para.headingLevel || s->para.forceBold)
+        ca.VTCA_textStyles |= TS_BOLD;
+    if (attr->italic)    ca.VTCA_textStyles |= TS_ITALIC;
+    if (attr->underline) ca.VTCA_textStyles |= TS_UNDERLINE;
+    ApplyColor(&ca, &attr->color);
+    @call s->textObj::MSG_VIS_TEXT_SET_CHAR_ATTR(&ca, s->curPos, s->curPos);
+    @call s->textObj::MSG_VIS_TEXT_APPEND_PTR(text, 0);
+    s->curPos += strlen(text);
+}
+
+/* End of paragraph: nothing to do in GEOS. The separator is only written at the
+ * next paragraph with content (EnsureParaStarted), so there is no empty paragraph
+ * at the end of the document. */
+void DocxHostParaEnd(void) { }
+
+/* Insert an image as a GString graphic at the current position.
+ * MSG_VIS_TEXT_REPLACE_WITH_GRAPHIC with an empty range (pos,pos) inserts a
+ * C_GRAPHIC character (tgReplace.asm), curPos + 1. Scaled by GrApplyScale in the
+ * GString, target size in VTG_size; limited to text width/page height. */
+/* Insert a decoded image as a graphic at the current text position. Input is the
+ * DocxImage entry with bitmap block and desired/bitmap dimensions. Size: desired
+ * size from wp:extent, otherwise bitmap pixels as points. Wider than the text
+ * (468 pt) or higher than 600 pt (about the page height, empirical) is scaled
+ * down proportionally; at least 8 pt, so that no image shrinks to 0. */
+void InsertImage(SinkCtx *s, DocxImage *img)
+{
+    GStateHandle gstate;
+    VMBlockHandle gsBlock;
+    VisTextGraphic vtg;
+    int tw = img->wantW, th = img->wantH;
+    if (tw <= 0) tw = img->bmW;
+    if (th <= 0) th = img->bmH;
+    if (tw > DOCX_TEXT_WIDTH) {
+        th = th * DOCX_TEXT_WIDTH / tw;
+        tw = DOCX_TEXT_WIDTH;
+    }
+    if (th > 600) {
+        tw = tw * 600 / th;
+        th = 600;
+    }
+    if (tw < 8) tw = 8;
+    if (th < 8) th = 8;
+    EnsureParaStarted(s);
+/* The graphic is built as a GString in the transfer VM file: a stream of drawing
+ * commands that draws the HugeBitmap scaled. GrSetGStringBounds/GrSetClipRect set
+ * the target frame, GrApplyScale the scale as a fixed-point factor (target
+ * divided by bitmap dimension, shifted by 16 bits), GrDrawHugeBitmap draws the
+ * bitmap. State and transformation are saved and restored, so that the scale does
+ * not affect later drawing commands. GrEndGString/GrDestroyGString with
+ * GSKT_LEAVE_DATA close the stream but keep the VM block (gsBlock) for the
+ * transfer item. If creating it fails, the image is silently left out. */
+    gstate = GrCreateGString(s->vmf, GST_VMEM, &gsBlock);
+    if (!gstate) return;
+    GrSaveState(gstate);
+    GrSaveTransform(gstate);
+    GrSetGStringBounds(gstate, 0, 0, tw, th);
+    GrSetClipRect(gstate, PCT_REPLACE, 0, 0, tw, th);
+    if (tw != img->bmW || th != img->bmH)
+        GrApplyScale(gstate,
+            (WWFixedAsDWord)(((dword)tw << 16) / (dword)img->bmW),
+            (WWFixedAsDWord)(((dword)th << 16) / (dword)img->bmH));
+    GrDrawHugeBitmap(gstate, 0, 0, s->vmf, img->bitmap);
+    GrRestoreTransform(gstate);
+    GrRestoreState(gstate);
+    GrEndGString(gstate);
+    GrDestroyGString(gstate, 0, GSKT_LEAVE_DATA);
+/* VisTextGraphic describes the graphic in the text: type GString, identity matrix
+ * (the scale is already in the GString), VM chain to the GString block and the
+ * target size in points, which GeoWrite needs for line height and wrapping.
+ * MSG_VIS_TEXT_REPLACE_WITH_GRAPHIC with an empty range (curPos, curPos) does not
+ * replace anything but inserts a C_GRAPHIC character, so advance curPos by 1. */
+    memset(&vtg, 0, sizeof(VisTextGraphic));
+    vtg.VTG_type = VTGT_GSTRING;
+    vtg.VTG_flags = 0;
+    vtg.VTG_data.VTGD_gstring.VTGG_tmatrix.TM_e11.WWF_int = 1;
+    vtg.VTG_data.VTGD_gstring.VTGG_tmatrix.TM_e22.WWF_int = 1;
+    vtg.VTG_vmChain = VMCHAIN_MAKE_FROM_VM_BLOCK(gsBlock);
+    vtg.VTG_size.XYS_width = tw;
+    vtg.VTG_size.XYS_height = th;
+    @call s->textObj::MSG_VIS_TEXT_REPLACE_WITH_GRAPHIC(
+        vtg, s->vmf, 0, s->curPos, s->curPos);
+    s->curPos++;
+}
+
+/* Image event of the scanner, used in both passes. In the pre-scan
+ * (collectImages=1) the image is only added to the list (rid and desired size,
+ * bitmap still 0); more than DOCX_MAX_IMAGES are dropped. In the main pass the
+ * next list entry is inserted if it could be decoded; other images are silently
+ * left out and the text goes on without them. The order is the same in both
+ * passes, hence the running imageIndex. */
+void DocxHostImage(const char *rid, int widthPt, int heightPt)
+{
+    if (collectImages) {
+        DocxImage *img;
+        if (imageCount >= DOCX_MAX_IMAGES) return;
+        img = &images[imageCount++];
+        memset(img, 0, sizeof(DocxImage));
+        strncpy(img->rid, rid, sizeof(img->rid) - 1);
+        img->wantW = widthPt;
+        img->wantH = heightPt;
+    } else {
+        DocxImage *img;
+        if (imageIndex >= imageCount) return;
+        img = &images[imageIndex++];
+        if (img->bitmap) InsertImage(&sinkGlobal, img);
+        /* not decoded (EMF/WMF/external/error): silently leave out */
+    }
+}
+
+/* --- Extract an image from the ZIP and decode it --- */
+
+/* Convert a target from rels to a ZIP path: "media/image1.png" ->
+ * "word/media/image1.png", "/word/media/x" -> "word/media/x", "../x" -> "x".
+ * Returns 0 for external targets (http:, file: ...). */
+/* Convert the target of a relationship to a ZIP path. Relationships in
+ * word/_rels/document.xml.rels are relative to word/, a leading '/' means
+ * absolute within the package, "../x" leads out of word/ (see the examples
+ * above). External targets give 0 and are skipped, because the import does not
+ * load files from outside. Returns 1 and the path in out (limited to outSize), or
+ * 0. */
+int ResolveMediaPath(const char *target, char *out, int outSize)
+{
+    const char *p = target;
+    if (strstr(p, "://") || !strncmp(p, "file:", 5)) return 0;
+    if (p[0] == '/') p++;
+    else if (!strncmp(p, "../", 3)) p += 3;
+    else {
+        strncpy(out, "word/", outSize - 1);
+        out[outSize - 1] = 0;
+        strncat(out, p, outSize - strlen(out) - 1);
+        return 1;
+    }
+    strncpy(out, p, outSize - 1);
+    out[outSize - 1] = 0;
+    return 1;
+}
+
+/* Check the extension, ignoring upper/lower case. ext is passed in lower case.
+ * DecodeImages uses this to decide whether an image is PNG/JPEG (decode) or
+ * something else (skip). This goes by the extension, not by the content; a file
+ * with a wrong name would be rejected by the decoder and the image would be
+ * missing. */
+int HasExtension(const char *path, const char *ext)
+{
+    int lp = strlen(path), le = strlen(ext), i;
+    if (lp < le) return 0;
+    for (i = 0; i < le; i++) {
+        char a = path[lp - le + i], b = ext[i];
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
+/* Write a ZIP entry to a temporary file. Returns the FileHandle or 0, tempPath
+ * contains the full path afterwards (for deleting it). */
+/* Write a ZIP entry (the image) to a temporary file, because pnglib/ijgjpeg read
+ * from a file and not from the MiniZip stream. Returns the open FileHandle
+ * (rewound to the start) or 0; tempPath contains the full path so that the caller
+ * can delete the file after decoding. Open the entry, build a path in the
+ * temporary directory (SP_TEMP_FILES; pathSize-14 leaves space for the file name
+ * appended by FileCreateTempFile), create the file for exclusive reading/writing,
+ * copy it block by block, close the entry, rewind. If less is written than was
+ * read, the loop stops; the decoder then gets an incomplete file and reports an
+ * error. oldIndex >= 0: not from the ZIP but image oldIndex of an old DOC file
+ * (docold.c); entry is not used then. */
+FileHandle ExtractToTemp(const char *entry, int oldIndex, char *tempPath, int pathSize)
+{
+    static unsigned char buf[1024];
+    char *p = tempPath;
+    FileHandle fh;
+    dword done = 0;
+    int n;
+    if (oldIndex < 0 && !OpenZipEntry(entry)) return 0;
+    tempPath[0] = 0;
+    FileConstructFullPath(&p, pathSize - 14, SP_TEMP_FILES, "", TRUE);
+    fh = FileCreateTempFile(tempPath,
+        FILE_CREATE_ONLY | FCF_NATIVE | FILE_ACCESS_RW | FILE_DENY_RW, 0);
+    if (!fh) { CloseZipEntry(); return 0; }
+    for (;;) {
+        n = oldIndex < 0 ? UnzReadCurrentFile(zipGlobal.desc, buf, sizeof(buf))
+                         : DocOldImageRead(oldIndex, done, buf, sizeof(buf));
+        if (n <= 0) break;
+        if (FileWrite(fh, buf, n, FALSE) != n) break;
+        done += n;
+    }
+    CloseZipEntry();
+    FilePos(fh, FILE_POS_START, 0);
+    return fh;
+}
+
+/* Decode a PNG: pngImportConvertFile (pnglib) reads the temporary file and
+ * creates a HugeBitmap in the transfer VM file; returns its VM block or 0 after
+ * an error. GEOS text graphics have no alpha channel; transparency is mapped to
+ * white by a threshold (PNG_AT_TRESHOLD, 128): translucent pixels become white,
+ * opaque ones stay. */
+VMBlockHandle DecodePng(FileHandle fh, VMFileHandle vmf)
+{
+    pngAlphaTransformData alpha;
+    alpha.method = PNG_AT_TRESHOLD;
+    alpha.alphaThreshold = 128;
+    alpha.blendColor.RGB_red = 255;
+    alpha.blendColor.RGB_green = 255;
+    alpha.blendColor.RGB_blue = 255;
+    return pngImportConvertFile(fh, vmf, &alpha);
+}
+
+/* JPEG as in Library/Breadbox/Impex/JPEG/Xlat/impjpeg.goc. set_error_handler
+ * (manager.asm, fixed segment) catches errors of ijgjpeg, otherwise a damaged
+ * JPEG would bring down the system by a FatalError. Static variables, because the
+ * error return discards registers. */
+/* Decode a JPEG as in the JPEG translator (see above). ijgjpeg does not report
+ * errors by a return value but jumps back via set_error_handler to the point
+ * where that was called. That is why jpegInfile/jpegBitmap and the ijgjpeg
+ * structures are static: the jump discards register contents, so local variables
+ * would be unreliable afterwards. */
+extern word set_error_handler(word *context);
+static FILE *jpegInfile;
+static VMBlockHandle jpegBitmap;
+#define JPEG_MAX_WIDTH 1200     /* pixels per line after scaling down */
+
+/* wantW is the display width in points (0 = unknown). Images with more than twice
+ * as many pixels are scaled down while reading: photos in Word often have a
+ * multiple of that, and a 24-bit bitmap of 900 x 600 already takes 1.6 MBytes.
+ * Eight of them were enough to make GeoWrite give up with "Document too big". */
+VMBlockHandle DecodeJpeg(FileHandle fh, VMFileHandle vmf, int wantW)
+{
+    static struct jpeg_decompress_struct cinfo;
+    static struct jpeg_error_mgr jerr;
+    JSAMPARRAY buffer;
+    static word sum[JPEG_MAX_WIDTH * 3];
+    int rowStride, maxW, step, outW, outH, comps, row, x, i, n;
+    GStateHandle bmstate;
+    byte *in, *out;
+    word errorContext = 0;
+    void *lineptr;
+    word size;
+
+    jpegInfile = fdopen(fh, "r");
+    jpegBitmap = 0;
+    if (!jpegInfile) return 0;
+    cinfo.err = jpeg_std_error(&jerr);
+/* On the first pass set_error_handler sets the handler and returns 0, and the
+ * import goes on. Two errors return a different value and end up in the same
+ * cleanup branch: 1 means out of memory when allocating the error context (null
+ * handle; cinfo has not been created yet and is not touched here), and -1 means
+ * that ijgjpeg has jumped back here after a decoding error and cinfo has already
+ * been destroyed. In both cases only free the context (if any), close the file
+ * and return 0 - the image is skipped, the text stays. */
+    if (set_error_handler(&errorContext)) {
+        /* ijgjpeg error: cinfo has already been destroyed (JERROR.c) */
+        if (errorContext) MemFree(errorContext);
+        fdclose(jpegInfile);
+        jpegInfile = 0;
+        return 0;
+    }
+    jpeg_set_error_handler_context((j_common_ptr)&cinfo, errorContext);
+    jpeg_create_decompress(&cinfo);
+    jpeg_stdio_src(&cinfo, jpegInfile);
+    (void)jpeg_read_header(&cinfo, TRUE);
+    /* Colour as RGB, greyscale as such: ijgjpeg cannot convert grey to RGB, this is
+     * done below */
+    if (cinfo.jpeg_color_space != JCS_GRAYSCALE)
+        cinfo.out_color_space = JCS_RGB;
+    cinfo.scale_num = 1;
+    cinfo.scale_denom = 1;
+    /* only for huge images, whose line does not fit into 32 KBytes otherwise */
+    while (cinfo.image_width / cinfo.scale_denom > 10000 &&
+           cinfo.scale_denom < 8)
+        cinfo.scale_denom *= 2;
+    (void)jpeg_start_decompress(&cinfo);
+    comps = cinfo.output_components;
+/* Determine the reduction: step x step pixels of the file are averaged to one.
+ * The scaling built into ijgjpeg (scale_denom) gives wrong colours in light and
+ * dark areas and is only used as a last resort (see above). step is at most 16,
+ * otherwise the 16-bit sum overflows (16 * 16 * 255 = 65280). */
+    maxW = wantW > 0 && wantW < JPEG_MAX_WIDTH / 2 ? wantW * 2 : JPEG_MAX_WIDTH;
+    if (maxW < 32) maxW = 32;
+    step = (int)((cinfo.output_width + maxW - 1) / maxW);
+    if (step < 1) step = 1;
+    if (step > 16) step = 16;
+    outW = (int)(cinfo.output_width / step);
+    outH = (int)(cinfo.output_height / step);
+    if (outW > JPEG_MAX_WIDTH) outW = JPEG_MAX_WIDTH;
+    if (outW < 1) outW = 1;     /* very narrow images */
+    if (outH < 1) outH = 1;
+    jpegBitmap = GrCreateBitmap(BMF_24BIT | BMT_COMPLEX,
+        outW, outH, vmf, 0, &bmstate);
+    GrDestroyBitmap(bmstate, BMD_LEAVE_DATA);
+    rowStride = cinfo.output_width * comps;
+    buffer = MCALL4(alloc_sarray, cinfo.mem,
+                    (j_common_ptr)&cinfo, JPOOL_IMAGE, rowStride, 1);
+/* For each bitmap line read step lines of the file and add them up in sum (three
+ * sums per pixel: red, green, blue; for greyscale three times the same value).
+ * Then lock the line of the HugeBitmap, store the averages, mark it dirty and
+ * unlock it. The GState of GrCreateBitmap was destroyed right away above
+ * (BMD_LEAVE_DATA), only the data are needed. */
+    for (row = 0; row < outH; row++) {
+        memset(sum, 0, outW * 3 * sizeof(word));
+        for (n = 0; n < step && cinfo.output_scanline < cinfo.output_height; n++) {
+            (void)jpeg_read_scanlines(&cinfo, buffer, 1);
+            in = (byte *)buffer[0];
+            for (x = 0; x < outW; x++) {
+                word *q = sum + 3 * x;
+                for (i = 0; i < step; i++, in += comps) {
+                    q[0] += in[0];
+                    q[1] += in[comps == 3 ? 1 : 0];
+                    q[2] += in[comps == 3 ? 2 : 0];
+                }
+            }
+        }
+        if (!n) break;
+        HugeArrayLock(vmf, jpegBitmap, (dword)row, &lineptr, &size);
+        out = (byte *)lineptr;
+        for (x = 0; x < outW * 3 && x < (int)size; x++)
+            out[x] = (byte)(sum[x] / (word)(n * step));
+        HugeArrayDirty(lineptr);
+        HugeArrayUnlock(lineptr);
+    }
+    /* read the remaining lines (height not divisible by step), jpeg_finish_decompress
+     * requires it */
+    while (cinfo.output_scanline < cinfo.output_height)
+        (void)jpeg_read_scanlines(&cinfo, buffer, 1);
+    (void)jpeg_finish_decompress(&cinfo);
+    jpeg_set_error_handler_context((j_common_ptr)&cinfo, 0);
+    jpeg_destroy_decompress(&cinfo);
+    fdclose(jpegInfile);
+    jpegInfile = 0;
+    return jpegBitmap;
+}
+
+/* Decode all images collected in the pre-scan before the main pass inserts them.
+ * For each image: resolve the relationship, build the path in the ZIP, only
+ * accept PNG/JPEG (there are no decoders for other formats here), extract to a
+ * temporary file, decode, close and delete the file. Remember the bitmap
+ * dimensions; 0 counts as an error and the image is discarded. An error only
+ * drops this image (continue), never the whole import. An rid "#n" is image n of
+ * an old DOC file; docold.c knows its type, there is no extension. entry/tempPath
+ * are static because they are too large for the stack. */
+void DecodeImages(VMFileHandle vmf)
+{
+    static char entry[128];
+    static char tempPath[128];
+    int i;
+    for (i = 0; i < imageCount; i++) {
+        DocxImage *img = &images[i];
+        const char *target;
+        FileHandle fh;
+        XYValueAsDWord xy;
+        int oldIndex = -1, isPng;
+        img->bitmap = 0;
+        if (img->rid[0] == '#') {
+            const char *p = img->rid + 1;
+            for (oldIndex = 0; *p; p++) oldIndex = oldIndex * 10 + *p - '0';
+            isPng = DocOldImageKind(oldIndex) == DOCOLD_PIC_PNG;
+        } else {
+            target = FindRelTarget(img->rid);
+            if (!target) continue;
+            if (!ResolveMediaPath(target, entry, sizeof(entry))) continue;
+            isPng = HasExtension(entry, ".png");
+            if (!isPng && !HasExtension(entry, ".jpg") &&
+                !HasExtension(entry, ".jpeg") && !HasExtension(entry, ".jfif"))
+                continue;   /* EMF/WMF/GIF/BMP/TIFF: skip */
+        }
+        fh = ExtractToTemp(entry, oldIndex, tempPath, sizeof(tempPath));
+        if (!fh) continue;
+        img->bitmap = isPng ?
+            DecodePng(fh, vmf) : DecodeJpeg(fh, vmf, img->wantW);
+        FileClose(fh, FALSE);
+        FileDelete(tempPath);
+        if (img->bitmap) {
+            xy = GrGetHugeBitmapSize(vmf, img->bitmap);
+            img->bmW = DWORD_X(xy);
+            img->bmH = DWORD_Y(xy);
+            if (img->bmW <= 0 || img->bmH <= 0) img->bitmap = 0;
+        }
+    }
+}
+
+/* --- File detection: PK\x03\x04 + word/document.xml (as opposed to ODT), D0 CF
+ * 11 E0 + stream WordDocument (old DOC) --- */
+/* File detection for Impex: is this a Word document? Returns FMT_DOCX or FMT_DOC
+ * (numbers of the formats in the InfoResource in manager.asm), or NO_IDEA_FORMAT
+ * = no, then Impex asks the next translator. The content is checked, not the
+ * extension: first the ZIP signature PK\x03\x04, then whether the ZIP contains
+ * word/document.xml. This distinguishes DOCX from ODT. Genuine old .doc files
+ * start with D0 CF 11 E0, but so do old Excel files, so docold.c also checks the
+ * content; it rejects Word 6/95 and files with a password. A DOCX with the DOS
+ * extension .DOC is recognised as DOCX. The file position is set to 0 at the
+ * beginning and at the end, so that the caller finds the file unchanged. */
+#define FMT_DOCX 0
+#define FMT_DOC  1
+sword _pascal GetFormat(FileHandle fh)
+{
+    unsigned char magic[4];
+    MemHandle desc;
+    word format = NO_IDEA_FORMAT;
+
+    magic[0] = 0;               /* in case the file is too short */
+
+    FilePos(fh, FILE_POS_START, 0);
+    if (FileRead(fh, magic, 4, FALSE) == 4 &&
+        magic[0] == 'P' && magic[1] == 'K' && magic[2] == 3 && magic[3] == 4) {
+        FilePos(fh, FILE_POS_START, 0);
+        if (UnzInitUnzDesc(fh, &desc) == UNZ_OK) {
+            if (UnzLocateFile(desc, "word/document.xml", 1) == UNZ_OK)
+                format = FMT_DOCX;
+            UnzDestroyUnzDesc(desc);
+        }
+    } else if (magic[0] == 0xD0 && magic[1] == 0xCF &&
+               magic[2] == 0x11 && magic[3] == 0xE0) {
+        if (OpenOldDoc(fh, 1) == DOCOLD_OK) {
+            DocOldClose();
+            format = FMT_DOC;
+        }
+    }
+    FilePos(fh, FILE_POS_START, 0);
+    return format;
+}
+
+
+/* Link the graphic chains into the tree of the transfer header.
+ * TextFinishWithClipboardObject only refers to the blocks of the clipboard object
+ * directly; when the transfer item is copied to the GeoWrite document
+ * (VMCopyVMChain along the header tree), the GString blocks of the graphics would
+ * not be copied, and TT_RelocateGraphics would overwrite VTG_vmChain from the
+ * (empty) fix-up table behind the header -> empty image areas.
+ * MSG_VIS_TEXT_CREATE_TRANSFER_FORMAT does the linking in CopyTransferElement
+ * (taRunTrans.asm); here it is done afterwards for each graphic element in array
+ * order in the same way: increment VMCT_count, write the chain to VMCT_offset +
+ * (count-1)*4, enlarge the header if necessary. */
+/* Link the GString blocks of all inserted graphics into the tree of the transfer
+ * header, see above. Two steps: first read the VM chains of all valid graphic
+ * elements from the element array (chains, static because of the stack), then
+ * append them to the fix-up table behind the header and enlarge the header if
+ * necessary. VM locks are only held briefly, and blocks are marked dirty when
+ * written. */
+void LinkGraphicsIntoTransfer(VMFileHandle vmf, VMBlockHandle headerBlock)
+{
+    MemHandle mh, emh;
+    TextTransferBlockHeader *ttbh;
+    VMBlockHandle elemBlock;
+    char *base, *chunk;
+    ChunkArrayHeader *cah;
+    int i, count, elemSize;
+    static VMChain chains[DOCX_MAX_IMAGES];
+    int nChains = 0;
+
+    ttbh = VMLock(vmf, headerBlock, &mh);
+    elemBlock = VMCHAIN_GET_VM_BLOCK(ttbh->TTBH_graphicElements);
+    VMUnlock(mh);
+    if (!elemBlock) return;
+
+    base = VMLock(vmf, elemBlock, &emh);
+    chunk = base + *(word *)(base + VM_ELEMENT_ARRAY_CHUNK);
+    cah = (ChunkArrayHeader *)chunk;
+    count = cah->CAH_count;
+    elemSize = cah->CAH_elementSize;
+/* Go through the graphic elements. The array is in a chunk;
+ * CAH_offset/CAH_elementSize give position and size of the elements. Free
+ * elements (high byte of the reference count 0xFF) have no fix-up entry and are
+ * skipped, exactly as in CopyTransferElement (taRunTrans.asm). */
+    for (i = 0; i < count && nChains < DOCX_MAX_IMAGES; i++) {
+        VisTextGraphic *g = (VisTextGraphic *)
+            (chunk + cah->CAH_offset + i * elemSize);
+        if ((byte)g->VTG_meta.REH_refCount.WAAH_high == 0xFF)
+            continue;           /* free element: no fix-up entry */
+        chains[nChains++] = g->VTG_vmChain;
+    }
+    VMUnlock(emh);
+/* No graphics: nothing to link, header unchanged. Otherwise for each chain:
+ * increment VMCT_count, calculate the required header size, enlarge the header by
+ * MemReAlloc if it is too small (HAF_NO_ERR: does not return when out of memory)
+ * and write the chain to the new last entry of the table. */
+    if (!nChains) return;
+
+    ttbh = VMLock(vmf, headerBlock, &mh);
+    for (i = 0; i < nChains; i++) {
+        word need;
+        ttbh->TTBH_meta.VMCT_count++;
+        need = ttbh->TTBH_meta.VMCT_offset +
+               ttbh->TTBH_meta.VMCT_count * sizeof(VMChain);
+        if (need > MemGetInfo(mh, MGIT_SIZE)) {
+            /* MemReAlloc returns the handle, not the address; the block may move, so
+             * dereference it again */
+            MemReAlloc(mh, need, HAF_NO_ERR);
+            ttbh = (TextTransferBlockHeader *)MemDeref(mh);
+        }
+        *(VMChain *)((char *)ttbh + need - sizeof(VMChain)) = chains[i];
+    }
+    VMDirty(mh);
+    VMUnlock(mh);
+}
+
+/* Page layout as in the RTF translator (GeoWrite expects it in the transfer item) */
+/* Put a default page layout into the transfer item like the RTF translator does;
+ * GeoWrite expects it there. defInfo describes letter portrait (12240/20 x
+ * 15840/20 points, the numbers are twips) with margins; <<3 converts points to
+ * 1/8 pt, the unit used for margins in GEOS. The margins are those of the RTF
+ * translator. The block is created in the VM file, filled with defInfo and
+ * entered into the transfer header as TTBH_pageSetup. */
+void AddPageLayout(VMFileHandle vmf, VMBlockHandle bh)
+{
+    static PageSetupInfo defInfo = {
+        {0}, {12240/20, 15840/20},
+        {(PO_PORTRAIT * PLP_ORIENTATION) | PT_PAPER},
+        1, 720/20 << 3, 0, 1800/20 << 3, 1800/20 << 3,
+        1440/20 << 3, 1440/20 << 3
+    };
+    VMBlockHandle h;
+    MemHandle mh;
+    TextTransferBlockHeader *ttbh;
+    PageSetupInfo *psi;
+    h = VMAlloc(vmf, sizeof(PageSetupInfo), 0);
+    psi = VMLock(vmf, h, &mh);
+    VMDirty(mh);
+    memcpy(psi, &defInfo, sizeof(PageSetupInfo));
+    VMUnlock(mh);
+    ttbh = VMLock(vmf, bh, &mh);
+    ttbh->TTBH_pageSetup = VMCHAIN_MAKE_FROM_VM_BLOCK(h);
+    VMDirty(mh);
+    VMUnlock(mh);
+}
+
+/* Steps 1 to 5 for DOCX: UnzInitUnzDesc opens the file as a ZIP, then the entries
+ * are read one after the other. ImportProcedure has already prepared the sink.
+ * Returns 0 = ok; the caller discards the text object after an error. */
+int ImportDocx(ImportFrame *ieb)
+{
+    int rc;
+    if (UnzInitUnzDesc(ieb->IF_sourceFile, &zipGlobal.desc) != UNZ_OK) {
+        return 1;
+    }
+    /* 1. relationships, 2. colours of the styles and numbering (all optional) */
+    if (OpenZipEntry("word/_rels/document.xml.rels")) DocxScanRels();
+    CloseZipEntry();
+    DocxResetStyles();
+    if (OpenZipEntry("word/styles.xml")) DocxScanStyles();
+    CloseZipEntry();
+    DocxResetNumbering();
+    if (OpenZipEntry("word/numbering.xml")) DocxScanNumbering();
+    CloseZipEntry();
+
+    /* 3. pre-scan: only collect images, 4. decode them */
+/* Steps 3 and 4: document.xml is first scanned for image events only
+ * (DocxScanDocument(1)), because MiniZip cannot switch to word/media/... while
+ * reading. DecodeImages decodes the images once the entry has been closed. If
+ * word/document.xml is missing or the scanner reports an error (rc != 0), the
+ * import is aborted. */
+    collectImages = 1;
+    if (!OpenZipEntry("word/document.xml")) {
+        UnzDestroyUnzDesc(zipGlobal.desc);
+        return 1;
+    }
+    rc = DocxScanDocument(1);
+    CloseZipEntry();
+    if (rc == 0) DecodeImages(ieb->IF_transferVMFile);
+
+    /* 5. main pass: text + images */
+/* Step 5: document.xml is opened a second time and read completely
+ * (DocxScanDocument(0)): text, paragraphs, lists, tables and the image events in
+ * the same order as in the pre-scan, so that DocxHostImage inserts the decoded
+ * images one after the other. The ZIP descriptor is destroyed afterwards in any
+ * case. */
+    collectImages = 0;
+    if (rc == 0) {
+        if (!OpenZipEntry("word/document.xml")) rc = 1;
+        else {
+            rc = DocxScanDocument(0);
+            CloseZipEntry();
+        }
+    }
+    UnzDestroyUnzDesc(zipGlobal.desc);
+    return rc;
+}
+
+/* Steps 1 to 5 for an old DOC file, the counterpart of ImportDocx: open the file
+ * (styles, lists), collect and decode the images, then write text and images to
+ * the sink. Returns 0 = ok. */
+int ImportOldDoc(ImportFrame *ieb)
+{
+    if (OpenOldDoc(ieb->IF_sourceFile, 0) != DOCOLD_OK) return 1;
+    collectImages = 1;
+    DocOldScan(1);
+    DecodeImages(ieb->IF_transferVMFile);
+    collectImages = 0;
+    DocOldScan(0);
+    DocOldClose();
+    return 0;
+}
+
+/* The import itself, called by Impex via TransImport (manager.asm). Input is ieb
+ * with source file and transfer VM file, output *vmc with the VM chain of the
+ * complete transfer item and a return value: TE_NO_ERROR plus CIF_TEXT in the
+ * high word, or a TE_... error code. Check the format again (GetFormat), create a
+ * clipboard text object with multiple character/paragraph formats and graphics
+ * (TextAllocClipboardObject), reset the state, read the file (ImportDocx or
+ * ImportOldDoc), finish the transfer item. After an error the text object is
+ * discarded by TCO_RETURN_NOTHING, so that no incomplete transfer item remains. */
+dword _pascal _export ImportProcedure(ImportFrame *ieb, VMChain *vmc)
+{
+    optr textObj;
+    VMBlockHandle transferItem;
+    int rc;
+    sword format = GetFormat(ieb->IF_sourceFile);
+    if (format != FMT_DOCX && format != FMT_DOC)
+        return TE_IMPORT_ERROR;
+
+/* Create the clipboard text object. It is the target of the DocxHost... callbacks
+ * and is finally turned into a transfer item by TextFinishWithClipboardObject,
+ * which GeoWrite treats like pasted text. The flags allow multiple character and
+ * paragraph formats and graphics; without VTSF_GRAPHICS no images could be
+ * inserted. */
+    textObj = TextAllocClipboardObject(ieb->IF_transferVMFile,
+        VTSF_MULTIPLE_CHAR_ATTRS | VTSF_MULTIPLE_PARA_ATTRS |
+        VTSF_GRAPHICS, 0);
+    if (!textObj) return TE_ERROR;
+
+/* Reset the state for this import: ZIP context, sink (text object, VM file, first
+ * paragraph), relationships and image list. This matters because the library may
+ * stay loaded and a second import would see remains of the first one. Then
+ * ImportDocx or ImportOldDoc reads the file into the sink. */
+    memset(&zipGlobal, 0, sizeof(zipGlobal));
+    memset(&sinkGlobal, 0, sizeof(sinkGlobal));
+    sinkGlobal.textObj = textObj;
+    sinkGlobal.vmf = ieb->IF_transferVMFile;
+    sinkGlobal.firstPara = 1;
+    relCount = 0;
+    imageCount = 0;
+    imageIndex = 0;
+
+    rc = format == FMT_DOC ? ImportOldDoc(ieb) : ImportDocx(ieb);
+    if (rc != 0) {
+        TextFinishWithClipboardObject(textObj, TCO_RETURN_NOTHING,
+            HandleToOptr(GeodeGetProcessHandle()), "");
+        return TE_IMPORT_ERROR;
+    }
+/* Turn the text object into a transfer item (TCO_RETURN_TRANSFER_FORMAT), add the
+ * page layout, link the graphic chains (LinkGraphicsIntoTransfer, otherwise empty
+ * image areas in GeoWrite) and return the VM chain to Impex. TE_NO_ERROR plus
+ * CIF_TEXT in the high word means success, the content is text. */
+    transferItem = TextFinishWithClipboardObject(textObj,
+        TCO_RETURN_TRANSFER_FORMAT,
+        HandleToOptr(GeodeGetProcessHandle()), "");
+    AddPageLayout(ieb->IF_transferVMFile, transferItem);
+    LinkGraphicsIntoTransfer(ieb->IF_transferVMFile, transferItem);
+    *vmc = VMCHAIN_MAKE_FROM_VM_BLOCK(transferItem);
+    return TE_NO_ERROR + (((dword)CIF_TEXT) << 16);
+}

@@ -1,0 +1,939 @@
+/*
+ * Copyright 2026 JMGeithain
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/* Overview: this file is the GEOS side of the import. It knows Impex, MiniZip,
+ * the clipboard text object and the image decoders; everything about XML is in
+ * odtscan.c, which is included below (one compilation unit, because function
+ * pointers across the GOC/C boundary hang). Import (ImportProcedure at the end of
+ * the file):
+ * 1. GetFormat checks by the content whether it really is an ODT.
+ * 2. An empty text object is created in the transfer VM file.
+ * 3. styles.xml is scanned (collect the named styles).
+ * 4. A pre-scan of content.xml only collects the image events; then all images
+ *    are extracted and decoded while MiniZip is still free to move around in the
+ *    ZIP.
+ * 5. Main pass of content.xml: the scanner reports paragraphs, text runs and
+ *    images to the OdtHost* functions here, which write them to the text object
+ *    (sink).
+ * 6. Finish the text object, attach the graphic chains to the transfer header,
+ *    add the page layout and return the transfer item to Impex.
+ * The state is in three global structures: zipGlobal (read position in the ZIP),
+ * imageGlobal (decoded images in pre-scan order) and sinkGlobal (write position
+ * in the text object). The style tables are in odtscan.c. */
+/* ODT import for GeoWrite (FreeGEOS) - connection to Impex. Based on the DOCX,
+ * RTF, PNG and JPEG translators. Scanner core: odtscan.c.
+ *
+ * Images: a pre-scan of content.xml collects the image events (OdtHostImageRef),
+ * because MiniZip cannot switch to Pictures/* during the main pass. Each image is
+ * extracted to a temporary file and decoded by pnglib (PNG) or ijgjpeg (JPEG) to
+ * a bitmap in the transfer VM file; the main pass inserts the bitmaps one after
+ * the other as inline graphics (GString). Other formats (SVG/EMF/WMF/GIF ...) are
+ * skipped. At most ODT_MAX_IMAGES images. */
+/* @include is for GOC headers (GEOS objects, clipboard, Impex), #include for
+ * normal C headers. odtscan.h is the interface to the scanner; unzip.h further
+ * below declares the MiniZip functions. */
+@include <stdapp.goh>
+@include <Objects/clipbrd.goh>
+@include <impex.goh>
+#include <vm.h>
+#include <graphics.h>
+#include <gstring.h>
+#include <hugearr.h>
+#include <chunkarr.h>
+#include <pnglib.h>
+#include <jpeglib.h>
+#include <Ansi/string.h>
+#include <Ansi/stdio.h>
+#include "odtscan.h"
+/* Include the scanner directly: function pointers across the GOC/C boundary hang */
+
+/* --- MiniZip (Library/Breadbox/MiniZip), reading as a stream ---
+ * Signatures from CInclude/unzip.h (based on MemHandle, like GeoZip). */
+#include <unzip.h>
+
+
+
+/* The scanner is included as source instead of being linked as an object of its
+ * own: calls through function pointers hang in GOC, and direct calls from
+ * odtscan.c to the OdtHost* functions here only work reliably within one
+ * compilation unit. */
+#include "odtscan.c"
+
+/* Maximum number of images per document: a fixed array. Further images are
+ * ignored in the pre-scan; the main pass does not count them either (imageNext
+ * only runs up to imageCount), so both stay in step. */
+#define ODT_MAX_IMAGES 32
+
+/* ZIP read context: desc is the MiniZip handle of the ODT file, buf/pos/len a
+ * small buffer. UnzReadCurrentFile supplies blocks, but the scanner asks for
+ * single bytes. */
+typedef struct {
+    MemHandle desc;
+    unsigned char buf[1024];
+    int pos, len;
+} ZipCtx;
+
+static ZipCtx zipGlobal;
+/* Byte source of the scanner (see odtscan.h): returns the next byte of the open
+ * ZIP entry or -1 at the end. If the buffer is empty, the next block is fetched;
+ * 0 or an error code (<= 0) from MiniZip counts as the end of the stream, so a
+ * read error in the middle of the file looks like a normal end. ImportProcedure
+ * decides which entry is open (styles.xml or content.xml). */
+int OdtHostReadByte(void)
+{
+    ZipCtx *z = &zipGlobal;
+    if (z->pos >= z->len) {
+        z->len = UnzReadCurrentFile(z->desc, z->buf, sizeof(z->buf));
+        z->pos = 0;
+        if (z->len <= 0) return -1;
+    }
+    return z->buf[z->pos++];
+}
+
+/* --- Decoded images (pre-scan) --- */
+/* An image reported in the pre-scan: href is its ZIP path (e.g.
+ * Pictures/Bild1.png, percent encoding already resolved by the scanner), block
+ * the decoded bitmap in the transfer VM file (0 = not supported or damaged) and
+ * bmWidth/bmHeight its dimensions in pixels. The order in the array is that in
+ * the document; the main pass uses up the entries one after the other. href is
+ * limited to 127 characters; longer paths are truncated and not found when
+ * extracting (the image is missing). */
+typedef struct {
+    VMBlockHandle block;     /* bitmap in the transfer VM file, 0 = error */
+    word bmWidth, bmHeight;  /* bitmap dimensions in pixels */
+    int wantW;               /* display width in points, 0 = unknown */
+    char href[128];          /* ZIP path from the pre-scan */
+} OdtImage;
+
+/* Image table and counters: imageCount = reported in the pre-scan, imageNext =
+ * already used in the main pass. transferVMF is the VM file of the transfer item,
+ * which holds text object and bitmaps; it is set in ImportProcedure. */
+static OdtImage imageGlobal[ODT_MAX_IMAGES];
+static int imageCount;       /* images reported in the pre-scan */
+static int imageNext;        /* next image in the main pass */
+static VMFileHandle transferVMF;
+
+/* Read the bitmap dimensions. The VM block is a huge array; its directory starts
+ * with HugeArrayDirectory, followed by the CBitmap header (EditableBitmap, see
+ * CInclude/htmldrv.h). A direct VMLock + Bitmap* reads wrong values! */
+/* Header of a bitmap VM block: first the huge array directory, then the CBitmap
+ * header. This structure only describes the start of the block. */
+typedef struct {
+    HugeArrayDirectory EB_header;
+    CBitmap EB_bm;
+} OdtEditableBitmapHead;
+
+/* Read the pixel dimensions of a decoded bitmap into w/h (0/0 if there is no
+ * block). HugeArrayLockDir locks the directory of the huge array and returns a
+ * pointer to the start of the block; HugeArrayUnlockDir unlocks it again. See
+ * above for why the detour through the directory is necessary. */
+void ReadBitmapSize(VMBlockHandle block, word *w, word *h)
+{
+    OdtEditableBitmapHead *head;
+    *w = *h = 0;
+    if (!block) return;
+    HugeArrayLockDir(transferVMF, block, (void **)&head);
+    if (head) {
+        *w = head->EB_bm.CB_simple.B_width;
+        *h = head->EB_bm.CB_simple.B_height;
+        HugeArrayUnlockDir(head);
+    }
+}
+
+/* Decode a JPEG with ijgjpeg (based on impjpeg.goc of the JPEG translator,
+ * extended to greyscale). */
+/* set_error_handler is in manager.asm (fixed resource) and is declared as a C
+ * function here. It saves the registers for the error return of the JPEG library
+ * and writes a context handle to the given variable. */
+extern word set_error_handler(word *context);
+/* Decode a JPEG from a temporary file to a bitmap in the transfer VM file;
+ * returns the VM block or 0 after an error. The file is closed here (fdclose),
+ * the caller must not use fh afterwards. As in the JPEG translator: rewind the
+ * file, open it as a C stream (fdopen), connect the error handling of ijgjpeg to
+ * our context, read the header, create the bitmap, then decode line by line and
+ * copy the lines to the huge array of the bitmap. The large structures are static
+ * because the GEOS stack is small; so they must not be used recursively or by two
+ * imports at the same time. */
+/* wantW is the display width in points (0 = unknown). Images with more than twice
+ * as many pixels are scaled down while reading: photos often have a multiple of
+ * that, and a 24-bit bitmap of 900 x 600 already takes 1.6 MBytes. A few of them
+ * are enough to make GeoWrite give up with "Document too big". */
+#define JPEG_MAX_WIDTH 1200     /* pixels per line after scaling down */
+VMBlockHandle DecodeJpeg(FileHandle fh, int wantW)
+{
+    /* Large structures are static: the GEOS stack is small. */
+    static struct jpeg_decompress_struct cinfo;
+    static struct jpeg_error_mgr jerr;
+    FILE *infile;
+    JSAMPARRAY buffer;
+    VMBlockHandle bmblock = 0;
+    GStateHandle bmstate;
+    word size;
+    void *lineptr;
+    word errorHandlerContext;
+    static word sum[JPEG_MAX_WIDTH * 3];
+    int maxW, step, outW, outH, comps, row, x, i, n;
+    byte *in, *out;
+
+/* Rewind: the temporary file has just been written, so its position is not at the
+ * start. fdopen turns the GEOS FileHandle into a C stream as expected by ijgjpeg;
+ * fdclose closes both. */
+    FilePos(fh, FILE_POS_START, 0);
+    infile = fdopen(fh, "r");
+    if (!infile) return 0;
+/* Connect the error handling: jpeg_std_error supplies the default error routines,
+ * set_error_handler saves the return context. 0 means success (see manager.asm),
+ * then the library gets the context handle; otherwise clean up and give up with
+ * context 0, so that the JPEG is skipped (returns 0, its place in the image list
+ * stays empty) instead of going on with an empty error context. The null handle
+ * is checked as well to be on the safe side. */
+    cinfo.err = jpeg_std_error(&jerr);
+    errorHandlerContext = 0;
+    if (!set_error_handler(&errorHandlerContext) &&
+        errorHandlerContext) {
+        jpeg_set_error_handler_context((j_common_ptr)&cinfo,
+                                       errorHandlerContext);
+    } else {
+        jpeg_set_error_handler_context((j_common_ptr)&cinfo, 0);
+        jpeg_destroy_decompress(&cinfo);
+        fdclose(infile);
+        return 0;
+    }
+/* Create the decoder, set the source, read the JPEG header (dimensions and colour
+ * space) and start. Colour images as RGB, greyscale as such: ijgjpeg cannot
+ * convert grey to RGB, this is done below. scale_denom only reduces huge images
+ * whose line would not fit into 32 KBytes. output_width/height/components are
+ * only valid after jpeg_start_decompress. Check for dimensions other than 0 and 1
+ * or 3 components, otherwise clean up and give up. */
+    jpeg_create_decompress(&cinfo);
+    jpeg_stdio_src(&cinfo, infile);
+    (void)jpeg_read_header(&cinfo, TRUE);
+    if (cinfo.jpeg_color_space != JCS_GRAYSCALE)
+        cinfo.out_color_space = JCS_RGB;
+    cinfo.scale_num = 1;
+    cinfo.scale_denom = 1;
+    while (cinfo.image_width / cinfo.scale_denom > 10000 &&
+           cinfo.scale_denom < 8)
+        cinfo.scale_denom *= 2;
+    (void)jpeg_start_decompress(&cinfo);
+    if (cinfo.output_width == 0 || cinfo.output_height == 0 ||
+        (cinfo.output_components != 3 && cinfo.output_components != 1)) {
+        jpeg_destroy_decompress(&cinfo);
+        fdclose(infile);
+        return 0;
+    }
+/* Determine the reduction: step x step pixels of the file are averaged to one.
+ * step is at most 16, otherwise the 16-bit sum overflows (16 * 16 * 255 = 65280). */
+    comps = cinfo.output_components;
+    maxW = wantW > 0 && wantW < JPEG_MAX_WIDTH / 2 ? wantW * 2 : JPEG_MAX_WIDTH;
+    if (maxW < 32) maxW = 32;
+    step = (int)((cinfo.output_width + maxW - 1) / maxW);
+    if (step < 1) step = 1;
+    if (step > 16) step = 16;
+    outW = (int)(cinfo.output_width / step);
+    outH = (int)(cinfo.output_height / step);
+    if (outW > JPEG_MAX_WIDTH) outW = JPEG_MAX_WIDTH;
+    if (outW < 1) outW = 1;     /* very narrow images */
+    if (outH < 1) outH = 1;
+/* Create the target bitmap in the transfer VM file: 24-bit colour, BMT_COMPLEX
+ * means a huge array block (may be larger than a segment). bmstate is the
+ * graphics state belonging to it, which is destroyed right away with
+ * BMD_LEAVE_DATA: the bitmap data stay, the lines are written directly to the
+ * huge array. */
+    bmblock = GrCreateBitmap(BMF_24BIT | BMT_COMPLEX,
+                             (word)outW, (word)outH,
+                             transferVMF, 0, &bmstate);
+    if (!bmblock) {
+        jpeg_destroy_decompress(&cinfo);
+        fdclose(infile);
+        return 0;
+    }
+    GrDestroyBitmap(bmstate, BMD_LEAVE_DATA);
+/* Allocate the line buffer from the library (one line, width times components).
+ * MCALL4 is the macro for a method call through the memory manager of the
+ * library. For each bitmap line read step lines of the file and add them up in
+ * sum (three sums per pixel: red, green, blue; for greyscale three times the same
+ * value). Then lock the target line in the huge array, store the averages, mark
+ * it dirty (HugeArrayDirty, otherwise the change may be lost) and unlock it. */
+    buffer = MCALL4(alloc_sarray, cinfo.mem,
+                    (j_common_ptr)&cinfo, JPOOL_IMAGE,
+                    (int)(cinfo.output_width * cinfo.output_components), 1);
+    for (row = 0; row < outH; row++) {
+        memset(sum, 0, outW * 3 * sizeof(word));
+        for (n = 0; n < step && cinfo.output_scanline < cinfo.output_height; n++) {
+            (void)jpeg_read_scanlines(&cinfo, buffer, 1);
+            in = (byte *)buffer[0];
+            for (x = 0; x < outW; x++) {
+                word *q = sum + 3 * x;
+                for (i = 0; i < step; i++, in += comps) {
+                    q[0] += in[0];
+                    q[1] += in[comps == 3 ? 1 : 0];
+                    q[2] += in[comps == 3 ? 2 : 0];
+                }
+            }
+        }
+        if (!n) break;
+        HugeArrayLock(transferVMF, bmblock, (dword)row, &lineptr, &size);
+        out = (byte *)lineptr;
+        for (x = 0; x < outW * 3 && x < (int)size; x++)
+            out[x] = (byte)(sum[x] / (word)(n * step));
+        HugeArrayDirty(lineptr);
+        HugeArrayUnlock(lineptr);
+    }
+    /* read the remaining lines (height not divisible by step), jpeg_finish_decompress
+     * requires it */
+    while (cinfo.output_scanline < cinfo.output_height)
+        (void)jpeg_read_scanlines(&cinfo, buffer, 1);
+/* Finish properly: stop and destroy the decoder, close the file, return the
+ * bitmap block. The (void) casts mean that the return values are ignored on
+ * purpose. */
+    (void)jpeg_finish_decompress(&cinfo);
+    jpeg_destroy_decompress(&cinfo);
+    fdclose(infile);
+    return bmblock;
+}
+
+/* Extract an image from the ZIP to a temporary file, decode it and delete the
+ * file. 0 = not supported/damaged. */
+/* Get an image from the ZIP and decode it. pnglib and ijgjpeg read from files,
+ * not from the MiniZip stream, hence the temporary file. Find and open the entry,
+ * copy it block by block, recognise the format by the magic bytes of the first
+ * block (PNG: 89 50 4E 47, JPEG: FF D8 FF - not by the extension, which may be
+ * wrong), then decode and delete the temporary file. 0 means: entry missing, not
+ * PNG/JPEG or damaged; its place in the image list is kept. */
+VMBlockHandle ExtractAndDecodeImage(const char *href, int wantW)
+{
+    static char path[128];
+    static unsigned char buf[1024];
+    char *p;
+    FileHandle fh;
+    VMBlockHandle block = 0;
+    int n, isPng = 0, isJpeg = 0, first = 1;
+
+/* Find the entry in the ZIP (1 = case-sensitive) and open it. This is the very
+ * jump that is not allowed during an XML scan; here, between pre-scan and main
+ * pass, it is. */
+    if (UnzLocateFile(zipGlobal.desc, href, 1) != UNZ_OK) return 0;
+    if (UnzOpenCurrentFile(zipGlobal.desc) != UNZ_OK) return 0;
+
+/* Build the path of the temporary file: FileConstructFullPath writes the path of
+ * the temporary directory (SP_TEMP_FILES) to p; sizeof(path) - 14 leaves 14
+ * characters for the file name appended by FileCreateTempFile. The file is
+ * created for exclusive reading/writing. If this fails, the ZIP entry is closed
+ * and 0 returned. */
+    p = path;
+    FileConstructFullPath(&p, sizeof(path) - 14, SP_TEMP_FILES, "", TRUE);
+    fh = FileCreateTempFile(path,
+        FILE_CREATE_ONLY | FCF_NATIVE | FILE_ACCESS_RW | FILE_DENY_RW, 0);
+    if (!fh) { UnzCloseCurrentFile(zipGlobal.desc); return 0; }
+/* Copy the image data. The format is recognised in the first block. A write error
+ * stops the loop; the incomplete file is then usually rejected by the decoder. A
+ * read error (n <= 0) ends the loop like a normal end of file. */
+    while ((n = UnzReadCurrentFile(zipGlobal.desc, buf, sizeof(buf))) > 0) {
+        if (first) {
+            first = 0;
+            isPng = n >= 4 && buf[0] == 0x89 && buf[1] == 'P' &&
+                    buf[2] == 'N' && buf[3] == 'G';
+            isJpeg = n >= 3 && buf[0] == 0xFF && buf[1] == 0xD8 &&
+                     buf[2] == 0xFF;
+        }
+        if (FileWrite(fh, buf, (word)n, FALSE) != (word)n) break;
+    }
+    UnzCloseCurrentFile(zipGlobal.desc);
+    FileClose(fh, FALSE);
+
+/* Only decode PNG/JPEG, everything else gives 0. PNG: pngImportConvertFile
+ * creates a bitmap in the transfer VM file; the alpha settings tell how to treat
+ * transparency: threshold 128, blended with white (255/255/255), because text
+ * graphics have no transparency. JPEG: DecodeJpeg closes the file itself, so
+ * there is no FileClose in this branch. */
+    if (isPng || isJpeg) {
+        fh = FileOpen(path, FILE_ACCESS_R | FILE_DENY_NONE);
+        if (fh) {
+            if (isPng) {
+                pngAlphaTransformData alpha;
+                alpha.method = PNG_AT_TRESHOLD;
+                alpha.alphaThreshold = 128;
+                alpha.blendColor.RGB_red = 255;
+                alpha.blendColor.RGB_green = 255;
+                alpha.blendColor.RGB_blue = 255;
+                block = pngImportConvertFile(fh, transferVMF, &alpha);
+                FileClose(fh, FALSE);
+            } else {
+                block = DecodeJpeg(fh, wantW);   /* closes fh (fdclose) */
+            }
+        }
+    }
+/* Delete the temporary file in any case, also after errors. */
+    FileDelete(path);
+    return block;
+}
+
+/* Pre-scan event: only remember the ZIP path. Extracting is not allowed here yet:
+ * UnzLocateFile/UnzOpenCurrentFile would destroy the content.xml stream of the
+ * pre-scan, and all further images would be lost. Decoding follows after the
+ * pre-scan (DecodeCollectedImages). */
+/* Pre-scan event: only put the ZIP path into the image table (see above for the
+ * reason). DecodeJpeg needs the display width for scaling down; the size in the
+ * text is reported again by the main pass (OdtHostImage). If the table is full
+ * (ODT_MAX_IMAGES), the image is silently ignored; the main pass does not count
+ * it either, because it only runs up to imageCount. */
+void OdtHostImageRef(const char *href, int widthPt, int heightPt)
+{
+    OdtImage *img;
+    (void)heightPt;
+    if (imageCount >= ODT_MAX_IMAGES) return;
+    img = &imageGlobal[imageCount++];
+    img->wantW = widthPt;
+    img->block = 0;
+    img->bmWidth = img->bmHeight = 0;
+    strncpy(img->href, href, sizeof(img->href) - 1);
+    img->href[sizeof(img->href) - 1] = 0;
+}
+
+/* Extract/decode all remembered images after the pre-scan. Failed images stay in
+ * the list as block=0, so that the indices of the main pass are right. */
+/* Extract and decode all remembered images one after the other and read their
+ * dimensions. Errors stay in the table as block = 0, because the n-th
+ * OdtHostImage in the main pass belongs to the n-th entry here, even if that is
+ * empty. */
+void DecodeCollectedImages(void)
+{
+    int i;
+    for (i = 0; i < imageCount; i++) {
+        imageGlobal[i].block =
+            ExtractAndDecodeImage(imageGlobal[i].href, imageGlobal[i].wantW);
+        ReadBitmapSize(imageGlobal[i].block,
+                       &imageGlobal[i].bmWidth,
+                       &imageGlobal[i].bmHeight);
+    }
+}
+
+/* --- Sink: write text to the clipboard text object --- */
+/* State of the sink: textObj is the clipboard text object, curPos the insertion
+ * position in characters (a graphic counts as one character). para holds the
+ * attributes of the current paragraph, paraPending tells that they have not been
+ * set in the text object yet (only at the first content, see EnsureParaStarted),
+ * firstPara suppresses the separator before the first paragraph, inPara tells
+ * whether a paragraph is open (needed for anchored images). */
+typedef struct {
+    optr textObj;
+    dword curPos;
+    OdtParaAttr para;
+    int paraPending;   /* set paragraph attributes only at the first content */
+    int firstPara;
+    int inPara;
+} SinkCtx;
+
+static SinkCtx sinkGlobal;
+/* Start of a paragraph: only remember the attributes, do not write anything yet.
+ * A paragraph without content shall not create a separator, and the scanner may
+ * still replace the attributes before the first content. They are written by
+ * EnsureParaStarted. */
+void OdtHostParaBegin(const OdtParaAttr *para)
+{
+    SinkCtx *s = &sinkGlobal;
+    s->para = *para;          /* replace by the updates from pPr */
+    s->paraPending = 1;
+    s->inPara = 1;
+}
+
+/* Set the paragraph attributes in the text object: alignment, indent for list
+ * items, tab stops for table rows. defPa is the default paragraph format
+ * (left-aligned, no indents), pa the extended version with a tab stop table
+ * (VisTextMaxParaAttr). Both are static because they are large and the stack is
+ * small. The alignment is shifted into VTPA_attributes as a bit field
+ * (VTPAA_JUSTIFICATION_OFFSET). List indent: 36 pt (half an inch) per level,
+ * times 8 in GEOS units; paraMargin (start of the first line, absolute) and
+ * leftMargin (following lines) both have to be set, otherwise the indent has no
+ * effect in GeoWrite. Tab stops: positions in points times 8 (GEOS measures
+ * paragraphs in 1/8 point), T_anchor '.' (only relevant for decimal tabs) and
+ * T_grayScreen SDM_0 (no fill). MSG_VIS_TEXT_SET_PARA_ATTR sets the attributes
+ * for the range curPos..curPos, that is for the paragraph starting at the
+ * insertion position. */
+void ApplyPara(SinkCtx *s)
+{
+    static VisTextParaAttr defPa =
+        PARA_ATTR_STYLE_JUST_LEFT_RIGHT_PARA(0, CA_NULL_ELEMENT, J_LEFT, 0, 0, 0);
+    static VisTextMaxParaAttr pa;
+    int i;
+    memset(&pa, 0, sizeof(pa));
+    pa.VTMPA_paraAttr = defPa;
+    pa.VTMPA_paraAttr.VTPA_attributes =
+        (s->para.justification == ODT_JUST_CENTER ? J_CENTER :
+         s->para.justification == ODT_JUST_RIGHT  ? J_RIGHT :
+         s->para.justification == ODT_JUST_FULL   ? J_FULL : J_LEFT)
+        << VTPAA_JUSTIFICATION_OFFSET;
+    if (s->para.listLevel >= 0) {
+        /* indent per level; paraMargin = first line (absolute) */
+        pa.VTMPA_paraAttr.VTPA_leftMargin =
+            36 * 8 * (s->para.listLevel + 1);
+        pa.VTMPA_paraAttr.VTPA_paraMargin =
+            pa.VTMPA_paraAttr.VTPA_leftMargin;
+    }
+    /* tab stops for table rows (positions in points * 8) */
+    pa.VTMPA_paraAttr.VTPA_numberOfTabs = (byte)s->para.nTabStops;
+    for (i = 0; i < s->para.nTabStops; i++) {
+        pa.VTMPA_tabs[i].T_position = (word)(s->para.tabStops[i] * 8);
+        pa.VTMPA_tabs[i].T_anchor = '.';
+        pa.VTMPA_tabs[i].T_grayScreen = SDM_0;
+    }
+    @call s->textObj::MSG_VIS_TEXT_SET_PARA_ATTR(
+        &pa.VTMPA_paraAttr, s->curPos, s->curPos);
+    s->paraPending = 0;
+}
+
+/* Set the text colour in a GEOS character format. GEOS stores colours as a
+ * ColorQuad: CQ_info tells whether CQ_redOrIndex is an index of the 16 standard
+ * colours (CF_INDEX) or the red component of a true colour (CF_RGB, with
+ * CQ_green/CQ_blue). Video and printer drivers with fewer colours choose the
+ * closest one. Without a colour the default black remains. */
+void ApplyColor(VisTextCharAttr *ca, const OdtColor *col)
+{
+    if (col->state != ODT_COLOR_RGB) return;
+    ca->VTCA_color.CQ_redOrIndex = col->red;
+    ca->VTCA_color.CQ_info = CF_RGB;
+    ca->VTCA_color.CQ_green = col->green;
+    ca->VTCA_color.CQ_blue = col->blue;
+}
+
+/* Really start the paragraph (separator, attributes, list label). */
+/* Really start the remembered paragraph as soon as the first content (text or
+ * image) arrives: write the separator (except before the first paragraph), set
+ * the attributes, for list items insert the label as normal text. The label is
+ * deliberately real text, so that it is visible and can be edited in GeoWrite.
+ * curPos is advanced with each insertion, because all attribute and insertion
+ * operations need character positions. MSG_VIS_TEXT_APPEND_PTR appends text; the
+ * separator is a carriage return, as usual in GEOS. The label gets the default
+ * font and the colour of the paragraph style; without a character format of its
+ * own it would inherit the colour of the text before it. */
+void EnsureParaStarted(SinkCtx *s)
+{
+    if (!s->paraPending) return;
+    if (!s->firstPara) {  /* paragraph separator */
+        @call s->textObj::MSG_VIS_TEXT_APPEND_PTR("\r", 0);
+        s->curPos++;
+    }
+    s->firstPara = 0;
+    ApplyPara(s);
+    if (s->para.listLevel >= 0 && s->para.listLabel[0]) {
+        static VisTextCharAttr defCa = CHAR_ATTR_FONT_SIZE(FID_DTC_URW_ROMAN, 12);
+        VisTextCharAttr ca = defCa;
+        ApplyColor(&ca, &s->para.color);
+        @call s->textObj::MSG_VIS_TEXT_SET_CHAR_ATTR(&ca, s->curPos, s->curPos);
+        @call s->textObj::MSG_VIS_TEXT_APPEND_PTR(s->para.listLabel, 0);
+        s->curPos += strlen(s->para.listLabel);
+    }
+}
+
+/* Write a text run of uniform format: start the paragraph if necessary, set the
+ * character attributes, append the text. The basic font is FID_DTC_URW_ROMAN in
+ * 12 pt (as in the DOCX/RTF translators). The size comes from the style (half
+ * points divided by 2), for headings from the level: 18 - 2 * level, i.e. level 1
+ * = 16 pt to level 6 = 6 pt. Bold applies if the run is bold or the paragraph is
+ * a heading or a table header row; italic and underlined only come from the run,
+ * ApplyColor sets the text colour. MSG_VIS_TEXT_SET_CHAR_ATTR sets the attributes
+ * at the insertion position before the text is appended, so that they apply to
+ * the new text. */
+void OdtHostTextRun(const char *text, const OdtCharAttr *attr)
+{
+    SinkCtx *s = &sinkGlobal;
+    VisTextCharAttr ca;
+    EnsureParaStarted(s);
+    { static VisTextCharAttr defCa = CHAR_ATTR_FONT_SIZE(FID_DTC_URW_ROMAN, 12);
+      ca = defCa; }
+    ca.VTCA_pointSize.WBF_int = s->para.headingLevel ?
+        (18 - 2 * s->para.headingLevel) :
+        (attr->sizeHalfPoints ? attr->sizeHalfPoints / 2 : 12);
+    if (attr->bold || s->para.headingLevel || s->para.tableHeader)
+        ca.VTCA_textStyles |= TS_BOLD;
+    if (attr->italic)    ca.VTCA_textStyles |= TS_ITALIC;
+    if (attr->underline) ca.VTCA_textStyles |= TS_UNDERLINE;
+    ApplyColor(&ca, &attr->color);
+    @call s->textObj::MSG_VIS_TEXT_SET_CHAR_ATTR(&ca, s->curPos, s->curPos);
+    @call s->textObj::MSG_VIS_TEXT_APPEND_PTR(text, 0);
+    s->curPos += strlen(text);
+}
+
+/* End of paragraph: only reset the state. Nothing is written, because the
+ * separator precedes the next paragraph (see EnsureParaStarted); so there is no
+ * empty paragraph at the end of the document. A paragraph without any content
+ * creates nothing; the scanner keeps blank lines by reporting a space as their
+ * content. */
+void OdtHostParaEnd(void) { sinkGlobal.inPara = 0; }
+
+/* Insert an image as an inline graphic at the current position. The graphic
+ * counts as one character in the text object (tgReplace.asm: the range start..end
+ * is replaced by a C_GRAPHIC). */
+/* Image event in the main pass: insert the next image of the table (imageNext) as
+ * an inline graphic. The order has to be the same as in the pre-scan: each
+ * reported image uses up exactly one table entry, even a damaged one (block = 0),
+ * otherwise all following images would be shifted. If there are more images than
+ * in the pre-scan (should not happen), the rest is ignored. */
+void OdtHostImage(int widthPt, int heightPt)
+{
+    SinkCtx *s = &sinkGlobal;
+    OdtImage *img;
+    GStateHandle gstate;
+    VMBlockHandle dataVMBlock;
+    VisTextGraphic vtg;
+    int dispW, dispH, standalone = 0;
+
+    if (imageNext >= imageCount) return;
+    img = &imageGlobal[imageNext++];
+    if (!img->block || !img->bmWidth || !img->bmHeight) return;
+
+/* Determine the display size: frame dimensions from the document, otherwise the
+ * pixel dimensions of the bitmap as points; if only the height is missing, it is
+ * calculated from the aspect ratio (with long to avoid overflow). Limited to the
+ * text width 468 pt and a height of 648 pt (9 inches, letter minus margins),
+ * keeping the aspect ratio, and at least 1 pt. */
+    /* Display size: dimensions of draw:frame, otherwise of the bitmap; limited to the
+     * text width (468 pt) and page height. */
+    dispW = widthPt > 0 ? widthPt : img->bmWidth;
+    dispH = heightPt > 0 ? heightPt :
+        (int)((long)img->bmHeight * dispW / img->bmWidth);
+    if (dispW > ODT_TEXT_WIDTH_PT) {
+        dispH = (int)((long)dispH * ODT_TEXT_WIDTH_PT / dispW);
+        dispW = ODT_TEXT_WIDTH_PT;
+    }
+    if (dispH > 648) {
+        dispW = (int)((long)dispW * 648 / dispH);
+        dispH = 648;
+    }
+    if (dispW < 1) dispW = 1;
+    if (dispH < 1) dispH = 1;
+
+/* Anchored image outside of a paragraph (e.g. anchored to a page): it gets a
+ * paragraph of its own and so becomes inline. standalone remembers this, so that
+ * the paragraph is considered closed afterwards. */
+    if (!s->inPara) {
+        /* anchored image outside of a paragraph: paragraph of its own (becomes inline) */
+        memset(&s->para, 0, sizeof(s->para));
+        s->para.listLevel = -1;
+        s->paraPending = 1;
+        s->inPara = 1;
+        standalone = 1;
+    }
+    EnsureParaStarted(s);
+
+/* Build the graphic as a GString, a recorded sequence of drawing commands; here
+ * just "draw bitmap", scaled before if necessary. GrApplyScale gets fixed-point
+ * factors (display size divided by pixels, 16 fractional bits). GrDrawHugeBitmap
+ * draws the bitmap at 0/0, GrEndGString and GrDestroyGString with GSKT_LEAVE_DATA
+ * finish the recording and keep the data in the VM block dataVMBlock. */
+    gstate = GrCreateGString(transferVMF, GST_VMEM, &dataVMBlock);
+    if (dispW != img->bmWidth || dispH != img->bmHeight)
+        GrApplyScale(gstate,
+            (WWFixedAsDWord)(((sdword)dispW << 16) / img->bmWidth),
+            (WWFixedAsDWord)(((sdword)dispH << 16) / img->bmHeight));
+    GrDrawHugeBitmap(gstate, 0, 0, transferVMF, img->block);
+    GrEndGString(gstate);
+    GrDestroyGString(gstate, 0, GSKT_LEAVE_DATA);
+
+/* Describe the VisTextGraphic: type GString, identity matrix (the scale is
+ * already in the GString), VMChain to the GString block and the display size used
+ * by GeoWrite for the space in the text. MSG_VIS_TEXT_REPLACE_WITH_GRAPHIC
+ * replaces the (empty) range curPos..curPos by the graphic, which counts as one
+ * character, hence curPos++. */
+    memset(&vtg, 0, sizeof(vtg));
+    vtg.VTG_type = VTGT_GSTRING;
+    vtg.VTG_flags = 0;
+    vtg.VTG_data.VTGD_gstring.VTGG_tmatrix.TM_e11.WWF_int = 1;
+    vtg.VTG_data.VTGD_gstring.VTGG_tmatrix.TM_e22.WWF_int = 1;
+    vtg.VTG_vmChain = VMCHAIN_MAKE_FROM_VM_BLOCK(dataVMBlock);
+    vtg.VTG_size.XYS_width = (word)dispW;
+    vtg.VTG_size.XYS_height = (word)dispH;
+    /* order according to vTextC.goh: graphic, sourceFile, pasteFrame, rangeEnd,
+     * rangeStart */
+    @call s->textObj::MSG_VIS_TEXT_REPLACE_WITH_GRAPHIC(
+        vtg, transferVMF, 0, s->curPos, s->curPos);
+    s->curPos++;   /* graphic = one character */
+    if (standalone) s->inPara = 0;
+}
+
+/* --- File detection: PK\x03\x04 + mimetype entry with ODT type + content.xml (as opposed to DOCX and other ZIPs) --- */
+/* Check whether an open ZIP really is an ODT text: it has to contain content.xml
+ * and a mimetype entry whose content starts with
+ * "application/vnd.oasis.opendocument.text" (39 characters). So DOCX and other
+ * ZIPs are cleanly rejected. Returns 1 = ODT, 0 = not. */
+int CheckOdtZip(MemHandle desc)
+{
+    static unsigned char buf[64];
+    int n;
+    if (UnzLocateFile(desc, "content.xml", 1) != UNZ_OK) return 0;
+    if (UnzLocateFile(desc, "mimetype", 1) != UNZ_OK) return 0;
+    if (UnzOpenCurrentFile(desc) != UNZ_OK) return 0;
+    n = UnzReadCurrentFile(desc, buf, sizeof(buf) - 1);
+    UnzCloseCurrentFile(desc);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    return strncmp((char *)buf,
+        "application/vnd.oasis.opendocument.text", 39) == 0;
+}
+
+/* Format detection for Impex (entry via TransGetFormat in manager.asm): 0 means
+ * "format number 0", the only format in the InfoResource, NO_IDEA_FORMAT means
+ * "do not know". Two steps: first the ZIP signature PK\x03\x04 at the start of
+ * the file, then the content by CheckOdtZip. The file is rewound at the end, so
+ * that the caller finds it unchanged. _pascal, because Impex uses this
+ * convention. */
+sword _pascal GetFormat(FileHandle fh)
+{
+    unsigned char magic[4];
+    MemHandle desc;
+    word format = NO_IDEA_FORMAT;
+
+    FilePos(fh, FILE_POS_START, 0);
+    if (FileRead(fh, magic, 4, FALSE) == 4 &&
+        magic[0] == 'P' && magic[1] == 'K' && magic[2] == 3 && magic[3] == 4) {
+        FilePos(fh, FILE_POS_START, 0);
+        if (UnzInitUnzDesc(fh, &desc) == UNZ_OK) {
+            if (CheckOdtZip(desc)) format = 0;
+            UnzDestroyUnzDesc(desc);
+        }
+    }
+    FilePos(fh, FILE_POS_START, 0);
+    return format;
+}
+
+
+/* Page layout as in the RTF translator (GeoWrite expects it in the transfer item) */
+/* Write the page layout to the transfer item: GeoWrite expects a PageSetupInfo
+ * there, otherwise pasting fails (KR-09). defInfo is taken from the RTF
+ * translator: letter portrait (12240/20 = 612 pt wide, 15840/20 = 792 pt high;
+ * dividing by 20 converts twips to points), margins in 1/8 point (value/20 << 3).
+ * Create a VM block, copy defInfo to it and mark it dirty; then enter the VMChain
+ * into TTBH_pageSetup of the transfer header. */
+void AddPageLayout(VMFileHandle vmf, VMBlockHandle bh)
+{
+    static PageSetupInfo defInfo = {
+        {0}, {12240/20, 15840/20},
+        {(PO_PORTRAIT * PLP_ORIENTATION) | PT_PAPER},
+        1, 720/20 << 3, 0, 1800/20 << 3, 1800/20 << 3,
+        1440/20 << 3, 1440/20 << 3
+    };
+    VMBlockHandle h;
+    MemHandle mh;
+    TextTransferBlockHeader *ttbh;
+    PageSetupInfo *psi;
+    h = VMAlloc(vmf, sizeof(PageSetupInfo), 0);
+    psi = VMLock(vmf, h, &mh);
+    VMDirty(mh);
+    memcpy(psi, &defInfo, sizeof(PageSetupInfo));
+    VMUnlock(mh);
+    ttbh = VMLock(vmf, bh, &mh);
+    ttbh->TTBH_pageSetup = VMCHAIN_MAKE_FROM_VM_BLOCK(h);
+    VMDirty(mh);
+    VMUnlock(mh);
+}
+
+
+/* Attach the graphic chains to the transfer header.
+ *
+ * The transfer header is a VMChainTree; its children (from TTBH_text on) are
+ * copied together with the transfer item to the target file, and their new
+ * handles are stored in the child slots. But the VTG_vmChain values in the
+ * graphic element array are not part of the tree. When pasting,
+ * TT_RelocateGraphics (Library/Text/TextTrans/ttReplace.asm) corrects each
+ * VTG_vmChain from a table directly behind the TextTransferBlockHeader (di = size
+ * TextTransferBlockHeader), in the order of the elements of the graphic element
+ * array that are not free. TextFinishWithClipboardObject does not create this
+ * table; without it VTG_vmChain is overwritten with the (empty) values behind the
+ * header and the image disappears. So create a new, larger header block, copy the
+ * old header, append the graphic chains and increase VMCT_count accordingly, so
+ * that the chains are copied with the tree and the table is filled with the new
+ * handles. */
+/* Attach the graphic chains to the transfer header, see above for the reason.
+ * Returns the (possibly new) header block; without images everything stays
+ * unchanged. */
+VMBlockHandle AttachGraphicChains(VMFileHandle vmf, VMBlockHandle item)
+{
+/* Table for the graphic chains. There cannot be more than ODT_MAX_IMAGES images,
+ * the +8 is just a safety margin. static, so that the array is not on the small
+ * stack. */
+    static VMChain chains[ODT_MAX_IMAGES + 8];
+    int nChains = 0;
+    MemHandle mh;
+    TextTransferBlockHeader *ttbh;
+    VMBlockHandle elemBlock, newItem;
+    unsigned char *base, *elem;
+    ChunkArrayHeader *cah;
+    int i;
+
+/* First find the graphic element array: TTBH_graphicElements is a VMChain, its
+ * high word is the VM block of the array. No block means no images, then the
+ * header stays unchanged. */
+    ttbh = (TextTransferBlockHeader *)VMLock(vmf, item, &mh);
+    if (!ttbh) return item;
+    elemBlock = (VMBlockHandle)(ttbh->TTBH_graphicElements >> 16);
+    VMUnlock(mh);
+    if (!elemBlock) return item;
+
+/* Go through the element array: at VM_ELEMENT_ARRAY_CHUNK there is the offset of
+ * the chunk array header, whose CAH_offset points to the first element; there are
+ * CAH_count elements of size CAH_elementSize. VTG_vmChain of each element that is
+ * not free is copied to the table in array order, because TT_RelocateGraphics
+ * writes them back in this order. A free element has 0xff in the third byte of
+ * its reference count. */
+    base = (unsigned char *)VMLock(vmf, elemBlock, &mh);
+    if (!base) return item;
+    cah = (ChunkArrayHeader *)(base +
+        *(word *)(base + VM_ELEMENT_ARRAY_CHUNK));
+    elem = (unsigned char *)cah + cah->CAH_offset;
+    for (i = 0; i < (int)cah->CAH_count; i++) {
+        VisTextGraphic *vtg = (VisTextGraphic *)elem;
+        /* free elements have no table entry */
+        if (((unsigned char *)&vtg->VTG_meta.REH_refCount)[2] != 0xff &&
+            nChains < (int)(sizeof(chains) / sizeof(chains[0])))
+            chains[nChains++] = vtg->VTG_vmChain;
+        elem += cah->CAH_elementSize;
+    }
+    VMUnlock(mh);
+    if (nChains == 0) return item;
+
+/* Create a new, larger header block (old header plus chain table), copy both to
+ * it and increase VMCT_count by the number of chains. Then the old header block
+ * is freed and the new one returned. If VMAlloc fails, the old header stays and
+ * the images are lost when pasting, but the import does not crash. */
+    newItem = VMAlloc(vmf,
+        (word)(sizeof(TextTransferBlockHeader) +
+               nChains * sizeof(VMChain)), 0);
+    if (!newItem) return item;
+    {
+        unsigned char *dst = (unsigned char *)VMLock(vmf, newItem, &mh);
+        MemHandle mh2;
+        unsigned char *src = (unsigned char *)VMLock(vmf, item, &mh2);
+        memcpy(dst, src, sizeof(TextTransferBlockHeader));
+        memcpy(dst + sizeof(TextTransferBlockHeader), chains,
+               nChains * sizeof(VMChain));
+        ((TextTransferBlockHeader *)dst)->TTBH_meta.VMCT_count +=
+            (word)nChains;
+        VMDirty(mh);
+        VMUnlock(mh2);
+        VMUnlock(mh);
+    }
+    VMFree(vmf, item);
+    return newItem;
+}
+
+/* The import itself, entry via TransImport in manager.asm. ieb (ImportFrame)
+ * supplies source file and transfer VM file, *vmc gets the complete transfer
+ * item. Returns TE_NO_ERROR plus format CIF_TEXT in the high word if successful,
+ * otherwise a TE_* error code, which Impex displays as a message. The order of
+ * the steps is dictated by MiniZip: first the styles, then the pre-scan for
+ * images, then decoding them, then the main pass, because it is not possible to
+ * switch to another ZIP entry during an XML scan. */
+dword _pascal _export ImportProcedure(ImportFrame *ieb, VMChain *vmc)
+{
+    optr textObj;
+    VMBlockHandle transferItem;
+    int rc;
+/* Check again whether the file is an ODT: Impex also calls the import if the user
+ * has chosen the format manually, so that the detection has not been run. */
+    if (GetFormat(ieb->IF_sourceFile) != 0)
+        return TE_IMPORT_ERROR;
+
+/* Create an empty text object in the transfer VM file. The flags tell what it has
+ * to support: multiple character and paragraph attributes and graphics. Without
+ * VTSF_GRAPHICS no images would be accepted. If this fails, it is a general error
+ * (TE_ERROR). */
+    textObj = TextAllocClipboardObject(ieb->IF_transferVMFile,
+        VTSF_MULTIPLE_CHAR_ATTRS | VTSF_MULTIPLE_PARA_ATTRS |
+        VTSF_GRAPHICS, 0);
+    if (!textObj) return TE_ERROR;
+
+/* Reset the complete state, because the library stays loaded and global variables
+ * could contain remains of the previous import. Create the MiniZip descriptor for
+ * the source file; after an error discard the text object by TCO_RETURN_NOTHING
+ * and report an import error. */
+    memset(&zipGlobal, 0, sizeof(zipGlobal));
+    if (UnzInitUnzDesc(ieb->IF_sourceFile, &zipGlobal.desc) != UNZ_OK) {
+        TextFinishWithClipboardObject(textObj, TCO_RETURN_NOTHING,
+            HandleToOptr(GeodeGetProcessHandle()), "");
+        return TE_IMPORT_ERROR;
+    }
+    memset(&sinkGlobal, 0, sizeof(sinkGlobal));
+    sinkGlobal.textObj = textObj;
+    sinkGlobal.firstPara = 1;
+    transferVMF = ieb->IF_transferVMFile;
+    imageCount = 0;
+    imageNext = 0;
+/* Clear the style tables, then read styles.xml if present: named styles (e.g.
+ * "Heading 1", list styles) are defined there and only referenced by name in
+ * content.xml, so styles.xml has to come first. Without styles.xml the automatic
+ * styles in content.xml are usually sufficient. pos/len of the ZIP buffer are set
+ * to 0 before each scan, so that no bytes of the previous entry are read. The
+ * results of these scans are not checked: a damaged styles.xml or a failed
+ * pre-scan only means less formatting or no images, the main pass decides about
+ * success. */
+    OdtScanReset();
+    /* named styles from styles.xml (optional) */
+    if (UnzLocateFile(zipGlobal.desc, "styles.xml", 1) == UNZ_OK &&
+        UnzOpenCurrentFile(zipGlobal.desc) == UNZ_OK) {
+        zipGlobal.pos = zipGlobal.len = 0;
+        OdtScanStyles();
+        UnzCloseCurrentFile(zipGlobal.desc);
+    }
+    /* pre-scan of content.xml: extract/decode images while MiniZip is still free to
+     * move around in the ZIP */
+    if (UnzLocateFile(zipGlobal.desc, "content.xml", 1) == UNZ_OK &&
+        UnzOpenCurrentFile(zipGlobal.desc) == UNZ_OK) {
+        zipGlobal.pos = zipGlobal.len = 0;
+        OdtScanImages();
+        UnzCloseCurrentFile(zipGlobal.desc);
+    }
+/* now, between pre-scan and main pass, MiniZip may move freely: extract and
+ * decode all remembered images */
+    DecodeCollectedImages();
+/* Main pass: open and scan content.xml again. The scanner now reports paragraphs,
+ * text and images to the sink. If content.xml is missing, this is not a valid
+ * ODT: clean up and report an error. rc other than 0 means that there was no
+ * office:document-content, which is also an error instead of an empty import. */
+    /* main pass */
+    if (UnzLocateFile(zipGlobal.desc, "content.xml", 1) != UNZ_OK ||
+        UnzOpenCurrentFile(zipGlobal.desc) != UNZ_OK) {
+        UnzDestroyUnzDesc(zipGlobal.desc);
+        TextFinishWithClipboardObject(textObj, TCO_RETURN_NOTHING,
+            HandleToOptr(GeodeGetProcessHandle()), "");
+        return TE_IMPORT_ERROR;
+    }
+    zipGlobal.pos = zipGlobal.len = 0;
+    rc = OdtScanDocument();
+
+    UnzCloseCurrentFile(zipGlobal.desc);
+    UnzDestroyUnzDesc(zipGlobal.desc);
+
+    if (rc != 0) {
+        TextFinishWithClipboardObject(textObj, TCO_RETURN_NOTHING,
+            HandleToOptr(GeodeGetProcessHandle()), "");
+        return TE_IMPORT_ERROR;
+    }
+/* Turn the text object into a transfer item (TCO_RETURN_TRANSFER_FORMAT). Then
+ * attach the graphic chains to the header (otherwise the images disappear when
+ * pasting, see AttachGraphicChains) and add the page layout expected by GeoWrite.
+ * The order matters: AttachGraphicChains may replace the header block,
+ * AddPageLayout has to write to the new one. Finally store the VMChain of the
+ * item in *vmc and report success with format CIF_TEXT. */
+    transferItem = TextFinishWithClipboardObject(textObj,
+        TCO_RETURN_TRANSFER_FORMAT,
+        HandleToOptr(GeodeGetProcessHandle()), "");
+    transferItem = AttachGraphicChains(ieb->IF_transferVMFile,
+                                       transferItem);
+    AddPageLayout(ieb->IF_transferVMFile, transferItem);
+    *vmc = VMCHAIN_MAKE_FROM_VM_BLOCK(transferItem);
+    return TE_NO_ERROR + (((dword)CIF_TEXT) << 16);
+}

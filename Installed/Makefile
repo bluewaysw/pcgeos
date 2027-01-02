@@ -96,7 +96,7 @@ minimalLibrary	: kernel swap sound net ui isui motif spool text mailbox \
 		  saver prefLibs accpnt netutils \
 		  socket dhcp borlandrtl ffile streamc mailhub mailsmtp \
 		  modemc mailpop3 lot123ss csv \
-		  parentc wmlib rtf \
+		  parentc wmlib rtf docx odt \
 		  jpeg giflib gif png htmlimpx n2txt inetmsg extui \
 		  winword8 zlib dirlist minizip idialc eps pdf impex_libs \
 		  thumbdb ftplib flllib sitelist int8087 intx87\
@@ -309,6 +309,12 @@ Installed/Library/Trans/Database/CSV:	ui impex ssmeta MAKELIB
 
 rtf	: Installed/Library/Breadbox/Impex/RTF
 Installed/Library/Breadbox/Impex/RTF: 	ui impex text ansic MAKELIB
+
+docx	: Installed/Library/Breadbox/Impex/DOCX
+Installed/Library/Breadbox/Impex/DOCX:	ui impex text ansic minizip extgraph color pnglib ijgjpeg MAKELIB
+
+odt	: Installed/Library/Breadbox/Impex/ODT
+Installed/Library/Breadbox/Impex/ODT:	ui impex text ansic minizip extgraph color pnglib ijgjpeg MAKELIB
 
 jpeg	: Installed/Library/Breadbox/Impex/JPEG
 Installed/Library/Breadbox/Impex/JPEG: ui impex ansic ijgjpeg math MAKELIB
