@@ -20,11 +20,14 @@
 #define PNG_CHUNK_PLTE 0x504C5445  // "PLTE"
 
 // buffers for ZLIB
-#define PNG_CHUNK_SIZE_IN  2048     // 2048 4096
-#define PNG_CHUNK_SIZE_OUT 4096     // 4096 8192
+#define PNG_CHUNK_SIZE_IN  1024     // 1024 2048
+#define PNG_CHUNK_SIZE_OUT 1024     // 1024 2048
 
-// PNG signature
-const unsigned char PNG_SIGNATURE[8] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+// PNG signature: bytes 89 50 4E 47 0D 0A 1A 0A, as two little-endian dwords.
+// A header must not define data: each includer got its own copy in dgroup.
+#define PNG_SIGNATURE_SIZE   8
+#define PNG_SIGNATURE_DWORD0 0x474E5089UL
+#define PNG_SIGNATURE_DWORD1 0x0A1A0A0DUL
 
 // max palette entries
 #define PNG_MAX_PALETTE_ENTRIES 256

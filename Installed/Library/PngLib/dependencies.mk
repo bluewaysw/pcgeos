@@ -1,5 +1,3 @@
-common.obj \
-common.eobj: common.h geos.h
 pngexp.obj \
 pngexp.eobj: extgraph.h geos.h gstring.h graphics.h fontID.h font.h \
                 color.h pnglib.h Ansi/stdio.h Ansi/stdlib.h Ansi/string.h \
