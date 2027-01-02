@@ -529,6 +529,7 @@ extern void FormElementEditSelectList(
 #ifdef IN_PLACE_TEXT_ENTRY
 /* in htmlfedi.goc */
 void FormElementRemoveTextEntry(optr urlTextObj);
+void FormElementUpdateTextEntryPos(optr urlTextObj);
 #endif
 @extern method HTMLTextClass, MSG_HTML_TEXT_PREV_HOTSPOT
 {
@@ -1244,24 +1245,13 @@ void FormElementRemoveTextEntry(optr urlTextObj);
 @extern method HTMLTextClass, MSG_HTML_TEXT_FORM_ELEMENT_ADJUST_POS
 /* (word formElement, word x, word y) ; */
 {
-    HTMLformData *p_formElement ;
-    Point point ;
-
-    if (pself->HTI_grabbedFormElement == formElement)  {
 #ifdef IN_PLACE_TEXT_ENTRY
-        MemLock(OptrToHandle(pself->HTI_formArray));
-
-        p_formElement = ChunkArrayElementToPtr(pself->HTI_formArray, formElement, NULL) ;
-
-        if((p_formElement->HFD_itemType == HTML_FORM_TEXT) ||
-           (p_formElement->HFD_itemType == HTML_FORM_PASSWORD) ||
-	   (p_formElement->HFD_itemType == HTML_FORM_TEXTAREA))   {
-            point.P_x = point.P_y = 0 ;
-            @send ,forceQueue oself::MSG_HTML_TEXT_FORM_ELEMENT_START(formElement, point) ;
-        }
-        MemUnlock(OptrToHandle(pself->HTI_formArray)) ;
+    /* The first draw of the element sets its position. Move a text entry
+       that was opened before that draw. Do not send FORM_ELEMENT_START from
+       here: it opens the edit dialog again for elements that use a dialog. */
+    if (pself->HTI_grabbedFormElement == formElement)
+        FormElementUpdateTextEntryPos(oself);
 #endif
-    }
 }
 
 @extern method HTMLTextClass, MSG_HTML_TEXT_GET_LINK_COUNT
