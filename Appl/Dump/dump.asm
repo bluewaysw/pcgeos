@@ -281,10 +281,10 @@ DumpOpenApplication method	DumpClass, MSG_GEN_PROCESS_OPEN_APPLICATION
 		tst	bp
 		jz	none		; Nope
 		
-		push	ds		; Save class segment for calling super
 		mov	bx, bp
 		call	MemLock
 		jc	fail
+		push	ds		; Save class segment for calling super
 	;
 	; Copy entire state block to our own.
 	;
@@ -317,7 +317,6 @@ DumpOpenApplication method	DumpClass, MSG_GEN_PROCESS_OPEN_APPLICATION
 		mov	ax, ds:allProcs[si].segment
 		mov	ds:dumpProcs.segment, ax
 fail:
-		pop	cx, dx, bp
 		mov	ax, MSG_GEN_PROCESS_OPEN_APPLICATION
 passItUp:
 		;
