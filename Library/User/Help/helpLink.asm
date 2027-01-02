@@ -576,11 +576,13 @@ HELP_LOCALS
 	;
 	call	HUGetChildBlockAndFeaturesLocals
 	;
-	; Make sure we're not already at the TOC
+	; Make sure we're not already at the TOC. The entry being displayed
+	; isn't necessarily the last one in the history, as revisiting a
+	; page doesn't add a new entry (see HHRecordHistory()).
 	;
-	call	HHGetHistoryCount		;cx <- # entries
+	call	HHGetHistoryCurrent		;cx <- current entry # + 1
 	jcxz	noSavedHistory
-	dec	cx				;cx <- last entry
+	dec	cx				;cx <- current entry
 	call	HHGetHistoryEntry
 	mov	di, offset TableOfContents
 	call	HHAtTOC?			;at TOC already?

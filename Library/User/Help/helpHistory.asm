@@ -1061,6 +1061,10 @@ HHDeleteHistory		proc	near
 	;
 	call	ChunkArrayGetCount
 	mov	ax, cx				;ax <- # of entries left
+	;
+	; The caller displays the new last entry, so make it current
+	;
+	mov	ds:[HHBH_current], cx
 
 	call	HHUnlockHistoryArray
 
