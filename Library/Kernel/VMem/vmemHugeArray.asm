@@ -415,7 +415,7 @@ UnlockHABlock	proc	far
 
 		; before we unlock it, check to see if we should compact it.
 
-ifdef MEASURE_HUGE_ARRAY_COMPACTION
+if MEASURE_HUGE_ARRAY_COMPACTION
 		call	MeasureLMemCompaction
 endif
 		call	CheckLMemCompact		; compact if >25% free
@@ -504,7 +504,7 @@ EC <		call	ECLMemValidateHeapFar				>
 		shl	ax, 1
 		cmp	ax, ds:[LMBH_blockSize]
 		jb	done
-ifdef	MEASURE_HUGE_ARRAY_COMPACTION
+if	MEASURE_HUGE_ARRAY_COMPACTION
 		call	CountLMemContracts
 endif
 		;
@@ -634,7 +634,7 @@ HugeArrayDirty proc	far
 HugeArrayDirty endp
 
 
-ifdef	MEASURE_HUGE_ARRAY_COMPACTION
+if	MEASURE_HUGE_ARRAY_COMPACTION
 
 COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 		MeasureLMemCompaction
