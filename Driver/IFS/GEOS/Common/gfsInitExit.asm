@@ -583,12 +583,11 @@ copyTopLevelPath:
 		jb	copyFailPopSource
 
 		LocalGetChar	ax, dssi
-		LocalPutChar	esdi, ax
-		sub	cx, size TCHAR
-
 		LocalIsNull	ax
 		jz	topLevelDone
 
+		LocalPutChar	esdi, ax
+		sub	cx, size TCHAR
 		mov	ss:[lastTopLevelChar], ax
 		inc	ss:[topLevelLength]
 		jmp	copyTopLevelPath
